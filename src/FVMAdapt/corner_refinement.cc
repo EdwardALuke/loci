@@ -1,6 +1,6 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#include <FVMAdapt/parametric_cell.h>
-#include "parametric_mixed.h"
+#include <FVMAdapt/cell.h>
+#include "mixed_faces.h"
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/surface_map.h>
 #include <FVMAdapt/parametric/geometry_quality.h>

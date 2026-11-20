@@ -1,6 +1,6 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 
-#include <FVMAdapt/parametric_cell.h>
+#include <FVMAdapt/cell.h>
 #include <FVMAdapt/defines.h>
 #include <FVMAdapt/quality.h>
 #include <FVMAdapt/gridInterface.h>

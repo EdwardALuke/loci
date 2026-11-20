@@ -2,8 +2,8 @@
 
 $include "FVMAdapt/parametric_adapt.lh"
 #include <FVMAdapt/defines.h>
-#include "parametric_cell_data.h"
-#include "parametric_face_data.h"
+#include "cell_data.h"
+#include "boundary_data.h"
 #include <algorithm>
 #include <FVMAdapt/xml_region.h>
 #include <FVMAdapt/spacing_source.h>

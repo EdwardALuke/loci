@@ -21,7 +21,7 @@
 #include <Loci.h>
 #include <FVMAdapt/defines.h>
 #include <FVMAdapt/gridInterface.h>
-#include <FVMAdapt/parametric_cell.h>
+#include <FVMAdapt/cell.h>
 #include <FVMAdapt/parametric/geometry_map.h>
 #include <algorithm>
 #include <cstdlib>

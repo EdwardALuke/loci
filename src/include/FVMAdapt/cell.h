@@ -1,10 +1,10 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 
-#ifndef LOCI_FVMADAPT_PARAMETRIC_CELL_H
-#define LOCI_FVMADAPT_PARAMETRIC_CELL_H
+#ifndef LOCI_FVMADAPT_CELL_H
+#define LOCI_FVMADAPT_CELL_H
 
-#include "parametric_mesh.h"
-#include "parametric_corner.h"
+#include "mesh.h"
+#include "corner_refinement.h"
 #include "face_patch.h"
 #include "parametric/planar_subdivision.h"
 #include <variant>

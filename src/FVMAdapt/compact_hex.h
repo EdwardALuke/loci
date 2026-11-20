@@ -2,7 +2,7 @@
 #ifndef LOCI_FVMADAPT_COMPACT_HEX_H
 #define LOCI_FVMADAPT_COMPACT_HEX_H
 
-#include <FVMAdapt/parametric_corner.h>
+#include <FVMAdapt/corner_refinement.h>
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/hex_plan.h>
 

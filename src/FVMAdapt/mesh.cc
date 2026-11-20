@@ -19,7 +19,7 @@
 //#
 //#############################################################################
 
-#include <FVMAdapt/parametric_mesh.h>
+#include <FVMAdapt/mesh.h>
 #include <FVMAdapt/parametric/native_cell.h>
 #include "library/parametric/exact_geometry.h"
 #include <algorithm>

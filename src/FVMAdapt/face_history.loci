@@ -2,7 +2,7 @@
 
 #include <limits>
 #include <Loci.h>
-#include <FVMAdapt/parametric_cell.h>
+#include <FVMAdapt/cell.h>
 #include "defines.h"
 #include "face_history.h"
 

@@ -1,10 +1,10 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#ifndef LOCI_FVMADAPT_PARAMETRIC_CELL_DATA_H
-#define LOCI_FVMADAPT_PARAMETRIC_CELL_DATA_H
+#ifndef LOCI_FVMADAPT_CELL_DATA_H
+#define LOCI_FVMADAPT_CELL_DATA_H
 
 #include <Loci.h>
 #include <FVMAdapt/defines.h>
-#include <FVMAdapt/parametric_cell.h>
+#include <FVMAdapt/cell.h>
 #include <FVMAdapt/quality.h>
 #include <functional>
 #include <memory>

@@ -19,8 +19,8 @@
 //#
 //#############################################################################
 
-#ifndef LOCI_FVMADAPT_PARAMETRIC_MESH_H
-#define LOCI_FVMADAPT_PARAMETRIC_MESH_H
+#ifndef LOCI_FVMADAPT_MESH_H
+#define LOCI_FVMADAPT_MESH_H
 
 #include "cell_boundary.h"
 #include "parametric/refinement_record.h"

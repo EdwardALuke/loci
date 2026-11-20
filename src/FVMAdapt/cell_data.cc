@@ -1,6 +1,6 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#include "parametric_mixed.h"
-#include "parametric_cell_data.h"
+#include "mixed_faces.h"
+#include "cell_data.h"
 #include "compact_hex.h"
 #include <algorithm>
 #include <cmath>

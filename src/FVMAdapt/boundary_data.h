@@ -1,6 +1,6 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#ifndef LOCI_FVMADAPT_PARAMETRIC_FACE_DATA_H
-#define LOCI_FVMADAPT_PARAMETRIC_FACE_DATA_H
+#ifndef LOCI_FVMADAPT_BOUNDARY_DATA_H
+#define LOCI_FVMADAPT_BOUNDARY_DATA_H
 
 #include <Loci.h>
 #include <FVMAdapt/parametric/face_plan.h>

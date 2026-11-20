@@ -1,8 +1,8 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#ifndef LOCI_FVMADAPT_PARAMETRIC_CORNER_H
-#define LOCI_FVMADAPT_PARAMETRIC_CORNER_H
+#ifndef LOCI_FVMADAPT_CORNER_REFINEMENT_H
+#define LOCI_FVMADAPT_CORNER_REFINEMENT_H
 
-#include "parametric_mesh.h"
+#include "mesh.h"
 #include "parametric/corner_boundary.h"
 #include "parametric/corner_subdivision.h"
 

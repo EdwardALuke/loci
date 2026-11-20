@@ -1,7 +1,7 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#ifndef LOCI_FVMADAPT_PARAMETRIC_MIXED_H
-#define LOCI_FVMADAPT_PARAMETRIC_MIXED_H
-#include <FVMAdapt/parametric_cell.h>
+#ifndef LOCI_FVMADAPT_MIXED_FACES_H
+#define LOCI_FVMADAPT_MIXED_FACES_H
+#include <FVMAdapt/cell.h>
 
 namespace Loci { namespace FVMAdapt {
   /// Working geometry selected for a source cell; compact storage is chosen separately.
