@@ -516,6 +516,19 @@ namespace {
 
 }
 
+  /// Apply history bounds to its serialized geometry and subdivision records.
+  RecordLimits historyRecordLimits(const HistoryLimits &history) {
+    RecordLimits limits ;
+    limits.maxBytes = history.exact.maxBytes ;
+    limits.maxNodes = history.maxNodes ;
+    limits.maxSplits = history.maxSplits ;
+    limits.maxDepth = history.maxDepth ;
+    limits.geometry = history.geometry ;
+    limits.geometry.exact = history.exact ;
+    limits.jacobian = history.jacobian ;
+    return limits ;
+  }
+
   /// Write canonical geometry records and, when requested, return their new IDs.
   std::vector<unsigned char> encodeGeometry(const GeometryStore &geometry, const RecordLimits &limits) {
     std::vector<MapId> ids ; return encodeGeometry(geometry,ids,limits) ;

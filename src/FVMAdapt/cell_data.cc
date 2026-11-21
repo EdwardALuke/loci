@@ -142,7 +142,7 @@ namespace FVMAdapt {
     }
   }
 
-  /// One accepted cell representation, or the error from a rejected receive.
+  /// Shared cell state, or the error from a rejected receive.
   struct ParametricCellData::Data {
     struct ReceiveError { std::string message ; } ;
   private:
@@ -210,7 +210,7 @@ namespace FVMAdapt {
   /// Build or restore a cell after matching its source geometry and split family.
   ParametricCellData ParametricCellData::initial(const CellTopology &topology,const std::vector<Point> &corners,
       const ParametricRecord &record,int maxDepth,int maxNodes,const std::string &requested,int axis,const ParametricEdgeControls &controls) {
-    const auto selection=selectParametricCell(topology,corners,requested,axis) ;
+    const auto selection=ParametricCell::select(topology,corners,requested,axis) ;
     const auto limits=parametricHistoryLimits(maxDepth,maxNodes) ;
     const bool unspecified=controls.empty() || (controls.size()==topology.edgeCount() &&
       std::all_of(controls.begin(),controls.end(),[](const auto &row) { return row.empty() ; })) ;
@@ -228,7 +228,7 @@ namespace FVMAdapt {
     if(record.empty() && selection.corner() && unspecified) {
       return ParametricCellData(ParametricCell::original(topology,corners,limits,selection)) ;
     }
-    return ParametricCellData(makeParametricCell(topology,corners,record,limits,selection,axis,controls)) ;
+    return ParametricCellData(ParametricCell::make(topology,corners,record,limits,selection,axis,controls)) ;
   }
 
   /// Return accepted source controls in original-edge order.

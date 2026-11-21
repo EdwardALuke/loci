@@ -65,7 +65,8 @@ namespace FVMAdapt {
 
   using IncomingFacePlans = std::vector<IncomingFacePlan> ;
 
-  /// Immutable cell state shared by rules; vertex-based hexes retain compact plans.
+  /// Immutable cell geometry and history shared by rules; edits return a new value.
+  /// Copies share storage. Coarsening retains split choices for later reactivation.
   class ParametricCellData {
     struct Data ;
     std::shared_ptr<const Data> data_ ;
@@ -73,7 +74,7 @@ namespace FVMAdapt {
 
     /// Apply isotropic hex splits and coarsening on an independent plan; nullopt for other representations or split families.
     /// Requests name this state's cells; incoming face plans are borrowed for this call and merged before cell edits.
-    /// Geometric selection then refines descendants to its cutoff. changed is true only after publishing a real edit.
+    /// Geometric selection then refines descendants to its cutoff. changed is true only when the candidate differs.
     std::optional<ParametricCellData> tryEditCompactHex(const std::vector<ParametricLeafRequest> &requests,int refinementLevels = 1,
         CenterMethod method = CenterMethod::reference,const IncomingFacePlans &incoming = {},
         bool *changed = nullptr,const GeometricRefinement *selection = nullptr) const ;
@@ -113,7 +114,7 @@ namespace FVMAdapt {
         const IncomingFacePlans &incoming = {}, const GeometricRefinement &selection = {}) const ;
 
     /// Refine required leaf indices, restoring previous splits when coarsening was refused.
-    /// changed reports a published edit; neighbor votes are supplied by the rules.
+    /// changed reports whether the candidate differs; neighbor votes are supplied by the rules.
     ParametricCellData balance(const std::set<int> &required, const std::map<int,unsigned> &directions,
         const ParametricCellData &previous, CenterMethod method, int axis, const IncomingFacePlans &incoming, bool &changed) const ;
 

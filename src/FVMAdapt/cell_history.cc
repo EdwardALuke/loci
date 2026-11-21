@@ -32,15 +32,6 @@ namespace FVMAdapt {
       return action ;
     }
 
-    /// Apply history limits to the serialized geometry and subdivision records.
-    RecordLimits recordLimits(const HistoryLimits &history) {
-      RecordLimits limits ; limits.maxBytes = history.exact.maxBytes ;
-      limits.maxNodes = history.maxNodes ; limits.maxSplits = history.maxSplits ;
-      limits.maxDepth = history.maxDepth ; limits.geometry = history.geometry ;
-      limits.geometry.exact = history.exact ; limits.jacobian = history.jacobian ;
-      return limits ;
-    }
-
     /// Resolve a persistent cell key and require an active leaf.
     TreeNodeId requestedLeaf(const RefinementHistory &history, const CellKey &key) {
       const auto id = history.nodeId(key) ;
@@ -365,12 +356,12 @@ namespace FVMAdapt {
 
   /// Encode an accepted standard-element subdivision history.
   std::vector<unsigned char> encodeParametricHistory(const AffineSubdivision &history) {
-    return encodeRefinement(history.history(),recordLimits(history.history().limits())) ;
+    return encodeRefinement(history.history(),historyRecordLimits(history.history().limits())) ;
   }
 
   /// Restore and validate an accepted standard-element subdivision history.
   AffineSubdivision decodeParametricHistory(const std::vector<unsigned char> &record, HistoryLimits limits) {
-    auto history=decodeRefinement(record,recordLimits(limits)) ;
+    auto history=decodeRefinement(record,historyRecordLimits(limits)) ;
     const auto geometry=history.geometry().map(history.node(0).map) ;
     if(const auto *cubic=dynamic_cast<const CubicCellMap *>(geometry.get()))
       requireCubicSource(*cubic,limits.jacobian) ;
@@ -448,7 +439,7 @@ namespace FVMAdapt {
       for(const auto &point:cell.sourceCorners()) for(auto x:point) out.real(x) ;
       if(const auto source=cell.sourceGeometry()) {
         GeometryStore geometry(cell.limits().geometry) ; geometry.capture(source) ;
-        requestBytes(out,encodeGeometry(geometry,recordLimits(cell.limits()))) ;
+        requestBytes(out,encodeGeometry(geometry,historyRecordLimits(cell.limits()))) ;
       }
       return out.take() ;
     }

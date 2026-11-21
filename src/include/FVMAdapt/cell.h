@@ -22,8 +22,6 @@ namespace FVMAdapt {
     PlanarSubdivision planar ;
   } ;
 
-  struct CellSelection ;
-
   /// Original corner-cell geometry, with no subdivision or accepted split choices.
   struct ParametricSource {
     CellTopology topology ;
@@ -34,15 +32,44 @@ namespace FVMAdapt {
   /// Local cell operations used by the distributed rules; contains no MPI state.
   /// Each cell has one subdivision form; untouched cells retain only their source.
   class ParametricCell {
+    /// Working geometry selected for a source cell; compact storage is chosen separately.
+    enum class CellRepresentation { native, mappedCorner, boundary, extruded } ;
+
+    /// Source geometry and split family resolved before constructing the cell.
+    struct CellSelection {
+      CellRepresentation representation ;
+      bool facePatches ; ///< Source faces need piecewise maps and cannot use deferred corner geometry.
+
+      bool corner() const {
+        return representation==CellRepresentation::mappedCorner || representation==CellRepresentation::boundary ;
+      }
+    } ;
+
     using Subdivision = std::variant<AffineSubdivision,ExtrudedSubdivision,ParametricCorner,ParametricBoundary> ;
     std::shared_ptr<const ParametricSource> source_ ;
     std::unique_ptr<Subdivision> cell_ ;
 
     explicit ParametricCell(std::shared_ptr<const ParametricSource> source) : source_(std::move(source)) {}
 
+    /// Choose the corner-cell form required by its source faces.
+    static CellRepresentation cornerRepresentation(const CellTopology &topology,bool facePatches) ;
+
+    /// Resolve split family, source-face representation and extrusion compatibility.
+    static CellSelection select(const CellTopology &topology,const std::vector<Point> &corners,const std::string &family,int axis) ;
+
+    /// Construct from a resolved selection, checking saved history and physical geometry.
+    static ParametricCell make(const CellTopology &topology,const std::vector<Point> &corners,
+        const ParametricRecord &record,HistoryLimits limits,const CellSelection &selection,int axis,
+        const ParametricEdgeControls &controls) ;
+
     static ParametricCell original(const CellTopology &topology,const std::vector<Point> &corners,
         HistoryLimits limits,const CellSelection &selection) ;
+
     friend class ParametricCellData ;
+
+    friend ParametricCell makeParametricCell(const CellTopology &topology,const std::vector<Point> &corners,
+        const ParametricRecord &record,HistoryLimits limits,const std::string &family,int axis,
+        const ParametricEdgeControls &controls) ;
   public:
     ParametricCell(AffineSubdivision cell) : cell_(std::make_unique<Subdivision>(std::move(cell))) {}
 
@@ -140,6 +167,7 @@ namespace FVMAdapt {
     /// Zero or no eligible direction uses the full balancing split; other shapes stay isotropic.
     void refineForBalance(TreeNodeId leaf, CenterMethod method, int axis, unsigned directions) ;
 
+    /// Select the parent of a complete leaf family, retaining its split for reuse.
     void coarsen(TreeNodeId parent) ;
 
     /// Undo a merge refused by balancing by selecting its previous accepted children.

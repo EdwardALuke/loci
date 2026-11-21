@@ -4,27 +4,6 @@
 #include <FVMAdapt/cell.h>
 
 namespace Loci { namespace FVMAdapt {
-  /// Working geometry selected for a source cell; compact storage is chosen separately.
-  enum class CellRepresentation { native, mappedCorner, boundary, extruded } ;
-
-  struct CellSelection {
-    CellRepresentation representation ;
-    bool facePatches ; ///< Source faces need piecewise maps and cannot use deferred corner geometry.
-
-    bool corner() const {
-      return representation==CellRepresentation::mappedCorner || representation==CellRepresentation::boundary ;
-    }
-  } ;
-
-  /// Resolve split family, source-face representation and extrusion compatibility.
-  CellSelection selectParametricCell(const CellTopology &topology,const std::vector<Point> &corners,const std::string &family,int axis) ;
-
-  /// Construct using the selection already resolved for these source coordinates.
-  /// Saved-history and physical-geometry checks still apply.
-  ParametricCell makeParametricCell(const CellTopology &topology,const std::vector<Point> &corners,
-      const ParametricRecord &record,HistoryLimits limits,const CellSelection &selection,int axis,
-      const ParametricEdgeControls &controls = {}) ;
-
   /// Original-face coordinates of corner points; requires midpoint face constructions.
   std::map<ParametricNodeKey,ReferencePoint> cornerFaceCoordinates(EntityId face,const ParametricCell &cell) ;
 

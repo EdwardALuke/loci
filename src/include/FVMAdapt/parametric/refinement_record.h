@@ -38,6 +38,9 @@ namespace FVMAdapt {
     JacobianCheckLimits jacobian ;
   } ;
 
+  /// Apply history bounds to its serialized geometry and subdivision records.
+  RecordLimits historyRecordLimits(const HistoryLimits &history) ;
+
   /// Versioned geometry table; equivalent descriptions have identical bytes.
   /// Map IDs are local handles and may change when records are decoded.
   std::vector<unsigned char> encodeGeometry(const GeometryStore &geometry,

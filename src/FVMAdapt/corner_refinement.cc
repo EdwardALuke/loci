@@ -16,13 +16,6 @@ namespace FVMAdapt {
 
     void require(bool ok, const char *message) { if(!ok) throw std::invalid_argument(message) ; }
 
-    /// Apply history limits to retained geometry and boundary records.
-    RecordLimits historyRecordLimits(HistoryLimits h) {
-      RecordLimits r ; r.maxBytes=h.exact.maxBytes ; r.maxNodes=h.maxNodes ; r.maxSplits=h.maxSplits ; r.maxDepth=h.maxDepth ;
-      r.geometry=h.geometry ; r.geometry.exact=h.exact ; r.jacobian=h.jacobian ;
-      return r ;
-    }
-
     void bytes(detail::RecordWriter &w,const ParametricRecord &r) { w.u64(r.size()) ; w.append(r) ; }
 
     ParametricRecord bytes(detail::RecordReader &r,std::size_t limit) {

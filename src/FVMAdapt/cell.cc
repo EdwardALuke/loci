@@ -18,17 +18,6 @@ namespace FVMAdapt {
   namespace {
     void require(bool ok, const char *message) { if(!ok) throw std::invalid_argument(message) ; }
 
-    /// Choose the cell form required by its topology and source-face geometry.
-    CellRepresentation cornerRepresentation(const CellTopology &topology,bool facePatches) {
-      return !topology.isStandard() || topology.shape()==Shape::pyramid || facePatches
-        ? CellRepresentation::boundary:CellRepresentation::mappedCorner ;
-    }
-
-    /// Apply history limits to serialized subdivision and geometry records.
-    RecordLimits recordLimits(const HistoryLimits &h) {
-      RecordLimits r ; r.maxBytes=h.exact.maxBytes ; r.maxNodes=h.maxNodes ; r.maxSplits=h.maxSplits ;
-      r.maxDepth=h.maxDepth ; r.geometry=h.geometry ; r.geometry.exact=h.exact ; r.jacobian=h.jacobian ; return r ;
-    }
     constexpr std::uint32_t extrusionMagic=0x45585452 ;
     constexpr std::uint32_t sourceMagic=0x53524345 ;
 
@@ -78,8 +67,14 @@ namespace FVMAdapt {
 
   }
 
+  /// Choose the cell form required by its topology and source-face geometry.
+  ParametricCell::CellRepresentation ParametricCell::cornerRepresentation(const CellTopology &topology,bool facePatches) {
+    return !topology.isStandard() || topology.shape()==Shape::pyramid || facePatches
+      ? CellRepresentation::boundary:CellRepresentation::mappedCorner ;
+  }
+
   /// Choose a supported cell form and split family for the original geometry.
-  CellSelection selectParametricCell(const CellTopology &topology,const std::vector<Point> &corners,
+  ParametricCell::CellSelection ParametricCell::select(const CellTopology &topology,const std::vector<Point> &corners,
       const std::string &requested,int axis) {
     require(requested=="native" || requested=="corner" || requested=="extruded" || requested=="mixed","unknown parametric split family") ;
     require(axis>=-1 && axis<=2,"parametricExtrusionAxis must be -1, 0, 1 or 2") ;
@@ -107,7 +102,7 @@ namespace FVMAdapt {
 
   /// Retain original cell geometry without allocating an expanded subdivision.
   ParametricCell ParametricCell::original(const CellTopology &topology,const std::vector<Point> &corners,HistoryLimits limits) {
-    return original(topology,corners,std::move(limits),selectParametricCell(topology,corners,"corner",-1)) ;
+    return original(topology,corners,std::move(limits),select(topology,corners,"corner",-1)) ;
   }
 
   /// Retain original cell geometry without allocating an expanded subdivision.
@@ -420,7 +415,7 @@ namespace FVMAdapt {
     if(const auto *p=cell.native()) return encodeParametricHistory(*p) ;
     if(const auto *p=cell.boundary()) return p->record() ;
     if(const auto *p=cell.corner()) return p->topology.shape()==Shape::hex ? CompactHexCell(*p).record() : p->record() ;
-    const auto &p=*cell.extruded() ; const auto limits=recordLimits(cell.history().limits()) ;
+    const auto &p=*cell.extruded() ; const auto limits=historyRecordLimits(cell.history().limits()) ;
     detail::RecordWriter out(limits.maxBytes,limits.geometry.exact) ; out.u32(extrusionMagic) ; out.u32(1) ;
     out.u32(unsigned(p.shape)) ; out.u32(p.axis) ; out.u64(p.corners.size()) ;
     for(const auto &point:p.corners) for(double x:point) out.real(x) ;
@@ -446,7 +441,7 @@ namespace FVMAdapt {
     std::vector<Point> corners(in.count(8,24)) ; require(corners.size()==referenceElement(shape).vertexCount,"invalid extruded corner count") ;
     for(auto &p:corners) for(double &x:p) x=in.real() ;
     ParametricRecord bytes(in.count(limits.exact.maxBytes)) ; for(auto &b:bytes) b=in.byte() ; in.finish() ;
-    PlanarSubdivision tree(decodeRefinement(bytes,recordLimits(limits))) ; const ExtrusionLayout layout(shape,corners,axis) ;
+    PlanarSubdivision tree(decodeRefinement(bytes,historyRecordLimits(limits))) ; const ExtrusionLayout layout(shape,corners,axis) ;
     const auto &root=tree.history() ; const auto *geometry=std::get_if<CornerRecord>(&root.geometry().record(root.node(0).map)) ;
     require(geometry && geometry->corners==layout.polygon,"saved planar geometry differs from its extrusion") ;
     return ExtrudedSubdivision{shape,std::move(corners),axis,std::move(tree)} ;
@@ -455,11 +450,11 @@ namespace FVMAdapt {
   /// Build or load a cell, verifying its original geometry and requested split family.
   ParametricCell makeParametricCell(const CellTopology &topology,const std::vector<Point> &corners,
       const ParametricRecord &record,HistoryLimits limits,const std::string &requested,int axis,const ParametricEdgeControls &controls) {
-    return makeParametricCell(topology,corners,record,std::move(limits),selectParametricCell(topology,corners,requested,axis),axis,controls) ;
+    return ParametricCell::make(topology,corners,record,std::move(limits),ParametricCell::select(topology,corners,requested,axis),axis,controls) ;
   }
 
   /// Build or load a cell, verifying its original geometry and requested split family.
-  ParametricCell makeParametricCell(const CellTopology &topology,const std::vector<Point> &corners,
+  ParametricCell ParametricCell::make(const CellTopology &topology,const std::vector<Point> &corners,
       const ParametricRecord &record,HistoryLimits limits,const CellSelection &selection,int axis,const ParametricEdgeControls &controls) {
     if(selection.representation==CellRepresentation::native) {
       auto cell=makeParametricHistory(topology,corners,record,limits,controls) ;
