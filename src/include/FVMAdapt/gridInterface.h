@@ -175,7 +175,8 @@ namespace Loci {
   /// Rank-ordered contiguous chunks cover the current mesh in file order; store entity IDs are ignored.
   /// Null tags replay history unless a geometric input file is set; geometric requests may accompany tags.
   /// Load the fvmadapt module into rules first. Use the same options on every rank.
-  /// A rejected proposal returns false without replacing the state or grid. All ranks participate.
+  /// A reported rejection returns false without changing grid, state or transfer data. All ranks participate.
+  /// Unexpected output failures may abort.
   bool onlineRefineMesh(CPTR<refinedGridData> &grid, rule_db &rules, RefinementState &state,
       storeRepP tags, const std::string &casename, const RefinementOptions &options, std::string &error,
       FVMAdapt::MeshQualityReport *qualityReport = nullptr) ;

@@ -54,7 +54,40 @@ namespace FVMAdapt {
       const RefinementState *parent=nullptr ; ///< Override donors on replay; otherwise use the input history.
     } ;
 
-    /// Run adaptation and retain accepted results; rejection leaves grid and state unchanged.
+    /// Report local per-entity errors and return whether any were found.
+    int reportErrors(const const_store<std::string> &errors,const entitySet &entities) {
+      int failed=0 ;
+      for(int entity:entities) {
+        if(!errors[entity].empty()) {
+          std::cerr<<errors[entity]<<std::endl ;
+          failed=1 ;
+        }
+      }
+      return failed ;
+    }
+
+    /// Assemble accepted rule outputs into a grid with the requested cell fields and face patches.
+    CPTR<refinedGridData> buildRefinedGrid(fact_db &facts,const std::string &mesh,const RefinementOptions &options) {
+      CPTR<refinedGridData> grid=new refinedGridData ;
+      readBCfromVOG(mesh,grid->boundary_ids) ;
+      store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),
+        faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
+      int nodeCount=0,faceCount=0,cellCount=0 ;
+      createVOGNode(grid->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,grid->local_nodes) ;
+
+      store<FineFaces> cellFaces=facts.get_variable("fine_faces_cell"),faces=facts.get_variable("fine_faces") ;
+      createVOGFace(nodeCount,cellFaces,faces,facts,faceCount,cellCount,grid->new_cl,grid->new_cr,
+                    grid->new_face2node,grid->local_faces,grid->local_cells,
+                    options.faceHistory ? &recordedFacePatches(*grid):nullptr) ;
+
+      blackbox<std::vector<std::pair<std::string,entitySet>>> outputTags=facts.get_variable("volTag_blackbox") ;
+      grid->volTags=*outputTags ;
+      collectCellFields(*grid,facts,options.cellState,options.edgeLengths) ;
+      grid->hasFaceHistory=options.faceHistory ;
+      return grid ;
+    }
+
+    /// Reported rejection preserves grid, state and transfer data; unexpected output failures may abort.
     bool adapt(CPTR<refinedGridData> &grid,rule_db &rules,RefinementState &state,
         storeRepP tags,const std::string &mesh,const RefinementOptions &options,
         const AdaptationOutput &output,std::string &error,MeshQualityReport *qualityReport=nullptr) {
@@ -147,13 +180,7 @@ namespace FVMAdapt {
       }
 
       const_store<std::string> initialErrors=facts.get_variable("parametricInitialError") ;
-      int localFailure=0,globalFailure=0 ;
-      for(int cell:cells) {
-        if(!initialErrors[cell].empty()) {
-          localFailure=1 ;
-          std::cerr<<initialErrors[cell]<<std::endl ;
-        }
-      }
+      int localFailure=reportErrors(initialErrors,cells),globalFailure=0 ;
       MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
       if(globalFailure) {
         error="invalid parametric source geometry or history" ;
@@ -180,12 +207,7 @@ namespace FVMAdapt {
         }
 
         const_store<std::string> parentErrors=facts.get_variable("parametricParentError") ;
-        for(int cell:cells) {
-          if(!parentErrors[cell].empty()) {
-            localFailure=1 ;
-            std::cerr<<parentErrors[cell]<<std::endl ;
-          }
-        }
+        localFailure=reportErrors(parentErrors,cells) ;
         MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
         if(globalFailure) {
           error="invalid parametric parent history" ;
@@ -208,6 +230,7 @@ namespace FVMAdapt {
         for(int cell:cells) oldCount+=initialized[cell].leafCount() ;
       }
 
+      localFailure=0 ;
       if(tags!=0) {
         store<char> marking=tags ;
         tagCount=marking.domain().size() ;
@@ -235,6 +258,7 @@ namespace FVMAdapt {
         facts.create_fact("parametricRequests",requests) ;
       }
 
+      // Balance requests and select the accepted history and requested mesh outputs.
       std::string query="parametricAccepted,parametricQualityReport,parametricError,parametricOutputState" ;
       if(!output.historyOnly) {
         blackbox<std::vector<std::pair<std::string,entitySet>>> volumeTags ;
@@ -287,12 +311,7 @@ namespace FVMAdapt {
         localFailure=0 ;
         for(const char *name:{"parametricCellPatchError","parametricFacePatchError"}) {
           const_store<std::string> errors=facts.get_variable(name) ;
-          for(int entity:errors.domain()) {
-            if(!errors[entity].empty()) {
-              localFailure=1 ;
-              std::cerr<<errors[entity]<<std::endl ;
-            }
-          }
+          localFailure |= reportErrors(errors,errors.domain()) ;
         }
         MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
         if(globalFailure) {
@@ -308,25 +327,11 @@ namespace FVMAdapt {
       }
 
       // Construct the accepted mesh before publishing state.
-      CPTR<refinedGridData> candidate=new refinedGridData ;
-      readBCfromVOG(mesh,candidate->boundary_ids) ;
-      store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),
-        faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
-      int nodeCount=0,faceCount=0,cellCount=0 ;
-      createVOGNode(candidate->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,candidate->local_nodes) ;
-
-      store<FineFaces> cellFaces=facts.get_variable("fine_faces_cell"),faces=facts.get_variable("fine_faces") ;
-      createVOGFace(nodeCount,cellFaces,faces,facts,faceCount,cellCount,candidate->new_cl,candidate->new_cr,
-                    candidate->new_face2node,candidate->local_faces,candidate->local_cells,
-                    options.faceHistory ? &recordedFacePatches(*candidate):nullptr) ;
-
-      blackbox<std::vector<std::pair<std::string,entitySet>>> outputTags=facts.get_variable("volTag_blackbox") ;
-      candidate->volTags=*outputTags ;
-      collectCellFields(*candidate,facts,options.cellState,options.edgeLengths) ;
-      candidate->hasFaceHistory=options.faceHistory ;
+      auto candidate=buildRefinedGrid(facts,mesh,options) ;
       if(options.faceHistory)
         prepareParametricFaceState(*candidate,casename,state.faces,state.histories,next->histories,cellParents) ;
 
+      // Publish the completed mesh and its transfer data.
       if(output.transferData) {
         DataXFER_DB.insertItem("c2p",cellParents) ;
         DataXFER_DB.insertItem("parametricHistory",next->histories) ;
