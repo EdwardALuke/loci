@@ -79,6 +79,10 @@ namespace FVMAdapt {
     bool edgeCoordinate(Shape shape, unsigned edge, const ReferencePoint &point, Fraction &coordinate) {
       const auto &vertices = referenceElement(shape).edges[edge] ;
       const ReferencePoint start = referenceVertex(shape,vertices[0]), end = referenceVertex(shape,vertices[1]) ;
+      // Check fixed coordinates before computing the position along the edge.
+      for(unsigned d = 0; d < 3; ++d)
+        if(start[d] == end[d] && point[d] != start[d]) return false ;
+
       for(unsigned d = 0; d < 3; ++d)
         if(start[d] != end[d]) {
           coordinate = (point[d]-start[d])/(end[d]-start[d]) ;
@@ -86,7 +90,7 @@ namespace FVMAdapt {
         }
       if(coordinate < 0 || coordinate > 1) return false ;
       for(unsigned d = 0; d < 3; ++d)
-        if(start[d]+coordinate*(end[d]-start[d]) != point[d]) return false ;
+        if(start[d] != end[d] && start[d]+coordinate*(end[d]-start[d]) != point[d]) return false ;
       return true ;
     }
 

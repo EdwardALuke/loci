@@ -427,7 +427,7 @@ namespace FVMAdapt {
   /// Indices in history().leafIds() requiring a split within one original cell.
   std::vector<int> parametricLocalRequests(const CellTopology &topology, const AffineSubdivision &history,
       unsigned difference, NeighborGrading grading) {
-    const auto boundary = assembleBoundaries({{topology,history}},meshLimits) ;
+    const auto boundary = assembleBoundaries(topology,history,meshLimits) ;
     const auto numbers = leafNumbers(history) ; std::vector<ParametricFace> faces ;
     for(const auto &face: boundary.faces)
       faces.push_back({face.vertices,numbers.at(face.sides[0].cell.leaf),
@@ -437,7 +437,7 @@ namespace FVMAdapt {
 
   /// Active leaf faces covered by multiple neighboring pieces, locally or across an original face.
   std::vector<FaceBalanceRequest> parametricDividedFaces(const CellTopology &topology, const AffineSubdivision &history,bool directions) {
-    const auto boundary=assembleBoundaries({{topology,history}},meshLimits) ; const auto numbers=leafNumbers(history) ;
+    const auto boundary=assembleBoundaries(topology,history,meshLimits) ; const auto numbers=leafNumbers(history) ;
     DividedFaces pieces ;
     for(const auto &face:boundary.faces) for(const auto &side:face.sides)
       ++pieces[{numbers.at(side.cell.leaf),int(side.cell.boundary)}].count ;
@@ -579,7 +579,7 @@ namespace FVMAdapt {
   /// Sorted unique nodes owned by the original cell or face, including matching-cut intersections.
   std::vector<VertexKey> parametricCellNodes(const CellTopology &topology, const AffineSubdivision &history) {
     std::set<VertexKey> result ;
-    for(const auto &face: assembleBoundaries({{topology,history}},meshLimits).faces)
+    for(const auto &face: assembleBoundaries(topology,history,meshLimits).faces)
       for(const auto &key: face.vertices) if(key.kind == EntityKind::cell) result.insert(key) ;
     return {result.begin(),result.end()} ;
   }
@@ -596,7 +596,7 @@ namespace FVMAdapt {
   /// Interior polygons; supply agreed original face and edge nodes.
   std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,
       const AffineSubdivision &history, const std::vector<VertexKey> &boundaryNodes) {
-    const auto assembled = assembleBoundaries({{topology,history}},meshLimits) ; const auto numbers = leafNumbers(history) ;
+    const auto assembled = assembleBoundaries(topology,history,meshLimits) ; const auto numbers = leafNumbers(history) ;
     std::vector<ParametricFace> result ; const auto points = referenceNodes(topology,boundaryNodes) ;
     for(const auto &face: assembled.faces) {
       if(face.sides.size() != 2) continue ;
@@ -613,7 +613,7 @@ namespace FVMAdapt {
       const CellTopology *right, const AffineSubdivision *rh) {
     if((right == nullptr) != (rh == nullptr)) throw std::invalid_argument("parametric neighbor needs topology and history") ;
     const unsigned original = faceIndex(left,face) ; const auto &boundary = referenceElement(left.shape()).boundaries[original] ;
-    const auto first = faceCover(left,lh,original) ; auto second = first ;
+    const auto first = faceCover(left,lh,original) ; std::vector<BoundaryUse> second ;
     if(right) {
       const unsigned other = faceIndex(*right,face) ;
       if(faceVertices(left,original) != faceVertices(*right,other) ||
@@ -621,7 +621,7 @@ namespace FVMAdapt {
         throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
       second = faceCover(*right,*rh,other) ;
     }
-    const auto matches = reconcileBoundary(boundary.shape,first,second,meshLimits.faces) ;
+    const auto matches = reconcileBoundary(boundary.shape,first,right ? second : first,meshLimits.faces) ;
     std::vector<ParametricFace> result ; auto points = edgeNodes ;
     for(const auto &match: matches) {
       ParametricFace output{{},int(match.first.face.child),right ? int(match.second.face.child) : -1} ;

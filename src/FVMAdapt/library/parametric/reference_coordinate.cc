@@ -44,19 +44,129 @@ namespace FVMAdapt {
       used += count ;
     }
 
-    ReferencePoint difference(const ReferencePoint &a, const ReferencePoint &b) {
-      return {{a[0]-b[0],a[1]-b[1],a[2]-b[2]}} ;
+    /// Apply the small integer coefficients of a fixed reference frame.
+    void addScaled(detail::Exact &sum, int coefficient, const detail::Exact &value) {
+      if(coefficient == 1) sum += value ;
+      else if(coefficient == -1) sum -= value ;
+      else if(coefficient != 0) sum += coefficient*value ;
     }
 
-    // Every native boundary and boundary orientation is affine in reference space.
-    ReferencePoint affinePoint(const ReferencePoint &origin,
-                               const ReferencePoint &u, const ReferencePoint &v,
-                               const ReferencePoint &point) {
-      ReferencePoint result ;
-      for(unsigned d = 0; d < 3; ++d)
-        result[d] = Fraction(detail::exact(origin[d])+detail::exact(point[0])*detail::exact(u[d])
-                                  +detail::exact(point[1])*detail::exact(v[d])) ;
-      return result ;
+    /// Boundary embedding, plane and inverse derived from the fixed reference vertices.
+    struct ReferenceFrame {
+      std::array<int,3> origin{}, u{}, v{}, normal{} ;
+      std::array<unsigned,2> axes{} ;
+      unsigned dimension = 0 ;
+      int determinant = 1, planeOffset = 0 ;
+
+      /// Embed local coordinates using the fixed origin and two directions.
+      ReferencePoint apply(const ReferencePoint &point) const {
+        ReferencePoint result ;
+        for(unsigned d = 0; d < 3; ++d) {
+          detail::Exact value = origin[d] ;
+          addScaled(value,u[d],detail::exact(point[0])) ;
+          addScaled(value,v[d],detail::exact(point[1])) ;
+          result[d] = Fraction(value) ;
+        }
+        return result ;
+      }
+
+      /// Test the supporting plane; the caller checks the reference-domain bounds.
+      bool onPlane(const ReferencePoint &point) const {
+        detail::Exact residual = planeOffset ;
+        for(unsigned d = 0; d < 3; ++d) addScaled(residual,normal[d],detail::exact(point[d])) ;
+        return residual == 0 ;
+      }
+
+      /// Recover local coordinates using the preselected nonsingular axes.
+      ReferencePoint coordinates(const ReferencePoint &point) const {
+        ReferencePoint result ;
+        if(dimension == 0) return result ;
+        const unsigned a = axes[0], b = axes[1] ;
+        detail::Exact x = detail::exact(point[a]) ;
+        if(origin[a]) x -= origin[a] ;
+        std::array<detail::Exact,2> values{{0,0}} ;
+        if(dimension == 1) values[0] = x ;
+        else {
+          detail::Exact y = detail::exact(point[b]) ;
+          if(origin[b]) y -= origin[b] ;
+          addScaled(values[0],v[b],x) ;
+          addScaled(values[0],-v[a],y) ;
+          addScaled(values[1],-u[b],x) ;
+          addScaled(values[1],u[a],y) ;
+        }
+        for(unsigned d = 0; d < dimension; ++d) {
+          if(determinant == -1) values[d] = -values[d] ;
+          else if(determinant != 1) values[d] /= determinant ;
+          result[d] = Fraction(values[d]) ;
+        }
+        return result ;
+      }
+    } ;
+
+    /// Derive one affine frame and its inverse from standard 0/1 reference vertices.
+    ReferenceFrame makeFrame(const ReferenceElement &element, unsigned first, unsigned second,
+                             unsigned last, unsigned dimension) {
+      ReferenceFrame frame ;
+      frame.dimension = dimension ;
+      for(unsigned d = 0; d < 3; ++d) {
+        frame.origin[d] = int(element.vertices[first][d]) ;
+        if(dimension > 0) frame.u[d] = int(element.vertices[second][d])-frame.origin[d] ;
+        if(dimension > 1) frame.v[d] = int(element.vertices[last][d])-frame.origin[d] ;
+      }
+      if(dimension == 1) {
+        frame.normal = {{frame.u[1],-frame.u[0],0}} ;
+        while(frame.u[frame.axes[0]] == 0) ++frame.axes[0] ;
+        frame.determinant = frame.u[frame.axes[0]] ;
+      } else if(dimension == 2) {
+        for(unsigned d = 0; d < 3; ++d)
+          frame.normal[d] = frame.u[(d+1)%3]*frame.v[(d+2)%3]-frame.u[(d+2)%3]*frame.v[(d+1)%3] ;
+        bool found = false ;
+        for(unsigned a = 0; a < 3 && !found; ++a)
+          for(unsigned b = a+1; b < 3 && !found; ++b) {
+            const int determinant = frame.u[a]*frame.v[b]-frame.u[b]*frame.v[a] ;
+            if(determinant == 0) continue ;
+            frame.axes = {{a,b}} ;
+            frame.determinant = determinant ;
+            found = true ;
+          }
+      }
+      for(unsigned d = 0; d < 3; ++d) frame.planeOffset -= frame.normal[d]*frame.origin[d] ;
+      return frame ;
+    }
+
+    /// Fixed vertices, boundary embeddings and face orientations for one reference shape.
+    struct ReferenceData {
+      std::array<ReferencePoint,8> vertices ;
+      std::array<ReferenceFrame,6> boundaries ;
+      std::array<ReferenceFrame,8> orientations ;
+    } ;
+
+    /// Exact reference vertices and frames are fixed and shared by all cells.
+    const ReferenceData &referenceData(const ReferenceElement &element) {
+      static const auto data = [] {
+        std::array<ReferenceData,unsigned(Shape::polygon)> result ;
+        for(unsigned s = 0; s < result.size(); ++s) {
+          const auto &element = referenceElement(Shape(s)) ;
+          auto &data = result[s] ;
+          for(unsigned v = 0; v < element.vertexCount; ++v)
+            for(unsigned d = 0; d < 3; ++d)
+              data.vertices[v][d] = Fraction(std::int64_t(element.vertices[v][d])) ;
+
+          for(unsigned b = 0; b < element.boundaryCount; ++b) {
+            const auto &face = element.boundaries[b] ;
+            data.boundaries[b] = makeFrame(element,face.vertices[0],face.vertices[face.vertexCount > 1 ? 1:0],
+                face.vertices[face.vertexCount-1],referenceElement(face.shape).dimension) ;
+          }
+
+          if(element.dimension <= 2)
+            for(unsigned o = 0; o < orientationCount(element.shape); ++o)
+              data.orientations[o] = makeFrame(element,orientedVertex(element.shape,o,0),
+                  orientedVertex(element.shape,o,element.vertexCount > 1 ? 1:0),
+                  orientedVertex(element.shape,o,element.vertexCount-1),element.dimension) ;
+        }
+        return result ;
+      }() ;
+      return data[unsigned(element.shape)] ;
     }
 
     /// Return a reference boundary after checking its index.
@@ -64,18 +174,6 @@ namespace FVMAdapt {
       if(boundary >= element.boundaryCount)
         throw std::out_of_range("reference boundary index") ;
       return element.boundaries[boundary] ;
-    }
-
-    /// Construct exact boundary-local coordinate directions in the parent element.
-    void boundaryBasis(Shape shape, const Boundary &boundary, ReferencePoint &origin,
-                       ReferencePoint &u, ReferencePoint &v) {
-      origin = referenceVertex(shape,boundary.vertices[0]) ;
-      u = ReferencePoint() ;
-      v = ReferencePoint() ;
-      if(boundary.vertexCount > 1)
-        u = difference(referenceVertex(shape,boundary.vertices[1]),origin) ;
-      if(boundary.vertexCount > 2)
-        v = difference(referenceVertex(shape,boundary.vertices[boundary.vertexCount-1]),origin) ;
     }
 
   }
@@ -153,9 +251,7 @@ namespace FVMAdapt {
   ReferencePoint referenceVertex(Shape shape, unsigned vertex) {
     const ReferenceElement &element = referenceElement(shape) ;
     if(vertex >= element.vertexCount) throw std::out_of_range("reference vertex index") ;
-    const Point &point = element.vertices[vertex] ;
-    return {{Fraction(std::int64_t(point[0])),Fraction(std::int64_t(point[1])),
-             Fraction(std::int64_t(point[2]))}} ;
+    return referenceData(element).vertices[vertex] ;
   }
 
   /// Test reference-element bounds without rounding.
@@ -185,19 +281,9 @@ namespace FVMAdapt {
     const ReferenceElement &element = referenceElement(shape) ;
     const Boundary &face = checkedBoundary(element,boundary) ;
     if(!containsExact(shape,point)) return false ;
-    ReferencePoint origin, u, v ;
-    boundaryBasis(shape,face,origin,u,v) ;
-    if(element.dimension == 1) return point == origin ;
-
-    ReferencePoint normal = {{u[1],-u[0],0}} ;
-    if(element.dimension == 3)
-      for(unsigned d = 0; d < 3; ++d) {
-        const unsigned a = (d+1)%3, b = (d+2)%3 ;
-        normal[d] = u[a]*v[b]-u[b]*v[a] ;
-      }
-    Fraction residual ;
-    for(unsigned d = 0; d < 3; ++d) residual = residual+normal[d]*(point[d]-origin[d]) ;
-    return residual == 0 ;
+    const auto &data = referenceData(element) ;
+    if(element.dimension == 1) return point == data.vertices[face.vertices[0]] ;
+    return data.boundaries[boundary].onPlane(point) ;
   }
 
   /// Map exact boundary-local coordinates into the reference cell.
@@ -207,9 +293,7 @@ namespace FVMAdapt {
     const Boundary &face = checkedBoundary(element,boundary) ;
     if(!containsExact(face.shape,point))
       throw std::invalid_argument("point is outside the reference boundary") ;
-    ReferencePoint origin, u, v ;
-    boundaryBasis(shape,face,origin,u,v) ;
-    return affinePoint(origin,u,v,point) ;
+    return referenceData(element).boundaries[boundary].apply(point) ;
   }
 
   /// Recover exact boundary-local coordinates from a reference-cell point.
@@ -219,32 +303,9 @@ namespace FVMAdapt {
     const Boundary &face = checkedBoundary(element,boundary) ;
     if(!onBoundary(shape,boundary,point))
       throw std::invalid_argument("point is not on the chosen reference boundary") ;
-    ReferencePoint origin, u, v, result = {{0,0,0}} ;
-    boundaryBasis(shape,face,origin,u,v) ;
-    detail::ExactPoint offset, eu, ev ;
-    for(unsigned d = 0; d < 3; ++d) {
-      offset[d] = detail::exact(point[d])-detail::exact(origin[d]) ;
-      eu[d] = detail::exact(u[d]) ; ev[d] = detail::exact(v[d]) ;
-    }
-    const unsigned dimension = referenceElement(face.shape).dimension ;
-    if(dimension == 1) {
-      for(unsigned d = 0; d < 3; ++d)
-        if(u[d] != 0) {
-          result[0] = Fraction(offset[d]/eu[d]) ;
-          break ;
-        }
-    } else if(dimension == 2) {
-      bool found = false ;
-      for(unsigned a = 0; a < 3 && !found; ++a)
-        for(unsigned b = a+1; b < 3 && !found; ++b) {
-          const detail::Exact determinant = eu[a]*ev[b]-eu[b]*ev[a] ;
-          if(determinant == 0) continue ;
-          result[0] = Fraction((offset[a]*ev[b]-offset[b]*ev[a])/determinant) ;
-          result[1] = Fraction((eu[a]*offset[b]-eu[b]*offset[a])/determinant) ;
-          found = true ;
-        }
-    }
-    if(!containsExact(face.shape,result) || affinePoint(origin,u,v,result) != point)
+    const auto &frame = referenceData(element).boundaries[boundary] ;
+    const ReferencePoint result = frame.coordinates(point) ;
+    if(!containsExact(face.shape,result) || frame.apply(result) != point)
       throw std::invalid_argument("point is not on the chosen reference boundary") ;
     return result ;
   }
@@ -256,14 +317,7 @@ namespace FVMAdapt {
       throw std::out_of_range("reference orientation index") ;
     if(!containsExact(shape,point))
       throw std::invalid_argument("point is outside the oriented reference shape") ;
-    const ReferenceElement &element = referenceElement(shape) ;
-    const ReferencePoint origin = referenceVertex(shape,orientedVertex(shape,orientation,0)) ;
-    ReferencePoint u = {{0,0,0}}, v = {{0,0,0}} ;
-    if(element.vertexCount > 1)
-      u = difference(referenceVertex(shape,orientedVertex(shape,orientation,1)),origin) ;
-    if(element.vertexCount > 2)
-      v = difference(referenceVertex(shape,orientedVertex(shape,orientation,element.vertexCount-1)),origin) ;
-    return affinePoint(origin,u,v,point) ;
+    return referenceData(referenceElement(shape)).orientations[orientation].apply(point) ;
   }
 
 }

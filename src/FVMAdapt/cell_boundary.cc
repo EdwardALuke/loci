@@ -39,6 +39,12 @@ namespace FVMAdapt {
     using detail::exact ;
     typedef std::array<Exact,4> Plane ;
 
+    /// Borrow the original topology and accepted subdivision for this assembly.
+    struct CellPartitionView {
+      const CellTopology &topology ;
+      const AffineSubdivision &subdivision ;
+    } ;
+
     // Interior supports are canonical lines or planes in the original reference cell.
     struct Support {
       EntityKind kind ;
@@ -126,12 +132,12 @@ namespace FVMAdapt {
     }
 
     /// Check that cell partitions agree on original shared vertices, edges, and faces.
-    void checkTopology(const std::vector<CellPartition> &cells) {
+    void checkTopology(const std::vector<CellPartitionView> &cells) {
       std::set<EntityId> roots ;
       std::map<Entity,std::vector<EntityId>> entities ;
       std::map<std::pair<EntityKind,std::vector<EntityId>>,EntityId> ids ;
       unsigned dimension = 0 ;
-      for(const CellPartition &cell : cells) {
+      for(const CellPartitionView &cell : cells) {
         const CellTopology &topology = cell.topology ;
         const Shape shape = topology.shape() ;
         if(shape != Shape::triangle && shape != Shape::quad && shape != Shape::tet &&
@@ -198,10 +204,10 @@ namespace FVMAdapt {
     }
 
     /// Group leaf sides by their original boundary or exact interior supporting plane.
-    void collect(const std::vector<CellPartition> &cells, std::vector<LeafUse> &leaves,
+    void collect(const std::vector<CellPartitionView> &cells, std::vector<LeafUse> &leaves,
                  std::map<Support,Interface> &interfaces) {
       for(unsigned root = 0; root < cells.size(); ++root) {
-        const CellPartition &cell = cells[root] ; const Shape rootShape = cell.topology.shape() ;
+        const CellPartitionView &cell = cells[root] ; const Shape rootShape = cell.topology.shape() ;
         const ReferenceElement &rootElement = referenceElement(rootShape) ;
         const unsigned dimension = rootElement.dimension ;
         for(TreeNodeId id : cell.subdivision.leafIdsInCreationOrder()) {
@@ -251,7 +257,7 @@ namespace FVMAdapt {
     }
 
     /// Express one reconciled boundary piece in its owning original cell coordinates.
-    FaceSide makeSide(const std::vector<CellPartition> &cells, const std::vector<LeafUse> &leaves,
+    FaceSide makeSide(const std::vector<CellPartitionView> &cells, const std::vector<LeafUse> &leaves,
                       FaceUse use, const Support &support, const Cover &cover,
                       const std::vector<ReferencePoint> &points) {
       LeafUse owner = leaves[use.child] ; owner.boundary = use.boundary ;
@@ -357,7 +363,7 @@ namespace FVMAdapt {
     } ;
 
     /// Collect shared boundary points in each incident original cell's coordinates.
-    std::vector<PointIndex> indexPoints(const std::vector<CellPartition> &cells, const std::vector<CellFace> &faces) {
+    std::vector<PointIndex> indexPoints(const std::vector<CellPartitionView> &cells, const std::vector<CellFace> &faces) {
       std::map<Entity,std::vector<unsigned>> incident ;
       for(unsigned root = 0; root < cells.size(); ++root) {
         const CellTopology &topology = cells[root].topology ;
@@ -387,7 +393,7 @@ namespace FVMAdapt {
     }
 
     /// Insert shared refinement points into each matching polygon edge.
-    void closeEdges(const std::vector<CellPartition> &cells, std::vector<CellFace> &faces, std::size_t limit) {
+    void closeEdges(const std::vector<CellPartitionView> &cells, std::vector<CellFace> &faces, std::size_t limit) {
       const std::vector<PointIndex> points = indexPoints(cells,faces) ;
       std::size_t count = 0 ;
       for(CellFace &face : faces) {
@@ -427,63 +433,76 @@ namespace FVMAdapt {
       }
     }
 
+    /// Assemble connectivity without owning or modifying the source cells.
+    CellBoundaries assemble(const std::vector<CellPartitionView> &cells, BoundaryLimits limits) {
+      checkTopology(cells) ;
+      if(cells.size() > std::numeric_limits<unsigned>::max())
+        throw std::length_error("too many original cells") ;
+      std::size_t leafCount = 0 ;
+      for(const CellPartitionView &cell : cells) {
+        const std::size_t count = cell.subdivision.leafIdsInCreationOrder().size() ;
+        if(count > std::numeric_limits<unsigned>::max()-leafCount || count > limits.faces-leafCount)
+          throw std::length_error("too many leaves for boundary assembly") ;
+        leafCount += count ;
+      }
+      std::vector<LeafUse> leaves ;
+      std::map<Support,Interface> interfaces ;
+      collect(cells,leaves,interfaces) ;
+      CellBoundaries result ; std::size_t vertexCount = 0 ;
+      for(const auto &entry : interfaces) {
+        const Interface &interface = entry.second ;
+        if(interface.covers.size() > 2 || (entry.first.kind == EntityKind::cell && interface.covers.size() != 2))
+          throw std::invalid_argument("interface has an invalid number of incident roots or sides") ;
+        const Cover &first = interface.covers.begin()->second ;
+        const bool paired = interface.covers.size() == 2 ;
+        const Cover &second = paired ? std::next(interface.covers.begin())->second : first ;
+        if(paired && first.reversed == second.reversed)
+          throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
+        const auto matches = reconcileBoundary(interface.shape,first.uses,second.uses,limits.faces-result.faces.size()) ;
+        for(const BoundaryMatch &match : matches) {
+          if(match.vertices.size() > limits.vertices-vertexCount)
+            throw std::length_error("assembled face vertex limit exceeded") ;
+          vertexCount += match.vertices.size() ;
+          CellFace face ;
+          face.sides.push_back(makeSide(cells,leaves,match.first.face,entry.first,first,match.vertices)) ;
+          if(paired) face.sides.push_back(makeSide(cells,leaves,match.second.face,entry.first,second,match.vertices)) ;
+          const CellTopology &topology = cells[face.sides[0].cell.root].topology ;
+          for(const ReferencePoint &point : face.sides[0].points) face.vertices.push_back(topology.vertexKey(point)) ;
+          if(paired) {
+            const CellTopology &other = cells[face.sides[1].cell.root].topology ;
+            for(std::size_t v = 0; v < face.vertices.size(); ++v)
+              if(other.vertexKey(face.sides[1].points[v]) != face.vertices[v])
+                throw std::invalid_argument("shared boundary vertices disagree") ;
+          }
+          result.faces.push_back(std::move(face)) ;
+        }
+      }
+      closeEdges(cells,result.faces,limits.vertices) ;
+      std::sort(result.faces.begin(),result.faces.end(),[](const CellFace &a, const CellFace &b) { return a.vertices < b.vertices ; }) ;
+      std::map<std::pair<unsigned,TreeNodeId>,std::size_t> indices ;
+      for(const LeafUse &leaf : leaves) {
+        indices[{leaf.root,leaf.leaf}] = result.leaves.size() ;
+        result.leaves.push_back({leaf.root,leaf.leaf,{}}) ;
+      }
+      for(std::size_t f = 0; f < result.faces.size(); ++f)
+        for(const FaceSide &side : result.faces[f].sides)
+          result.leaves[indices.at({side.cell.root,side.cell.leaf})].faces.push_back({f,side.reversed}) ;
+      return result ;
+    }
+
   }
 
-  /// Reconcile triangle, quad, tet, pyramid, prism and hex subdivisions, including all incident edge points.
+  /// Reconcile the supplied cells without copying their histories.
   CellBoundaries assembleBoundaries(const std::vector<CellPartition> &cells, BoundaryLimits limits) {
-    checkTopology(cells) ;
-    if(cells.size() > std::numeric_limits<unsigned>::max())
-      throw std::length_error("too many original cells") ;
-    std::size_t leafCount = 0 ;
-    for(const CellPartition &cell : cells) {
-      const std::size_t count = cell.subdivision.leafIdsInCreationOrder().size() ;
-      if(count > std::numeric_limits<unsigned>::max()-leafCount || count > limits.faces-leafCount)
-        throw std::length_error("too many leaves for boundary assembly") ;
-      leafCount += count ;
-    }
-    std::vector<LeafUse> leaves ;
-    std::map<Support,Interface> interfaces ;
-    collect(cells,leaves,interfaces) ;
-    CellBoundaries result ; std::size_t vertexCount = 0 ;
-    for(const auto &entry : interfaces) {
-      const Interface &interface = entry.second ;
-      if(interface.covers.size() > 2 || (entry.first.kind == EntityKind::cell && interface.covers.size() != 2))
-        throw std::invalid_argument("interface has an invalid number of incident roots or sides") ;
-      const Cover &first = interface.covers.begin()->second ;
-      const bool paired = interface.covers.size() == 2 ;
-      const Cover &second = paired ? std::next(interface.covers.begin())->second : first ;
-      if(paired && first.reversed == second.reversed)
-        throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
-      const auto matches = reconcileBoundary(interface.shape,first.uses,second.uses,limits.faces-result.faces.size()) ;
-      for(const BoundaryMatch &match : matches) {
-        if(match.vertices.size() > limits.vertices-vertexCount)
-          throw std::length_error("assembled face vertex limit exceeded") ;
-        vertexCount += match.vertices.size() ;
-        CellFace face ;
-        face.sides.push_back(makeSide(cells,leaves,match.first.face,entry.first,first,match.vertices)) ;
-        if(paired) face.sides.push_back(makeSide(cells,leaves,match.second.face,entry.first,second,match.vertices)) ;
-        const CellTopology &topology = cells[face.sides[0].cell.root].topology ;
-        for(const ReferencePoint &point : face.sides[0].points) face.vertices.push_back(topology.vertexKey(point)) ;
-        if(paired) {
-          const CellTopology &other = cells[face.sides[1].cell.root].topology ;
-          for(std::size_t v = 0; v < face.vertices.size(); ++v)
-            if(other.vertexKey(face.sides[1].points[v]) != face.vertices[v])
-              throw std::invalid_argument("shared boundary vertices disagree") ;
-        }
-        result.faces.push_back(std::move(face)) ;
-      }
-    }
-    closeEdges(cells,result.faces,limits.vertices) ;
-    std::sort(result.faces.begin(),result.faces.end(),[](const CellFace &a, const CellFace &b) { return a.vertices < b.vertices ; }) ;
-    std::map<std::pair<unsigned,TreeNodeId>,std::size_t> indices ;
-    for(const LeafUse &leaf : leaves) {
-      indices[{leaf.root,leaf.leaf}] = result.leaves.size() ;
-      result.leaves.push_back({leaf.root,leaf.leaf,{}}) ;
-    }
-    for(std::size_t f = 0; f < result.faces.size(); ++f)
-      for(const FaceSide &side : result.faces[f].sides)
-        result.leaves[indices.at({side.cell.root,side.cell.leaf})].faces.push_back({f,side.reversed}) ;
-    return result ;
+    std::vector<CellPartitionView> views ; views.reserve(cells.size()) ;
+    for(const CellPartition &cell : cells) views.push_back({cell.topology,cell.subdivision}) ;
+    return assemble(views,limits) ;
+  }
+
+  /// Assemble local connectivity from one borrowed cell.
+  CellBoundaries assembleBoundaries(const CellTopology &topology, const AffineSubdivision &subdivision,
+                                   BoundaryLimits limits) {
+    return assemble({{topology,subdivision}},limits) ;
   }
 
 }

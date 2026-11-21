@@ -41,6 +41,7 @@ namespace FVMAdapt {
       BoundaryUse use ;
       Exact measure ; ///< Length in 1D; twice the positive polygon area in 2D.
       std::array<Exact,2> lower, upper ;
+      bool rectangular = false ; ///< Its axis-aligned bounds describe the entire piece.
     } ;
 
     /// Visit piece pairs whose bounds overlap, within one cover or across two covers.
@@ -148,6 +149,26 @@ namespace FVMAdapt {
       return result ;
     }
 
+    /// Counterclockwise rectangle vertices, starting at the lowest corner.
+    Polygon rectangleVertices(const std::array<Exact,2> &lower, const std::array<Exact,2> &upper) {
+      return {{{lower[0],lower[1],0}}, {{upper[0],lower[1],0}},
+              {{upper[0],upper[1],0}}, {{lower[0],upper[1],0}}} ;
+    }
+
+    /// Rectangular intersections need only interval bounds; other pieces use polygon clipping.
+    Polygon intersect(const Piece &first, const Piece &second, unsigned dimension) {
+      if(!first.rectangular || !second.rectangular)
+        return intersect(first.vertices,second.vertices,dimension) ;
+
+      std::array<Exact,2> lower, upper ;
+      for(unsigned d = 0; d < 2; ++d) {
+        lower[d] = std::max(first.lower[d],second.lower[d]) ;
+        upper[d] = std::min(first.upper[d],second.upper[d]) ;
+        if(lower[d] >= upper[d]) return {} ;
+      }
+      return rectangleVertices(lower,upper) ;
+    }
+
     /// Return exact segment length or twice polygon area in boundary coordinates.
     Exact measure(const Polygon &vertices, unsigned dimension) {
       if(vertices.empty()) return 0 ;
@@ -182,6 +203,21 @@ namespace FVMAdapt {
       if(determinant == 0)
         throw std::invalid_argument("boundary placement is degenerate") ;
       Piece result ; result.use = use ;
+      result.rectangular = frame == Shape::quad && use.shape == Shape::quad &&
+        ((a[1] == 0 && b[0] == 0) || (a[0] == 0 && b[1] == 0)) ;
+      if(result.rectangular) {
+        for(unsigned d = 0; d < 2; ++d) {
+          const Exact end = origin[d]+a[d]+b[d] ;
+          result.lower[d] = std::min(origin[d],end) ;
+          result.upper[d] = std::max(origin[d],end) ;
+          if(result.lower[d] < 0 || result.upper[d] > 1)
+            throw std::invalid_argument("boundary placement is outside the reference frame") ;
+        }
+        result.vertices = rectangleVertices(result.lower,result.upper) ;
+        result.measure = 2*(result.upper[0]-result.lower[0])*(result.upper[1]-result.lower[1]) ;
+        return result ;
+      }
+
       const unsigned count = referenceElement(use.shape).vertexCount ;
       result.vertices.reserve(count) ;
       for(unsigned i = 0; i < count; ++i) {
@@ -220,7 +256,7 @@ namespace FVMAdapt {
         result.push_back(placedPiece(use,frame,dimension)) ;
       }
       overlappingPieces(result,nullptr,dimension,[&](const Piece &a, const Piece &b) {
-        if(!intersect(a.vertices,b.vertices,dimension).empty())
+        if((a.rectangular && b.rectangular) || !intersect(a,b,dimension).empty())
           throw std::invalid_argument("boundary cover pieces overlap") ;
       }) ;
       return result ;
@@ -263,26 +299,36 @@ namespace FVMAdapt {
     if(shape != Shape::segment && shape != Shape::triangle && shape != Shape::quad)
       throw std::invalid_argument("boundary reconciliation requires a segment, triangle or quad") ;
     const unsigned dimension = shape == Shape::segment ? 1 : 2 ;
-    const std::vector<Piece> a = pieces(first,shape,dimension), b = pieces(second,shape,dimension) ;
-    Exact firstMeasure = 0, secondMeasure = 0, commonMeasure = 0 ;
-    for(const Piece &piece : a) firstMeasure += piece.measure ;
-    for(const Piece &piece : b) secondMeasure += piece.measure ;
+    const std::vector<Piece> a = pieces(first,shape,dimension) ;
     std::vector<BoundaryMatch> result ;
-    overlappingPieces(a,&b,dimension,[&](const Piece &left, const Piece &right) {
-        const Polygon intersection = intersect(left.vertices,right.vertices,dimension) ;
+    const auto append = [&](const Piece &left, const Piece &right, const Polygon &vertices) {
+      if(result.size() >= maxPieces || result.size() == result.max_size())
+        throw std::length_error("boundary reconciliation exceeds the piece limit") ;
+      BoundaryMatch match ;
+      match.first = left.use ; match.second = right.use ;
+      for(const ExactPoint &point : vertices)
+        match.vertices.push_back({{Fraction(point[0]),Fraction(point[1]),Fraction(point[2])}}) ;
+      result.push_back(std::move(match)) ;
+    } ;
+
+    if(&first == &second) {
+      // An unpaired boundary needs the validated cover without intersecting it with itself.
+      for(const Piece &piece : a) append(piece,piece,piece.vertices) ;
+    } else {
+      const std::vector<Piece> b = pieces(second,shape,dimension) ;
+      Exact firstMeasure = 0, secondMeasure = 0, commonMeasure = 0 ;
+      for(const Piece &piece : a) firstMeasure += piece.measure ;
+      for(const Piece &piece : b) secondMeasure += piece.measure ;
+      overlappingPieces(a,&b,dimension,[&](const Piece &left, const Piece &right) {
+        const Polygon intersection = intersect(left,right,dimension) ;
         if(intersection.empty()) return ;
         commonMeasure += measure(intersection,dimension) ;
-        if(result.size() >= maxPieces || result.size() == result.max_size())
-          throw std::length_error("boundary reconciliation exceeds the piece limit") ;
-        BoundaryMatch match ;
-        match.first = left.use ; match.second = right.use ;
-        for(const ExactPoint &point : intersection)
-          match.vertices.push_back({{Fraction(point[0]),Fraction(point[1]),Fraction(point[2])}}) ;
-        result.push_back(std::move(match)) ;
-    }) ;
-    // Nonoverlapping covers agree when their entire measure belongs to the intersection.
-    if(commonMeasure != firstMeasure || commonMeasure != secondMeasure)
-      throw std::invalid_argument("boundary covers occupy different regions") ;
+        append(left,right,intersection) ;
+      }) ;
+      // Nonoverlapping covers agree when their entire measure belongs to the intersection.
+      if(commonMeasure != firstMeasure || commonMeasure != secondMeasure)
+        throw std::invalid_argument("boundary covers occupy different regions") ;
+    }
     std::sort(result.begin(),result.end(),[](const BoundaryMatch &a, const BoundaryMatch &b) {
       return a.vertices < b.vertices ;
     }) ;

@@ -88,6 +88,11 @@ namespace FVMAdapt {
   /// Input order changes incidence indices, but not canonical face connectivity. Inputs are unchanged.
   CellBoundaries assembleBoundaries(const std::vector<CellPartition> &cells, BoundaryLimits limits) ;
 
+  /// Assemble one original cell without copying its topology or accepted subdivision.
+  /// The inputs are borrowed only for this call; the result owns its connectivity.
+  CellBoundaries assembleBoundaries(const CellTopology &topology, const AffineSubdivision &subdivision,
+                                   BoundaryLimits limits) ;
+
 }
 }
 
