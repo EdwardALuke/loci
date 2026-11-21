@@ -145,16 +145,20 @@ namespace FVMAdapt {
       return polygon ;
     }
 
-    /// Map a point between corresponding triangles and compute its derivatives.
-    MapValue affineTriangle(const std::array<Point,3> &q,const std::array<Point,3> &p,const Point &x) {
-      const long double a=static_cast<long double>(q[1][0])-q[0][0],b=static_cast<long double>(q[2][0])-q[0][0],
-        c=static_cast<long double>(q[1][1])-q[0][1],d=static_cast<long double>(q[2][1])-q[0][1],det=a*d-b*c ;
+    /// Map local triangle coordinates to physical positions and derivatives.
+    MapValue affineTriangle(const std::array<Point,3> &local,const std::array<Point,3> &physical,const Point &point) {
+      const long double a=static_cast<long double>(local[1][0])-local[0][0],b=static_cast<long double>(local[2][0])-local[0][0],
+        c=static_cast<long double>(local[1][1])-local[0][1],d=static_cast<long double>(local[2][1])-local[0][1],det=a*d-b*c ;
       require(det!=0,"surface triangle has zero chart area") ;
-      const long double dx=static_cast<long double>(x[0])-q[0][0],dy=static_cast<long double>(x[1])-q[0][1],u=(d*dx-b*dy)/det,v=(a*dy-c*dx)/det ;
+      const long double dx=static_cast<long double>(point[0])-local[0][0],dy=static_cast<long double>(point[1])-local[0][1],
+        u=(d*dx-b*dy)/det,v=(a*dy-c*dx)/det ;
+
       MapValue out{{},{},true} ;
       for(unsigned k=0;k<3;++k) {
-        const long double e=static_cast<long double>(p[1][k])-p[0][k],f=static_cast<long double>(p[2][k])-p[0][k] ;
-        out.position[k]=p[0][k]+u*e+v*f ; out.jacobian[0][k]=(d*e-c*f)/det ; out.jacobian[1][k]=(a*f-b*e)/det ;
+        const long double e=static_cast<long double>(physical[1][k])-physical[0][k],f=static_cast<long double>(physical[2][k])-physical[0][k] ;
+        out.position[k]=physical[0][k]+u*e+v*f ;
+        out.jacobian[0][k]=(d*e-c*f)/det ;
+        out.jacobian[1][k]=(a*f-b*e)/det ;
       }
       return out ;
     }
@@ -188,22 +192,28 @@ namespace FVMAdapt {
           exact_[0][d]=p[0][d] ;
           origin_[d]=p[0][d].convert_to<long double>() ;
           for(unsigned i=0;i<2;++i) {
-            exact_[i+1][d]=p[i+1][d]-p[0][d] ; derivative_[i][d]=exact_[i+1][d].convert_to<long double>() ;
+            exact_[i+1][d]=p[i+1][d]-p[0][d] ;
+            derivative_[i][d]=exact_[i+1][d].convert_to<long double>() ;
           }
         }
       }
 
       /// Expose the sector's exact affine coefficients for validity checks.
       detail::ExactMapView algebra() const {
-        detail::ExactMapView view ; view.kind=detail::ExactMapView::Kind::affine ; view.origin=exact_[0] ;
-        view.columns[0]=exact_[1] ; view.columns[1]=exact_[2] ; return view ;
+        detail::ExactMapView view ;
+        view.kind=detail::ExactMapView::Kind::affine ;
+        view.origin=exact_[0] ;
+        view.columns[0]=exact_[1] ;
+        view.columns[1]=exact_[2] ;
+        return view ;
       }
 
       Shape shape() const override { return Shape::triangle ; }
 
       /// Evaluate the retained affine triangle and its constant derivatives.
       MapValue evaluate(const Point &q) const override {
-        finite(q) ; MapValue out{{},{},true} ;
+        finite(q) ;
+        MapValue out{{},{},true} ;
         for(unsigned d=0;d<3;++d) {
           out.position[d]=origin_[d]+q[0]*derivative_[0][d]+q[1]*derivative_[1][d] ;
           for(unsigned i=0;i<2;++i) out.jacobian[i][d]=derivative_[i][d] ;
@@ -272,8 +282,8 @@ namespace FVMAdapt {
       throw std::invalid_argument("piecewise geometry requires a supported chart placement") ;
     }
 
-    /// Select the incident fan sector, allowing only outer-boundary roundoff.
-    unsigned fanSector(ReferenceCorners refs,Shape shape,const ExactPoint &point) {
+    /// Select a retained sector using exact scores; only outer-boundary roundoff is allowed.
+    unsigned retainedFanSector(ReferenceCorners refs,Shape shape,const ExactPoint &point) {
       const auto c=referenceCenter(shape) ;
       const XY x{{point[0],point[1]}} ;
       unsigned selected=0 ;
@@ -287,6 +297,7 @@ namespace FVMAdapt {
           inside=inside && value>=0 ;
           if(e==0 || value<score) score=value ;
         }
+        // Reference corners are counterclockwise; seams choose the first incident sector.
         if(inside) return i ;
         if(i==0 || score>best) {
           best=score ;
@@ -294,14 +305,41 @@ namespace FVMAdapt {
         }
       }
 
-      // Accepted chart coordinates can round just beyond an outer edge. Continue
-      // the same nearest sector as evaluation, without moving those coordinates.
+      // Keep accepted coordinates that round just beyond an outer edge.
       const Exact tolerance=64*std::numeric_limits<double>::epsilon() ;
       require(point[2]*point[2]<=tolerance*tolerance,"surface piece lies outside its retained fan") ;
       for(unsigned e=0;e<refs.size();++e) {
         const auto edge=exactPolygon({refs[e],refs[(e+1)%refs.size()]}) ;
         const Exact distance=turn(edge[0],edge[1],x),dx=edge[1][0]-edge[0][0],dy=edge[1][1]-edge[0][1] ;
         require(distance>=0 || distance*distance<=tolerance*tolerance*(dx*dx+dy*dy),"surface piece lies outside its retained fan") ;
+      }
+      return selected ;
+    }
+
+    /// Select an evaluation sector; rounded fallback scores permit finite extrapolation.
+    unsigned evaluationFanSector(ReferenceCorners refs,const Point &center,const Point &point) {
+      unsigned selected=0 ;
+      long double best=-std::numeric_limits<long double>::infinity() ;
+      const XY x{{Exact(point[0]),Exact(point[1])}} ;
+      for(unsigned i=0;i<refs.size();++i) {
+        const auto triangle=exactPolygon({center,refs[i],refs[(i+1)%refs.size()]}) ;
+        const auto sign=twiceSignedArea(triangle)>0 ? 1:-1 ;
+        bool inside=true ;
+        long double score=std::numeric_limits<long double>::infinity() ;
+        for(unsigned e=0;e<3;++e) {
+          const Exact t=sign*turn(triangle[e],triangle[(e+1)%3],x) ;
+          inside=inside && t>=0 ;
+          score=std::min(score,t.convert_to<long double>()) ;
+        }
+        // Containment is exact; seams choose the first incident sector.
+        if(inside) {
+          selected=i ;
+          break ;
+        }
+        if(score>best) {
+          best=score ;
+          selected=i ;
+        }
       }
       return selected ;
     }
@@ -319,17 +357,22 @@ namespace FVMAdapt {
       const auto &a=corners[sector],&b=corners[(sector+1)%4] ;
       const Exact ax=Exact(a[0])-Exact(.5),ay=Exact(a[1])-Exact(.5),bx=Exact(b[0])-Exact(.5),by=Exact(b[1])-Exact(.5),det=ax*by-bx*ay ;
       const Exact x=q[0]-Exact(.5),y=q[1]-Exact(.5),u=(by*x-bx*y)/det,v=(ax*y-ay*x)/det ;
-      ExactPoint p ; for(unsigned d=0;d<3;++d) p[d]=Exact(center[d])+u*(edge[0][d]-Exact(center[d]))+v*(edge[1][d]-Exact(center[d])) ;
+      ExactPoint p ;
+      for(unsigned d=0;d<3;++d)
+        p[d]=Exact(center[d])+u*(edge[0][d]-Exact(center[d]))+v*(edge[1][d]-Exact(center[d])) ;
       return p ;
     }
 
     /// Blend an edge curve toward the center and compute one-sided derivatives.
     MapValue boundaryFanValue(const GeometryMap &edge,const Point &center,unsigned sector,const Point &q,long double centerParameter=.5L) {
-      finite(q) ; const auto &corners=referenceElement(Shape::quad).vertices ;
+      finite(q) ;
+      const auto &corners=referenceElement(Shape::quad).vertices ;
       const auto &a=corners[sector],&b=corners[(sector+1)%4] ;
       const long double ax=a[0]-.5L,ay=a[1]-.5L,bx=b[0]-.5L,by=b[1]-.5L,det=ax*by-bx*ay ;
       const long double x=static_cast<long double>(q[0])-.5L,y=static_cast<long double>(q[1])-.5L,
         u=(by*x-bx*y)/det,v=(ax*y-ay*x)/det,r=u+v,t=r==0 ? centerParameter:v/r ;
+
+      // r is zero at the center and one on the edge; t runs along that edge.
       const auto value=edge.evaluate({{double(t),0,0}}) ;
       MapValue out{{},{},value.hasJacobian} ;
       const std::array<long double,2> du{{by/det,-bx/det}},dv{{-ay/det,ax/det}} ;
@@ -346,20 +389,30 @@ namespace FVMAdapt {
 
     // A selected edge branch extends over its whole radial sector.
     class BoundaryFanSectorMap final : public GeometryMap {
-      Map edge_ ; Point center_ ; unsigned sector_ ; long double centerParameter_ ; detail::ExactMapView affine_ ;
+      Map edge_ ;
+      Point center_ ;
+      unsigned sector_ ;
+      long double centerParameter_ ;
+      detail::ExactMapView affine_ ;
       std::array<long double,3> origin_{} ;
       std::array<std::array<long double,3>,2> derivative_{} ;
     public:
       /// Retain one edge branch and its radial sector, caching affine derivatives when possible.
       BoundaryFanSectorMap(Map edge,Point center,unsigned sector,const Exact &centerParameter)
         :edge_(std::move(edge)),center_(center),sector_(sector),centerParameter_(centerParameter.convert_to<long double>()) {
-        std::array<ExactPoint,2> ends{{{{0,0,0}},{{1,0,0}}}} ; std::size_t remaining=4096 ;
+        std::array<ExactPoint,2> ends{{{{0,0,0}},{{1,0,0}}}} ;
+        std::size_t remaining=4096 ;
         if(!detail::affineTrace(*edge_,ends,remaining)) return ;
-        affine_.kind=detail::ExactMapView::Kind::affine ; affine_.origin=radialPosition(center_,ends,sector_,{{0,0}}) ;
+
+        affine_.kind=detail::ExactMapView::Kind::affine ;
+        affine_.origin=radialPosition(center_,ends,sector_,{{0,0}}) ;
         const std::array<XY,2> q{{{{1,0}},{{0,1}}}} ;
         for(unsigned i=0;i<2;++i) {
           const auto p=radialPosition(center_,ends,sector_,q[i]) ;
-          for(unsigned d=0;d<3;++d) { affine_.columns[i][d]=p[d]-affine_.origin[d] ; derivative_[i][d]=affine_.columns[i][d].convert_to<long double>() ; }
+          for(unsigned d=0;d<3;++d) {
+            affine_.columns[i][d]=p[d]-affine_.origin[d] ;
+            derivative_[i][d]=affine_.columns[i][d].convert_to<long double>() ;
+          }
         }
         for(unsigned d=0;d<3;++d) origin_[d]=affine_.origin[d].convert_to<long double>() ;
       }
@@ -377,7 +430,8 @@ namespace FVMAdapt {
       /// Evaluate the fixed radial sector using its affine form when available.
       MapValue evaluate(const Point &q) const override {
         if(affine_.kind!=detail::ExactMapView::Kind::affine) return boundaryFanValue(*edge_,center_,sector_,q,centerParameter_) ;
-        finite(q) ; MapValue out{{},{},true} ;
+        finite(q) ;
+        MapValue out{{},{},true} ;
         for(unsigned d=0;d<3;++d) {
           out.position[d]=origin_[d]+q[0]*derivative_[0][d]+q[1]*derivative_[1][d] ;
           for(unsigned i=0;i<2;++i) out.jacobian[i][d]=derivative_[i][d] ;
@@ -388,16 +442,21 @@ namespace FVMAdapt {
 
     /// A fixed planar fan sector evaluated in the original surface coordinates.
     class FanSectorMap final : public GeometryMap {
-      std::shared_ptr<const FanMap> fan_ ; unsigned sector_ ;
+      std::shared_ptr<const FanMap> fan_ ;
+      unsigned sector_ ;
     public:
       FanSectorMap(std::shared_ptr<const FanMap> fan,unsigned sector):fan_(std::move(fan)),sector_(sector) {}
 
       /// Expose the sector's exact affine coefficients for validity checks.
       detail::ExactMapView algebra() const {
-        detail::ExactMapView view ; view.kind=detail::ExactMapView::Kind::affine ;
+        detail::ExactMapView view ;
+        view.kind=detail::ExactMapView::Kind::affine ;
         view.origin=fanPosition(*fan_,sector_,{{0,0}}) ;
         const std::array<XY,2> q{{{{1,0}},{{0,1}}}} ;
-        for(unsigned i=0;i<2;++i) { const auto p=fanPosition(*fan_,sector_,q[i]) ; for(unsigned d=0;d<3;++d) view.columns[i][d]=p[d]-view.origin[d] ; }
+        for(unsigned i=0;i<2;++i) {
+          const auto p=fanPosition(*fan_,sector_,q[i]) ;
+          for(unsigned d=0;d<3;++d) view.columns[i][d]=p[d]-view.origin[d] ;
+        }
         return view ;
       }
 
@@ -409,7 +468,9 @@ namespace FVMAdapt {
 
       /// Evaluate one fixed fan triangle in the original surface coordinates.
       MapValue evaluate(const Point &q) const override {
-        finite(q) ; const auto r=fan_->referenceCorners() ; const unsigned i=sector_,j=(i+1)%r.size() ;
+        finite(q) ;
+        const auto r=fan_->referenceCorners() ;
+        const unsigned i=sector_,j=(i+1)%r.size() ;
         return affineTriangle({{referenceCenter(shape()),r[i],r[j]}},{{fan_->center(),fan_->corners()[i],fan_->corners()[j]}},q) ;
       }
     } ;
@@ -433,10 +494,11 @@ namespace FVMAdapt {
     Map selectMapPiece(Map map,const ExactPoint &q,unsigned depth=0) {
       if(depth>128) throw std::length_error("surface map graph exceeds its depth limit") ;
       if(const auto *fan=dynamic_cast<const FanMap *>(map.get()))
-        return std::make_shared<FanSectorMap>(std::dynamic_pointer_cast<const FanMap>(map),fanSector(fan->referenceCorners(),fan->shape(),q)) ;
+        return std::make_shared<FanSectorMap>(std::dynamic_pointer_cast<const FanMap>(map),retainedFanSector(fan->referenceCorners(),fan->shape(),q)) ;
       if(const auto *fan=dynamic_cast<const BoundaryFanMap *>(map.get())) {
-        const unsigned sector=fanSector(fan->referenceCorners(),fan->shape(),q) ;
-        const auto refs=fan->referenceCorners() ; const auto a=exactPolygon({refs[sector]})[0],b=exactPolygon({refs[(sector+1)%4]})[0] ;
+        const unsigned sector=retainedFanSector(fan->referenceCorners(),fan->shape(),q) ;
+        const auto refs=fan->referenceCorners() ;
+        const auto a=exactPolygon({refs[sector]})[0],b=exactPolygon({refs[(sector+1)%4]})[0] ;
         const Exact ax=a[0]-Exact(.5),ay=a[1]-Exact(.5),bx=b[0]-Exact(.5),by=b[1]-Exact(.5),det=ax*by-bx*ay ;
         const Exact x=q[0]-Exact(.5),y=q[1]-Exact(.5),u=(by*x-bx*y)/det,v=(ax*y-ay*x)/det,r=u+v,t=r==0 ? Exact(.5):Exact(v/r) ;
         return std::make_shared<BoundaryFanSectorMap>(selectMapPiece(fan->edges()[sector],{{t,0,0}},depth+1),fan->center(),sector,t) ;
@@ -731,7 +793,10 @@ namespace FVMAdapt {
   FanMap::FanMap(Shape shape,std::vector<Point> corners,Point middle):shape_(shape),corners_(std::move(corners)),center_(middle) {
     require(shape==Shape::triangle || shape==Shape::quad || shape==Shape::polygon,"fan requires a surface shape") ;
     require(shape==Shape::polygon ? corners_.size()>=3:corners_.size()==referenceElement(shape).vertexCount,"fan corner count differs from its shape") ;
-    finite(center_) ; for(const auto &p:corners_) finite(p) ; validateFan(corners_,center_) ; reference_=reference(shape,corners_.size()) ;
+    finite(center_) ;
+    for(const auto &p:corners_) finite(p) ;
+    validateFan(corners_,center_) ;
+    reference_=reference(shape,corners_.size()) ;
   }
 
   /// Test membership in the fan's native or regular-polygon reference domain.
@@ -740,44 +805,27 @@ namespace FVMAdapt {
   }
 
   /// Evaluate the selected planar fan sector and its one-sided derivatives.
-  MapValue FanMap::evaluate(const Point &p) const {
-    finite(p) ;
-    const auto c=referenceCenter(shape_) ;
-    unsigned selected=0 ;
-    long double best=-std::numeric_limits<long double>::infinity() ;
-    const XY x{{Exact(p[0]),Exact(p[1])}} ;
-    for(unsigned i=0;i<reference_.size();++i) {
-      const auto triangle=exactPolygon({c,reference_[i],reference_[(i+1)%reference_.size()]}) ;
-      const auto sign=twiceSignedArea(triangle)>0 ? 1:-1 ;
-      bool inside=true ;
-      long double score=std::numeric_limits<long double>::infinity() ;
-      for(unsigned e=0;e<3;++e) {
-        const Exact t=sign*turn(triangle[e],triangle[(e+1)%3],x) ;
-        inside=inside && t>=0 ;
-        score=std::min(score,t.convert_to<long double>()) ;
-      }
-      if(inside) {
-        selected=i ;
-        break ;
-      }
-      if(score>best) {
-        best=score ;
-        selected=i ;
-      }
-    }
-    return affineTriangle({{c,reference_[selected],reference_[(selected+1)%reference_.size()]}},
-      {{center_,corners_[selected],corners_[(selected+1)%corners_.size()]}},p) ;
+  MapValue FanMap::evaluate(const Point &local) const {
+    finite(local) ;
+    const auto center=referenceCenter(shape_) ;
+    const auto sector=evaluationFanSector(referenceCorners(),center,local) ;
+    return affineTriangle({{center,reference_[sector],reference_[(sector+1)%reference_.size()]}},
+      {{center_,corners_[sector],corners_[(sector+1)%corners_.size()]}},local) ;
   }
 
   /// Retain a closed loop of four boundary curves and its physical center.
   BoundaryFanMap::BoundaryFanMap(std::array<Map,4> edges,Point center):edges_(std::move(edges)),center_(center) {
-    finite(center_) ; std::array<Point,4> corners ;
+    finite(center_) ;
+    std::array<Point,4> corners ;
     for(unsigned e=0;e<4;++e) {
       require(edges_[e] && edges_[e]->shape()==Shape::segment,"boundary fan requires four segment maps") ;
-      corners[e]=edges_[e]->position({{0,0,0}}) ; finite(corners[e]) ;
+      corners[e]=edges_[e]->position({{0,0,0}}) ;
+      finite(corners[e]) ;
     }
+
     for(unsigned e=0;e<4;++e) {
-      const auto end=edges_[e]->position({{1,0,0}}) ; finite(end) ;
+      const auto end=edges_[e]->position({{1,0,0}}) ;
+      finite(end) ;
       for(unsigned d=0;d<3;++d) require(std::abs(end[d]-corners[(e+1)%4][d])<=64*std::numeric_limits<double>::epsilon()*
         std::max({1.,std::abs(end[d]),std::abs(corners[(e+1)%4][d])}),"boundary fan edges do not meet") ;
     }
@@ -787,6 +835,7 @@ namespace FVMAdapt {
   MapValue BoundaryFanMap::evaluate(const Point &q) const {
     finite(q) ;
     const long double x=static_cast<long double>(q[0])-.5L,y=static_cast<long double>(q[1])-.5L ;
+    // Ties select the first incident sector, including sector zero at the center.
     const unsigned sector=y<=-std::abs(x) ? 0:x>=std::abs(y) ? 1:y>=std::abs(x) ? 2:3 ;
     return boundaryFanValue(*edges_[sector],center_,sector,q) ;
   }
@@ -796,7 +845,8 @@ namespace FVMAdapt {
     require(source_ && source_->dimension()==2 && !dynamic_cast<const SurfacePatchMap *>(source_.get()),"surface patch requires an unpatched surface source") ;
     require(!hasSurfacePieces(*source_) || dynamic_cast<const FanMap *>(source_.get()) || dynamic_cast<const BoundaryFanMap *>(source_.get()) || dynamic_cast<const BoundarySurfaceMap *>(source_.get()),
             "surface patch requires a direct retained surface source") ;
-    require(corners_.size()>=3,"surface patch requires at least three corners") ; requireConvex(exactPolygon(corners_)) ;
+    require(corners_.size()>=3,"surface patch requires at least three corners") ;
+    requireConvex(exactPolygon(corners_)) ;
     for(const auto &p:corners_) require(source_->containsReference(p,64*std::numeric_limits<double>::epsilon()),"surface patch lies outside its source") ;
     placement_=coordinates(corners_) ;
   }

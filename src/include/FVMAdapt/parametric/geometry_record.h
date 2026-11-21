@@ -185,6 +185,9 @@ namespace FVMAdapt {
     // maps_ owns the evaluators used as pointer keys.
     std::unordered_map<const GeometryMap*,MapId> captured_ ;
     std::size_t controls_ = 0, bytes_ = 0 ;
+
+    /// Build from retained maps and earlier evaluators in the same pending batch.
+    CachedMap buildEvaluator(const GeometryRecord &record,const std::vector<CachedMap> &pending) const ;
   public:
     explicit GeometryStore(GeometryLimits limits = {}) : limits_(limits) {}
 
