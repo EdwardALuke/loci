@@ -85,7 +85,10 @@ namespace Loci {
     bool directionalBalance = false ; ///< Native hex/prism balance splits follow active divided-face directions.
     bool automaticSplit = false ; ///< Choose native hex/prism directions from leaf edge lengths.
     double splitAspectRatio = 2 ; ///< Split only long directions when this ratio is exceeded.
-    double minEdgeLength = 0 ; ///< Automatic/geometric half-edge cutoff in grid units; balancing may refine further.
+    /// Half-edge cutoff in grid units for tagged and geometric requests; zero disables it.
+    /// Uses endpoint lengths, excluding the protected axis; equality permits a split.
+    /// Explicit cuts and balancing may refine further.
+    double minEdgeLength = 0 ;
     int extrusionAxis = -1 ; ///< -1 for 3D; 0/1/2 protects an X/Y/Z extrusion.
     int maxDepth = 10 ; ///< Maximum split depth, at most thirty.
     int maxNodes = 1000000 ; ///< Retained tree nodes per original cell.

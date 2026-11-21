@@ -47,9 +47,10 @@ namespace FVMAdapt {
   }
 
   /// Choose refinement directions from mapped edge lengths and the requested size cutoff.
-  std::optional<SplitOperation> automaticSplit(const GeometryMap &geometry, double aspectRatio, double minEdgeLength) {
+  std::optional<SplitOperation> automaticSplit(const GeometryMap &geometry, double aspectRatio, double minEdgeLength, unsigned directions) {
     if(!std::isfinite(aspectRatio) || aspectRatio<=1 || !std::isfinite(minEdgeLength) || minEdgeLength<0)
       throw std::invalid_argument("automatic splitting requires a finite aspect ratio greater than one and a nonnegative edge cutoff") ;
+    if(directions>7) throw std::invalid_argument("invalid automatic split directions") ;
     const auto shape=geometry.shape() ;
     if(shape!=Shape::hex && shape!=Shape::prism && shape!=Shape::tet && shape!=Shape::pyramid)
       throw std::invalid_argument("automatic splitting requires a native volume cell") ;
@@ -70,11 +71,15 @@ namespace FVMAdapt {
       shortest[group]=std::min(shortest[group],length) ;
     }
     const unsigned groups=shape==Shape::hex ? 3:shape==Shape::prism ? 2:1 ;
-    const double minimum=*std::min_element(mean.begin(),mean.begin()+groups) ;
+    std::array<bool,3> allowed{} ;
+    for(unsigned g=0;g<groups;++g)
+      allowed[g]=shape==Shape::hex ? (directions&(1u<<g)) : shape==Shape::prism ? (directions&(g==0 ? 3u:4u)) : directions!=0 ;
+    double minimum=std::numeric_limits<double>::infinity() ;
+    for(unsigned g=0;g<groups;++g) if(allowed[g]) minimum=std::min(minimum,mean[g]) ;
     std::array<bool,3> selected{} ; bool stretched=false, any=false ;
-    for(unsigned g=0;g<groups;++g) stretched=stretched || mean[g]/minimum>aspectRatio ;
+    for(unsigned g=0;g<groups;++g) if(allowed[g]) stretched=stretched || mean[g]/minimum>aspectRatio ;
     for(unsigned g=0;g<groups;++g) {
-      selected[g]=(!stretched || mean[g]/minimum>aspectRatio) && shortest[g]/2>=minEdgeLength ;
+      selected[g]=allowed[g] && (!stretched || mean[g]/minimum>aspectRatio) && shortest[g]/2>=minEdgeLength ;
       any=any || selected[g] ;
     }
     if(!any) return std::nullopt ;

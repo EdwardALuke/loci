@@ -196,6 +196,10 @@ points are used on both end faces, preserving the extrusion thickness.
 The triangle produces three quads and the quad produces four, each extended
 through that thickness.
 
+Native splits can also protect the extrusion direction. Automatic selection
+compares only the in-plane edge lengths: a long hex splits in its long direction,
+while a prism subdivides its triangular ends. Both preserve the thickness.
+
 ## Supported Geometry and Splits {#fvmadapt_geometry_support}
 
 The [center methods](@ref fvmadapt_reference_geometry) are reference, weighted

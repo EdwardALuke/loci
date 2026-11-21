@@ -77,7 +77,7 @@ namespace FVMAdapt {
     /// Geometric selection then refines descendants to its cutoff. changed is true only when the candidate differs.
     std::optional<ParametricCellData> tryEditCompactHex(const std::vector<ParametricLeafRequest> &requests,int refinementLevels = 1,
         CenterMethod method = CenterMethod::reference,const IncomingFacePlans &incoming = {},
-        bool *changed = nullptr,const GeometricRefinement *selection = nullptr) const ;
+        bool *changed = nullptr,const GeometricRefinement *selection = nullptr,double minEdgeLength = 0) const ;
 
     /// Compact plan, or an empty plan for an original hex; null for other representations.
     const HexPlan *hexPlan() const ;

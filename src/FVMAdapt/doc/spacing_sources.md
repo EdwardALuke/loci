@@ -38,7 +38,7 @@ This is a proximity estimate, not an exact segment/cell intersection.
 
 Children are checked recursively in the same proposal. The selected split
 family and center method apply; automatic directions are optional for native
-3D cells. Extrusion ignores thickness in the edge-size check but samples sources
+hexes and prisms. Extrusion ignores thickness in the edge-size check but samples sources
 in physical 3D coordinates. `minEdgeLength`, if positive, limits these requests;
 balancing may refine further. Invalid files or exhausted depth/node limits
 reject the proposal and retain the accepted mesh.

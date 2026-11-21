@@ -528,9 +528,9 @@ namespace FVMAdapt {
 
   /// Merge face requirements and apply cell refinement or coarsening requests.
   bool CompactHexCell::edit(const std::vector<ParametricLeafRequest> &requests,int levels,CenterMethod method,
-      const std::array<const FacePlan *,6> &incoming,const GeometricRefinement *selection) {
+      const std::array<const FacePlan *,6> &incoming,const GeometricRefinement *selection,double minEdgeLength) {
     std::unique_ptr<HexBoundary> boundary ;
-    bool changed=!requests.empty() ;
+    bool changed=false ;
     // Merge neighboring face requirements before applying local cell requests.
     for(unsigned f=0;f<6;++f) if(incoming[f] && !incoming[f]->empty() && *incoming[f]!=faces[f]) {
       if(!boundary) boundary=std::make_unique<HexBoundary>(*this,std::vector<ParametricNodeKey>{},false) ;
@@ -540,6 +540,26 @@ namespace FVMAdapt {
         require(std::isfinite(x),"nonfinite shared boundary point") ;
       changed=changed || boundary->locations.size()!=points ;
     }
+
+    std::vector<Point> points ;
+    if(minEdgeLength>0 || (selection && selection->select)) points.reserve(8) ;
+    const auto &hex=referenceElement(Shape::hex) ;
+    const auto leafGeometry=[&](HexPlan::Cell leaf) {
+      points.clear() ;
+      if(leaf==0) points=corners ;
+      else {
+        if(!boundary) boundary=std::make_unique<HexBoundary>(*this,std::vector<ParametricNodeKey>{},false) ;
+        for(auto vertex:boundary->cells[leaf].vertices) points.push_back(boundary->position(vertex)) ;
+      }
+      double shortest=std::numeric_limits<double>::max() ;
+      for(unsigned e=0;e<12;++e) {
+        const auto &a=points[hex.edges[e][0]],&b=points[hex.edges[e][1]] ;
+        double square=0 ;
+        for(unsigned d=0;d<3;++d) square+=(b[d]-a[d])*(b[d]-a[d]) ;
+        shortest=std::min(shortest,std::sqrt(square)) ;
+      }
+      return shortest ;
+    } ;
 
     const auto refine=[&](HexPlan::Cell leaf) {
       if(plan.accepted(leaf)) plan.refine(leaf) ;
@@ -551,13 +571,15 @@ namespace FVMAdapt {
     for(const auto &request:requests) {
       if(request.action==ParametricAction::coarsen) {
         plan.coarsen(request.cell) ;
+        changed=true ;
         continue ;
       }
       std::vector<HexPlan::Cell> leaves{HexPlan::Cell(request.cell)} ;
       for(int level=0;level<levels;++level) {
         std::vector<HexPlan::Cell> next ;
         for(auto leaf:leaves) {
-          refine(leaf) ;
+          if(minEdgeLength>0 && leafGeometry(leaf)/2<minEdgeLength) continue ;
+          refine(leaf) ; changed=true ;
           if(level+1<levels) {
             const auto children=plan.children(leaf) ;
             next.insert(next.end(),children.begin(),children.end()) ;
@@ -569,24 +591,10 @@ namespace FVMAdapt {
     // Geometric selection can continue refining newly created leaves.
     if(selection && selection->select) {
       auto pending=plan.leaves() ;
-      std::vector<Point> points ; points.reserve(8) ;
-      const auto &hex=referenceElement(Shape::hex) ;
       while(!pending.empty()) {
         const auto leaf=pending.back() ;
         pending.pop_back() ;
-        points.clear() ;
-        if(leaf==0) points=corners ;
-        else {
-          if(!boundary) boundary=std::make_unique<HexBoundary>(*this,std::vector<ParametricNodeKey>{},false) ;
-          for(auto vertex:boundary->cells[leaf].vertices) points.push_back(boundary->position(vertex)) ;
-        }
-        double shortest=std::numeric_limits<double>::max() ;
-        for(unsigned e=0;e<12;++e) {
-          const auto &a=points[hex.edges[e][0]],&b=points[hex.edges[e][1]] ;
-          double square=0 ;
-          for(unsigned d=0;d<3;++d) square+=(b[d]-a[d])*(b[d]-a[d]) ;
-          shortest=std::min(shortest,std::sqrt(square)) ;
-        }
+        const double shortest=leafGeometry(leaf) ;
         if(!selection->select(points,shortest) || shortest<2*selection->minEdgeLength) continue ;
         refine(leaf) ; changed=true ;
         const auto children=plan.children(leaf) ;

@@ -74,7 +74,7 @@ namespace {
   /// Read requests and apply command-line overrides to any saved controls.
   AdaptInput readAdaptInput(int argc,char **argv,bool meshOutput) {
     std::set<std::string> known={"-g","-r","-o","-ctag","-tag","-xml","-par","-mode","-family","-center","-axis","-automatic",
-      "-levels","-tol","-balance","-grading","-difference","-factor","-max-depth","-max-nodes","-max-rounds","-quality","-quality-centroid","-max-nonorthogonality","-max-face-warpage","-max-child-volume-ratio"} ;
+      "-levels","-tol","-balance","-directional-balance","-grading","-difference","-factor","-max-depth","-max-nodes","-max-rounds","-quality","-quality-centroid","-max-nonorthogonality","-max-face-warpage","-max-child-volume-ratio"} ;
     if(meshOutput) {
       known.insert("-oplan") ;
       known.insert("-c2p") ;
@@ -122,6 +122,11 @@ namespace {
       if(balance<0 || balance>2) throw std::invalid_argument("-balance must be 0, 1 or 2") ;
       options.faceBalance=balance==0 ? "none":balance==1 ? "majority":"opposite" ;
     }
+    if(args.count("-directional-balance")) {
+      const int directional=integer(args.at("-directional-balance")) ;
+      if(directional<0 || directional>1) throw std::invalid_argument("-directional-balance must be 0 or 1") ;
+      options.directionalBalance=directional!=0 ;
+    }
     if(args.count("-levels")) options.refinementLevels=integer(args.at("-levels")) ;
     if(args.count("-difference")) options.levelDifference=integer(args.at("-difference")) ;
     if(args.count("-max-depth")) options.maxDepth=integer(args.at("-max-depth")) ;
@@ -135,8 +140,6 @@ namespace {
 
     options.tagLocation=args.count("-tag") ? "nodes":"cells" ;
     input.tagFile=args.count("-tag") ? args.at("-tag"):args.count("-ctag") ? args.at("-ctag"):"" ;
-    if(!input.tagFile.empty() && args.count("-tol") && !options.automaticSplit)
-      throw std::invalid_argument("-tol limits geometric or automatic requests; use -levels for isotropic tags") ;
 
     if(meshOutput) {
       input.outputMesh=args.count("-o") ? args.at("-o"):"out.vog" ;
@@ -161,6 +164,7 @@ namespace {
       "  -automatic 0|1 (choose native hex/prism split directions; also available with mixed)\n"
       "  -axis 0|1|2  -levels N  -tol length (XML requires positive length)\n"
       "  -balance 0|1|2 (level grading | also majority | also opposite faces)\n"
+      "  -directional-balance 0|1 (native/mixed; default 0)\n"
       "  -grading faces|edges|vertices  -difference N  -factor ratio\n"
       "  -max-depth N  -max-nodes N  -max-rounds N\n"
       "Saved plans retain controls; command-line controls override them.\n" ;

@@ -43,7 +43,7 @@ namespace FVMAdapt {
     /// Merge borrowed face plans, then apply decoded requests to a private candidate; return whether it changed.
     /// Geometric selection follows explicit requests; failure may leave the candidate partially edited.
     bool edit(const std::vector<ParametricLeafRequest> &requests,int levels,CenterMethod method,const std::array<const FacePlan *,6> &incoming,
-        const GeometricRefinement *selection) ;
+        const GeometricRefinement *selection,double minEdgeLength = 0) ;
 
     /// Build temporary geometry within the working-history allocation limits.
     ParametricCorner expand() const ;

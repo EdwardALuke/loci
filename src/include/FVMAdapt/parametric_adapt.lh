@@ -45,7 +45,8 @@ $type parametricSplitAspectRatio param<double> ;
 $type parametricRegionFile param<std::string> ;
 /// Optional spacing source file; mutually exclusive with parametricRegionFile.
 $type parametricSourceFile param<std::string> ;
-/// Automatic and geometric requests suppress splits with a half-edge below this length; default zero, in grid units.
+/// Tagged and geometric requests suppress splits with a half-edge below this length; default zero, in grid units.
+/// Uses endpoint lengths, excluding the protected axis; equality permits a split.
 /// Explicit cuts and neighbor balancing are not limited by this cutoff.
 $type parametricMinEdgeLength param<double> ;
 /// Preserve a straight X/Y/Z extrusion with 0/1/2; default -1 allows three-dimensional refinement.

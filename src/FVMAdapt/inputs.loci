@@ -1,6 +1,7 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 #include <Loci.h>
 #include <FVMAdapt/cell.h>
+#include <FVMAdapt/gridInterface.h>
 #include <map>
 #include <stdexcept>
 #include <cmath>
@@ -29,37 +30,37 @@ $rule pointwise(priority::prepared::initialParametricCell,priority::prepared::in
   $parametricInitialError.clear() ;
 }
 
-$rule default(parametricMaxDepth) { $parametricMaxDepth = 10 ; }
+$rule default(parametricMaxDepth) { $parametricMaxDepth=Loci::RefinementOptions().maxDepth ; }
 
-$rule default(parametricMaxNodes) { $parametricMaxNodes = 1000000 ; }
+$rule default(parametricMaxNodes) { $parametricMaxNodes=Loci::RefinementOptions().maxNodes ; }
 
-$rule default(parametricLevelDifference) { $parametricLevelDifference = 1 ; }
+$rule default(parametricLevelDifference) { $parametricLevelDifference=Loci::RefinementOptions().levelDifference ; }
 
-$rule default(parametricGrading) { $parametricGrading = "vertices" ; }
+$rule default(parametricGrading) { $parametricGrading=Loci::RefinementOptions().grading ; }
 
-$rule default(parametricFaceBalance) { $parametricFaceBalance = "none" ; }
+$rule default(parametricFaceBalance) { $parametricFaceBalance=Loci::RefinementOptions().faceBalance ; }
 
-$rule default(parametricDirectionalBalance) { $parametricDirectionalBalance = false ; }
+$rule default(parametricDirectionalBalance) { $parametricDirectionalBalance=Loci::RefinementOptions().directionalBalance ; }
 
-$rule default(parametricMaxRounds) { $parametricMaxRounds = 32 ; }
+$rule default(parametricMaxRounds) { $parametricMaxRounds=Loci::RefinementOptions().maxRounds ; }
 
-$rule default(parametricCenterMethod) { $parametricCenterMethod = "reference" ; }
+$rule default(parametricCenterMethod) { $parametricCenterMethod=Loci::RefinementOptions().centerMethod ; }
 
-$rule default(parametricSplitFamily) { $parametricSplitFamily = "native" ; }
+$rule default(parametricSplitFamily) { $parametricSplitFamily=Loci::RefinementOptions().splitFamily ; }
 
-$rule default(parametricAutomaticSplit) { $parametricAutomaticSplit = false ; }
+$rule default(parametricAutomaticSplit) { $parametricAutomaticSplit=Loci::RefinementOptions().automaticSplit ; }
 
-$rule default(parametricRefinementLevels) { $parametricRefinementLevels = 1 ; }
+$rule default(parametricRefinementLevels) { $parametricRefinementLevels=Loci::RefinementOptions().refinementLevels ; }
 
-$rule default(parametricSplitAspectRatio) { $parametricSplitAspectRatio = 2 ; }
+$rule default(parametricSplitAspectRatio) { $parametricSplitAspectRatio=Loci::RefinementOptions().splitAspectRatio ; }
 
-$rule default(parametricMinEdgeLength) { $parametricMinEdgeLength = 0 ; }
+$rule default(parametricMinEdgeLength) { $parametricMinEdgeLength=Loci::RefinementOptions().minEdgeLength ; }
 
-$rule default(parametricExtrusionAxis) { $parametricExtrusionAxis = -1 ; }
+$rule default(parametricExtrusionAxis) { $parametricExtrusionAxis=Loci::RefinementOptions().extrusionAxis ; }
 
-$rule default(parametricRegionFile) { $parametricRegionFile="" ; }
+$rule default(parametricRegionFile) { $parametricRegionFile=Loci::RefinementOptions().regionFile ; }
 
-$rule default(parametricSourceFile) { $parametricSourceFile="" ; }
+$rule default(parametricSourceFile) { $parametricSourceFile=Loci::RefinementOptions().sourceFile ; }
 
 /// Resolve query controls and read geometric inputs once on each process; errors reject the collective proposal.
 $rule blackbox(parametricControls,parametricRegion,parametricSources,parametricInputError <-
@@ -101,12 +102,13 @@ $rule blackbox(parametricControls,parametricRegion,parametricSources,parametricI
       throw std::invalid_argument("mixed splitting requires reference centers and full 3D refinement") ;
     if(controls.directionalBalance && *$parametricSplitFamily!="native" && *$parametricSplitFamily!="mixed")
       throw std::invalid_argument("directional balancing requires native cells") ;
+    if(!std::isfinite(refinement.minEdgeLength) || refinement.minEdgeLength<0)
+      throw std::invalid_argument("parametricMinEdgeLength must be finite and nonnegative") ;
     if(refinement.automatic) {
-      if((*$parametricSplitFamily!="native" && *$parametricSplitFamily!="mixed") || refinement.extrusionAxis!=-1)
-        throw std::invalid_argument("automatic splitting requires native three-dimensional cells") ;
-      if(!std::isfinite(refinement.aspectRatio) || refinement.aspectRatio<=1 ||
-          !std::isfinite(refinement.minEdgeLength) || refinement.minEdgeLength<0)
-        throw std::invalid_argument("automatic splitting requires a finite aspect ratio greater than one and a nonnegative edge cutoff") ;
+      if(*$parametricSplitFamily!="native" && *$parametricSplitFamily!="mixed")
+        throw std::invalid_argument("automatic splitting requires native cells") ;
+      if(!std::isfinite(refinement.aspectRatio) || refinement.aspectRatio<=1)
+        throw std::invalid_argument("automatic splitting requires a finite aspect ratio greater than one") ;
     }
     if(!$parametricRegionFile->empty() && !$parametricSourceFile->empty())
       throw std::invalid_argument("choose either an XML region or spacing source file") ;

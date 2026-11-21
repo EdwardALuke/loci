@@ -65,6 +65,41 @@ namespace FVMAdapt {
       }
     } ;
 
+    /// Collect own vertices and measure edge chords outside the protected axis.
+    double leafGeometry(const ParametricCell &cell,TreeNodeId leaf,int axis,std::vector<Point> &points) {
+      double shortest=std::numeric_limits<double>::max() ;
+      const auto edge=[&](const Point &a,const Point &b) {
+        double full=0,plane=0 ;
+        for(int d=0;d<3;++d) { const double square=(b[d]-a[d])*(b[d]-a[d]) ; full+=square ; if(d!=axis) plane+=square ; }
+        if(axis>=0 && plane<=1e-24*full) return ;
+        shortest=std::min(shortest,std::sqrt(plane)) ;
+      } ;
+      if(const auto *source=cell.source()) {
+        points=source->corners ;
+        for(unsigned e=0;e<source->topology.edgeCount();++e) {
+          const auto ends=source->topology.edgeVertices(e) ; edge(points[ends[0]],points[ends[1]]) ;
+        }
+      } else if(cell.hasCornerGeometry()) {
+        const auto &geometry=cell.cornerGeometry() ; const auto &part=cell.cornerCell(leaf) ;
+        for(auto vertex:part.vertices) points.push_back(cell.cornerPosition(vertex)) ;
+        for(const auto &ends:geometry.cellEdges(part)) edge(cell.cornerPosition(ends.first.first),cell.cornerPosition(ends.first.second)) ;
+      } else if(const auto *extruded=cell.extruded()) {
+        const ExtrusionLayout layout(extruded->shape,extruded->corners,extruded->axis) ;
+        const auto &corners=extruded->planar.node(leaf).corners ;
+        for(unsigned layer=0;layer<2;++layer) for(const auto &corner:corners) {
+          const auto p=extruded->planar.evaluate(corner) ; Point q{} ; q[extruded->axis]=layout.planes[layer] ;
+          q[(extruded->axis+1)%3]=p[0] ; q[(extruded->axis+2)%3]=p[1] ; points.push_back(q) ;
+        }
+        for(unsigned v=0;v<corners.size();++v) edge(points[v],points[(v+1)%corners.size()]) ;
+      } else {
+        const auto &history=cell.history() ; const auto map=history.geometry().map(history.node(leaf).map) ;
+        const auto &element=referenceElement(map->shape()) ;
+        for(unsigned v=0;v<element.vertexCount;++v) points.push_back(map->evaluate(element.vertices[v]).position) ;
+        for(unsigned e=0;e<element.edgeCount;++e) edge(points[element.edges[e][0]],points[element.edges[e][1]]) ;
+      }
+      return shortest ;
+    }
+
   }
 
   /// Choose the cell form required by its topology and source-face geometry.
@@ -307,6 +342,27 @@ namespace FVMAdapt {
     }
   }
 
+  /// Select leaf cuts from eligible local directions of the validated original extrusion.
+  std::optional<SplitOperation> ParametricCell::automaticSplit(TreeNodeId leaf,int axis,double aspectRatio,double minEdgeLength) const {
+    require(native(),"automatic cuts require a native cell") ;
+    const auto &saved=history() ;
+    unsigned directions=7 ;
+    if(axis>=0) {
+      const auto allowed=parametricGradingSplit(*saved.geometry().map(saved.node(0).map),axis) ;
+      directions=0 ;
+      if(const auto *tensor=std::get_if<TensorSplit>(&allowed)) {
+        for(unsigned d=0;d<3;++d) if(!tensor->cuts[d].empty()) directions|=1u<<d ;
+      } else directions=3 ; // Straight prisms retain their transverse split.
+    }
+    return FVMAdapt::automaticSplit(*saved.geometry().map(saved.node(leaf).map),aspectRatio,minEdgeLength,directions) ;
+  }
+
+  /// Measure the shortest physical edge without neighboring hanging points.
+  double ParametricCell::shortestEdgeLength(TreeNodeId leaf,int axis) const {
+    std::vector<Point> points ;
+    return leafGeometry(*this,leaf,axis,points) ;
+  }
+
   /// Restrict native hex/prism balancing to X/Y/Z bits, preserving the extrusion axis.
   void ParametricCell::refineForBalance(TreeNodeId leaf,CenterMethod method,int axis,unsigned directions) {
     require(directions<8,"invalid balancing directions") ;
@@ -509,45 +565,18 @@ namespace FVMAdapt {
     if(!select) return false ;
     const double cutoff=minEdgeLength ;
     require(std::isfinite(cutoff) && cutoff>=0,"geometric refinement requires a nonnegative finite minEdgeLength") ;
-    if(automatic) require(axis==-1 && std::isfinite(aspectRatio) && aspectRatio>1,
-      "automatic geometric refinement requires 3D cells and an aspect ratio greater than one") ;
+    if(automatic) require(std::isfinite(aspectRatio) && aspectRatio>1,
+      "automatic geometric refinement requires an aspect ratio greater than one") ;
     auto pending=cell.leafIds() ; bool changed=false ;
     while(!pending.empty()) {
       const auto leaf=pending.back() ; pending.pop_back() ;
-      std::vector<Point> points ; double shortest=std::numeric_limits<double>::max() ;
-      const auto edge=[&](const Point &a,const Point &b) {
-        double full=0,plane=0 ;
-        for(int d=0;d<3;++d) { const double square=(b[d]-a[d])*(b[d]-a[d]) ; full+=square ; if(d!=axis) plane+=square ; }
-        if(axis>=0 && plane<=1e-24*full) return ;
-        shortest=std::min(shortest,std::sqrt(plane)) ;
-      } ;
-      if(const auto *source=cell.source()) {
-        points=source->corners ;
-        for(unsigned e=0;e<source->topology.edgeCount();++e) {
-          const auto ends=source->topology.edgeVertices(e) ; edge(points[ends[0]],points[ends[1]]) ;
-        }
-      } else if(cell.hasCornerGeometry()) {
-        const auto &geometry=cell.cornerGeometry() ; const auto &part=cell.cornerCell(leaf) ;
-        for(auto vertex:part.vertices) points.push_back(cell.cornerPosition(vertex)) ;
-        for(const auto &ends:geometry.cellEdges(part)) edge(cell.cornerPosition(ends.first.first),cell.cornerPosition(ends.first.second)) ;
-      } else if(const auto *extruded=cell.extruded()) {
-        const ExtrusionLayout layout(extruded->shape,extruded->corners,extruded->axis) ;
-        const auto &corners=extruded->planar.node(leaf).corners ;
-        for(unsigned layer=0;layer<2;++layer) for(const auto &corner:corners) {
-          const auto p=extruded->planar.evaluate(corner) ; Point q{} ; q[extruded->axis]=layout.planes[layer] ;
-          q[(extruded->axis+1)%3]=p[0] ; q[(extruded->axis+2)%3]=p[1] ; points.push_back(q) ;
-        }
-        for(unsigned v=0;v<corners.size();++v) edge(points[v],points[(v+1)%corners.size()]) ;
-      } else {
-        const auto &history=cell.history() ; const auto map=history.geometry().map(history.node(leaf).map) ;
-        const auto &element=referenceElement(map->shape()) ;
-        for(unsigned v=0;v<element.vertexCount;++v) points.push_back(map->evaluate(element.vertices[v]).position) ;
-        for(unsigned e=0;e<element.edgeCount;++e) edge(points[element.edges[e][0]],points[element.edges[e][1]]) ;
-      }
+      std::vector<Point> points ;
+      const double shortest=leafGeometry(cell,leaf,axis,points) ;
       if(!select(points,shortest)) continue ;
       if(automatic && cell.native()) {
-        const auto &history=cell.history() ; const auto map=history.geometry().map(history.node(leaf).map) ;
-        const auto split=automaticSplit(*map,aspectRatio,cutoff) ; if(!split) continue ; cell.refine(leaf,*split,method) ;
+        const auto split=cell.automaticSplit(leaf,axis,aspectRatio,cutoff) ;
+        if(!split) continue ;
+        cell.refine(leaf,*split,method) ;
       } else {
         if(shortest<2*cutoff) continue ;
         cell.refineIsotropic(leaf,method,axis) ;

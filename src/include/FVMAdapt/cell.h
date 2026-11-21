@@ -163,6 +163,12 @@ namespace FVMAdapt {
 
     void refineIsotropic(TreeNodeId leaf, CenterMethod method, int axis) ;
 
+    /// Choose eligible native cuts from leaf edge lengths, preserving the physical extrusion axis.
+    std::optional<SplitOperation> automaticSplit(TreeNodeId leaf,int axis,double aspectRatio,double minEdgeLength) const ;
+
+    /// Shortest own edge chord; protected-axis edges do not limit planar refinement.
+    double shortestEdgeLength(TreeNodeId leaf,int axis) const ;
+
     /// Restrict native hex/prism balancing to X/Y/Z bits, preserving the extrusion axis.
     /// Zero or no eligible direction uses the full balancing split; other shapes stay isotropic.
     void refineForBalance(TreeNodeId leaf, CenterMethod method, int axis, unsigned directions) ;

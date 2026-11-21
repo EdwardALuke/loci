@@ -68,15 +68,15 @@ namespace {
   }
 }
 
-$rule default(parametricQualityMode) { $parametricQualityMode="off" ; }
+$rule default(parametricQualityMode) { $parametricQualityMode=Q::MeshQualityOptions().mode ; }
 
-$rule default(parametricQualityCentroid) { $parametricQualityCentroid="wireframe" ; }
+$rule default(parametricQualityCentroid) { $parametricQualityCentroid=Q::MeshQualityOptions().centroid ; }
 
-$rule default(parametricMaxNonOrthogonality) { $parametricMaxNonOrthogonality=-1 ; }
+$rule default(parametricMaxNonOrthogonality) { $parametricMaxNonOrthogonality=Q::MeshQualityOptions().maxNonOrthogonality ; }
 
-$rule default(parametricMaxFaceWarpage) { $parametricMaxFaceWarpage=-1 ; }
+$rule default(parametricMaxFaceWarpage) { $parametricMaxFaceWarpage=Q::MeshQualityOptions().maxFaceWarpage ; }
 
-$rule default(parametricMaxChildVolumeRatio) { $parametricMaxChildVolumeRatio=-1 ; }
+$rule default(parametricMaxChildVolumeRatio) { $parametricMaxChildVolumeRatio=Q::MeshQualityOptions().maxChildVolumeRatio ; }
 $type parametricQualityEnabled Constraint ;
 $type parametricQualityDisabled Constraint ;
 

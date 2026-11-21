@@ -313,7 +313,7 @@ namespace FVMAdapt {
 
   /// Apply eligible requests directly to an independent compact hex plan.
   std::optional<ParametricCellData> ParametricCellData::tryEditCompactHex(const std::vector<ParametricLeafRequest> &requests,int levels,CenterMethod method,
-      const IncomingFacePlans &incoming,bool *changed,const GeometricRefinement *selection) const {
+      const IncomingFacePlans &incoming,bool *changed,const GeometricRefinement *selection,double minEdgeLength) const {
     if(changed) *changed=false ;
     if(!hexPlan()) { workingCell() ; return std::nullopt ; }
     if(levels<1 || levels>30) throw std::invalid_argument("parametricRefinementLevels must be in [1,30]") ;
@@ -336,7 +336,7 @@ namespace FVMAdapt {
       if(f==6 || faces[f]) throw std::invalid_argument("invalid or repeated incoming hex face") ;
       faces[f]=&input.record.get() ;
     }
-    if(!hex->edit(requests,levels,method,faces,selection)) return *this ;
+    if(!hex->edit(requests,levels,method,faces,selection,minEdgeLength)) return *this ;
     ParametricCellData result ;
     result.data_=std::make_shared<Data>(std::move(hex),data_->maxDepth,data_->maxNodes) ;
     if(changed) *changed=true ;
@@ -349,36 +349,40 @@ namespace FVMAdapt {
     if(!compactHex() && workingCell()->native() && options.center!=CenterMethod::reference)
       throw std::invalid_argument("native cuts support only reference centers") ;
     if(options.levels<1 || options.levels>30) throw std::invalid_argument("parametricRefinementLevels must be in [1,30]") ;
+    if(!std::isfinite(options.minEdgeLength) || options.minEdgeLength<0)
+      throw std::invalid_argument("refinement requires a nonnegative finite minEdgeLength") ;
     if(record.empty() && incoming.empty() && !selection.select) return *this ;
 
     const bool compact=hexPlan()!=nullptr ;
     auto requests=compact ? decodeRequests(record) : std::vector<ParametricLeafRequest>{} ;
     if(compact && options.extrusionAxis<0) {
-      const auto edited=tryEditCompactHex(requests,options.levels,options.center,incoming,nullptr,&selection) ;
+      const auto edited=tryEditCompactHex(requests,options.levels,options.center,incoming,nullptr,&selection,options.minEdgeLength) ;
       if(edited) return *edited ;
     }
 
     checkIncomingFaces(incoming) ;
     auto cell=workingCopy() ;
-    for(const auto &face:incoming) cell.mergeFace(face.face,face.record.get()) ;
+    bool changed=false ;
+    for(const auto &face:incoming) changed=cell.mergeFace(face.face,face.record.get()) || changed ;
     if(!record.empty()) cell.expand() ;
     if(!compact) requests=decodeParametricRequests(record,cell) ;
 
     for(const auto &request:requests) {
-      if(request.action==ParametricAction::coarsen) cell.coarsen(request.cell) ;
+      if(request.action==ParametricAction::coarsen) { cell.coarsen(request.cell) ; changed=true ; }
       else if(request.action==ParametricAction::isotropic) {
         std::vector<TreeNodeId> leaves{request.cell} ;
         for(int level=0;level<options.levels;++level) {
           std::vector<TreeNodeId> next ;
           for(auto leaf:leaves) {
             if(options.automatic && cell.native()) {
-              const auto &history=cell.history() ;
-              const auto split=automaticSplit(*history.geometry().map(history.node(leaf).map),options.aspectRatio,options.minEdgeLength) ;
+              const auto split=cell.automaticSplit(leaf,options.extrusionAxis,options.aspectRatio,options.minEdgeLength) ;
               if(!split) continue ;
               cell.refine(leaf,*split,options.center) ;
             } else {
+              if(options.minEdgeLength>0 && cell.shortestEdgeLength(leaf,options.extrusionAxis)/2<options.minEdgeLength) continue ;
               cell.refineIsotropic(leaf,options.center,options.extrusionAxis) ;
             }
+            changed=true ;
             if(level+1<options.levels)
               for(auto child:cell.children(leaf)) next.push_back(child) ;
           }
@@ -386,11 +390,12 @@ namespace FVMAdapt {
         }
       } else {
         cell.refine(request.cell,request.split,options.center) ;
+        changed=true ;
       }
     }
 
-    selection.refine(cell,options.center,options.extrusionAxis,options.automatic,options.aspectRatio) ;
-    return !requests.empty() || !cell.source() ? ParametricCellData(std::move(cell)) : *this ;
+    changed=selection.refine(cell,options.center,options.extrusionAxis,options.automatic,options.aspectRatio) || changed ;
+    return changed ? ParametricCellData(std::move(cell)) : *this ;
   }
 
   /// Apply balancing splits and restore coarsened families rejected by neighbor requirements.

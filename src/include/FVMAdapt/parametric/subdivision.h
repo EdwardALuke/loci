@@ -125,7 +125,8 @@ namespace FVMAdapt {
   /// Suppress cuts whose shortest current edge would halve below minEdgeLength.
   /// Tets and pyramids use isotropic cuts, subject to the same edge cutoff.
   /// Empty means no eligible cut. Uses mapped edge endpoints, not hanging nodes.
-  std::optional<SplitOperation> automaticSplit(const GeometryMap &, double aspectRatio = 2, double minEdgeLength = 0) ;
+  /// directions uses local X/Y/Z bits; a prism uses XY together for its transverse cut.
+  std::optional<SplitOperation> automaticSplit(const GeometryMap &, double aspectRatio = 2, double minEdgeLength = 0, unsigned directions = 7) ;
 
   /// A codimension-one boundary of a child, indexed in referenceElement(child.shape).
   struct FaceUse {
