@@ -10,14 +10,43 @@
 
 namespace Loci {
 namespace FVMAdapt {
+  namespace {
+    /// Borrow a node row; callers check its width before accessing fields.
+    class NodeRecordView {
+      const int *values_ ;
+    public:
+      static constexpr std::size_t width=9 ;
+
+      explicit NodeRecordView(const int *values) : values_(values) {}
+
+      int kind() const { return values_[0] ; }
+
+      int owner() const { return values_[1] ; }
+
+      int numerator(unsigned axis) const { return values_[2+2*axis] ; }
+
+      int denominator(unsigned axis) const { return values_[3+2*axis] ; }
+
+      int localId() const { return values_[8] ; }
+
+      bool hasOwner(EntityKind kind,EntityId entity) const {
+        return this->kind()==int(kind) && EntityId(owner())==entity ;
+      }
+    } ;
+  }
+
   /// Decode original-entity node identities and exact reference coordinates from integer rows.
   std::vector<ParametricNodeKey> decodeParametricNodeKeys(const Loci::FineFaces &record) {
     std::vector<ParametricNodeKey> keys ; keys.reserve(record.size()) ;
     for(const auto &row : record) {
-      if(row.size() != 9 || row[0] < 0 || row[0] > 3 || row[1] < 0)
+      if(row.size()!=NodeRecordView::width)
         throw std::invalid_argument("invalid parametric node record") ;
-      keys.push_back({{EntityKind(row[0]),EntityId(row[1]),
-        {{Fraction(row[2],row[3]),Fraction(row[4],row[5]),Fraction(row[6],row[7])} } },row[8]}) ;
+      const NodeRecordView node(row.data()) ;
+      if(node.kind()<0 || node.kind()>3 || node.owner()<0)
+        throw std::invalid_argument("invalid parametric node record") ;
+      keys.push_back({{EntityKind(node.kind()),EntityId(node.owner()),
+        {{Fraction(node.numerator(0),node.denominator(0)),Fraction(node.numerator(1),node.denominator(1)),
+          Fraction(node.numerator(2),node.denominator(2))}}},node.localId()}) ;
     }
     return keys ;
   }
@@ -26,7 +55,7 @@ namespace FVMAdapt {
   Loci::FineFaces encodeParametricNodeKeys(const std::vector<ParametricNodeKey> &keys) {
     Loci::FineFaces record ; record.reserve(keys.size()) ;
     for(const auto &key : keys) {
-      std::vector<int> row ; row.reserve(9) ;
+      std::vector<int> row ; row.reserve(NodeRecordView::width) ;
       row.push_back(int(key.reference.kind)) ; row.push_back(int(key.reference.entity)) ;
       for(const auto &coordinate : key.reference.point) {
         row.push_back(checkedExactInteger<int>(coordinate.numerator())) ;
@@ -41,20 +70,24 @@ namespace FVMAdapt {
     /// Order node records by owner, exact coordinates, and local node ID.
     struct NodeRecordLess {
       template<class A,class B> bool operator()(const A &a,const B &b) const {
-        for(unsigned i=0;i<2;++i) if(a[i]!=b[i]) return a[i]<b[i] ;
+        const NodeRecordView first(a.data()),second(b.data()) ;
+        if(first.kind()!=second.kind()) return first.kind()<second.kind() ;
+        if(first.owner()!=second.owner()) return first.owner()<second.owner() ;
         // Products of signed 32-bit numerators and positive denominators fit in 64 bits.
         static_assert(std::numeric_limits<int>::digits<=31,"node records require at most 32-bit integers") ;
-        for(unsigned i=2;i<8;i+=2) {
-          const auto left=std::int64_t(a[i])*b[i+1],right=std::int64_t(b[i])*a[i+1] ;
+        for(unsigned axis=0;axis<3;++axis) {
+          const auto left=std::int64_t(first.numerator(axis))*second.denominator(axis),
+            right=std::int64_t(second.numerator(axis))*first.denominator(axis) ;
           if(left!=right) return left<right ;
         }
-        return a[8]<b[8] ;
+        return first.localId()<second.localId() ;
       }
     } ;
 
     /// Compare the owning entity of a node record with a requested owner.
     bool nodeOwnerLess(const std::vector<int> &row,EntityKind kind,EntityId entity) {
-      return row[0]!=int(kind) ? row[0]<int(kind) : EntityId(row[1])<entity ;
+      const NodeRecordView node(row.data()) ;
+      return node.kind()!=int(kind) ? node.kind()<int(kind) : EntityId(node.owner())<entity ;
     }
   }
 
@@ -64,19 +97,25 @@ namespace FVMAdapt {
     if(offset<0 || record.size()-1>std::size_t(std::numeric_limits<int>::max()-offset))
       throw std::overflow_error("parametric node numbers exceed output range") ;
     const NodeRecordLess less ; bool local=true ;
+    const NodeRecordView first(record.front().data()) ;
     for(std::size_t i=0;i<record.size();++i) {
       const auto &row=record[i] ;
-      if(row.size()!=9 || row[0]<0 || row[0]>3 || row[1]<0 || row[3]<=0 || row[5]<=0 || row[7]<=0)
+      if(row.size()!=NodeRecordView::width)
         throw std::invalid_argument("invalid parametric node record") ;
-      if(row[0]!=record[0][0] || row[1]!=record[0][1] || (i && !less(record[i-1],row)))
+      const NodeRecordView node(row.data()) ;
+      if(node.kind()<0 || node.kind()>3 || node.owner()<0 ||
+          node.denominator(0)<=0 || node.denominator(1)<=0 || node.denominator(2)<=0)
+        throw std::invalid_argument("invalid parametric node record") ;
+      if(node.kind()!=first.kind() || node.owner()!=first.owner() || (i && !less(record[i-1],row)))
         throw std::invalid_argument("parametric owner nodes are not strictly ordered") ;
-      local=local && row[8]>=0 && row[2]==0 && row[4]==0 && row[6]==0 ;
+      local=local && node.localId()>=0 && node.numerator(0)==0 && node.numerator(1)==0 && node.numerator(2)==0 ;
     }
-    const auto kind=EntityKind(record[0][0]) ; const auto entity=EntityId(record[0][1]) ;
+
+    const auto kind=EntityKind(first.kind()) ; const auto entity=EntityId(first.owner()) ;
     const auto owner=std::lower_bound(owners_.begin(),owners_.end(),entity,[&](const Owner &item,EntityId id) {
       return nodeOwnerLess(item.record->front(),kind,id) ;
     }) ;
-    if(owner!=owners_.end() && owner->record->front()[0]==int(kind) && EntityId(owner->record->front()[1])==entity) {
+    if(owner!=owners_.end() && NodeRecordView(owner->record->front().data()).hasOwner(kind,entity)) {
       if(owner->offset!=offset || owner->record->size()!=record.size())
         throw std::logic_error("parametric node owner has conflicting output numbers") ;
       if(owner->record!=&record) for(std::size_t i=0;i<record.size();++i)
@@ -93,15 +132,18 @@ namespace FVMAdapt {
     const auto owner=std::lower_bound(owners_.begin(),owners_.end(),entity,[&](const Owner &item,EntityId id) {
       return nodeOwnerLess(item.record->front(),kind,id) ;
     }) ;
-    if(owner==owners_.end() || owner->record->front()[0]!=int(kind) || EntityId(owner->record->front()[1])!=entity)
+    if(owner==owners_.end() || !NodeRecordView(owner->record->front().data()).hasOwner(kind,entity))
       throw std::out_of_range("parametric output node owner is absent") ;
     const auto &record=*owner->record ; auto node=record.end() ;
     if(owner->local && key.local>=0 && key.reference.point[0].rational()==0 &&
         key.reference.point[1].rational()==0 && key.reference.point[2].rational()==0) {
-      node=std::lower_bound(record.begin(),record.end(),key.local,[](const auto &row,int local) { return row[8]<local ; }) ;
-      if(node==record.end() || (*node)[8]!=key.local) throw std::out_of_range("parametric output node is absent") ;
+      node=std::lower_bound(record.begin(),record.end(),key.local,[](const auto &row,int local) {
+        return NodeRecordView(row.data()).localId()<local ;
+      }) ;
+      if(node==record.end() || NodeRecordView(node->data()).localId()!=key.local)
+        throw std::out_of_range("parametric output node is absent") ;
     } else {
-      std::array<int,9> row{{int(kind),int(entity),0,1,0,1,0,1,key.local}} ;
+      std::array<int,NodeRecordView::width> row{{int(kind),int(entity),0,1,0,1,0,1,key.local}} ;
       for(unsigned d=0;d<3;++d) {
         row[2+2*d]=checkedExactInteger<int>(key.reference.point[d].numerator()) ;
         row[3+2*d]=checkedExactInteger<int>(key.reference.point[d].denominator()) ;

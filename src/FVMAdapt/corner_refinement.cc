@@ -545,9 +545,11 @@ namespace FVMAdapt {
       /// Identify original and interior surfaces independently of output face numbering.
       std::map<BoundaryId,std::vector<long long>> surfaceNames() const {
         std::map<BoundaryId,std::vector<long long>> names ;
-        for(unsigned f=0;f<cell.cornerCell(0).faces.size();++f) names[cell.cornerCell(0).faces[f].surface]={2,static_cast<long long>(cell.cornerTopology().faceId(f))} ;
+        for(unsigned f=0;f<cell.cornerCell(0).faces.size();++f)
+          names[cell.cornerCell(0).faces[f].surface]=detail::originalFaceSurface(cell.cornerTopology().faceId(f)) ;
         for(std::size_t i=0;i<cell.splitCount();++i) {
           const auto path=cell.path(cell.splitParent(i)) ;
+          // Original cell and parent path identify the split; each new surface adds its ordinal.
           std::vector<long long> name{4,static_cast<long long>(cell.cornerTopology().id()),static_cast<long long>(path.size())} ;
           for(auto child:path) name.push_back(child) ;
           unsigned ordinal=0 ;

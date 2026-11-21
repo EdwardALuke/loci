@@ -598,6 +598,16 @@ namespace FVMAdapt {
       std::vector<ParametricOutputFace> out ; for(const auto &f:faces) out.push_back({outputKeys(f.vertices),f.left,f.right}) ; return out ;
     }
 
+    /// Identify a normalized plane in the original cell's reference coordinates.
+    std::vector<long long> nativePlaneSurface(EntityId cell,const ReferencePoint &normal,const Fraction &offset) {
+      std::vector<long long> surface{5,static_cast<long long>(cell)} ;
+      for(const auto &value:{normal[0],normal[1],normal[2],offset}) {
+        surface.push_back(checkedExactInteger<long long>(value.numerator())) ;
+        surface.push_back(checkedExactInteger<long long>(value.denominator())) ;
+      }
+      return surface ;
+    }
+
     // Native cuts lie in exact reference planes, even when their physical surfaces curve.
     void nativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
                            const AffineSubdivision &cell,const EntityId *original = nullptr) {
@@ -624,17 +634,13 @@ namespace FVMAdapt {
         auto &patch=face.patch ;
         std::vector<ReferencePoint> chart ;
         if(original) {
-          patch.surface={2,static_cast<long long>(*original)} ;
+          patch.surface=detail::originalFaceSurface(*original) ;
           for(const auto &point:points) chart.push_back(orientReferencePoint(topology.faceShape(boundary),topology.faceOrientation(boundary),
             boundaryCoordinates(topology.shape(),boundary,point))) ;
         } else {
-          patch.surface={5,static_cast<long long>(topology.id())} ;
           const auto scale=normal[axis] ; Fraction offset ;
           for(unsigned d=0;d<3;++d) { normal[d]=normal[d]/scale ; offset=offset+normal[d]*points[0][d] ; }
-          for(const auto &value:{normal[0],normal[1],normal[2],offset}) {
-            patch.surface.push_back(checkedExactInteger<long long>(value.numerator())) ;
-            patch.surface.push_back(checkedExactInteger<long long>(value.denominator())) ;
-          }
+          patch.surface=nativePlaneSurface(topology.id(),normal,offset) ;
           for(const auto &point:points) chart.push_back({{point[(axis+1)%3],point[(axis+2)%3],0}}) ;
         }
         Fraction area ;
@@ -676,6 +682,19 @@ namespace FVMAdapt {
         if(x==0) x=0 ;
         long long bits ; std::memcpy(&bits,&x,sizeof(double)) ; key.push_back(bits) ;
       }
+    }
+
+    /// Identify an interior extrusion face by its accepted planar edge construction.
+    std::vector<long long> extrudedSurface(const RefinementHistory &history,const PlanarEdgeKey &edge) {
+      std::vector<long long> surface{3,static_cast<long long>(history.rootKey()),
+        static_cast<long long>(history.geometryRevision()),static_cast<long long>(edge.owner.parent.lineage.size())} ;
+      for(const auto &step:edge.owner.parent.lineage) {
+        appendConstruction(surface,*step.construction) ;
+        surface.push_back(step.child) ;
+      }
+      appendConstruction(surface,*edge.owner.construction) ;
+      surface.push_back(edge.index) ;
+      return surface ;
     }
 
     // A local view of accepted polygons and their exact edge intervals.
@@ -759,9 +778,7 @@ namespace FVMAdapt {
 
       /// Identify an interior extruded surface by its accepted planar construction.
       FacePatch spokePatch(const PlanarEdgeKey& edge,Fraction lo,Fraction hi,int orientation) const {
-        std::vector<long long> surface{3,static_cast<long long>(tree.history().rootKey()),static_cast<long long>(tree.history().geometryRevision()),static_cast<long long>(edge.owner.parent.lineage.size())} ;
-        for(const auto& step:edge.owner.parent.lineage) { appendConstruction(surface,*step.construction) ; surface.push_back(step.child) ; }
-        appendConstruction(surface,*edge.owner.construction) ; surface.push_back(edge.index) ;
+        auto surface=extrudedSurface(tree.history(),edge) ;
         const auto a=tree.evaluate(tree.vertexAt(edge,0)),b=tree.evaluate(tree.vertexAt(edge,1)) ;
         return sidePatch(std::move(surface),lo,hi,orientation,std::hypot(b[0]-a[0],b[1]-a[1])) ;
       }
@@ -795,7 +812,7 @@ namespace FVMAdapt {
             for(const auto &p:part) f.vertices.push_back(key(use.edge,p,layer)) ;
           }
           if(!layer) std::reverse(f.vertices.begin(),f.vertices.end()) ;
-          f.patch.surface={2,static_cast<long long>(topology.faceId(layout.caps[layer]))} ; f.patch.orientation=layer ? 1:-1 ;
+          f.patch.surface=detail::originalFaceSurface(topology.faceId(layout.caps[layer])) ; f.patch.orientation=layer ? 1:-1 ;
           f.patch.bounds={{faceExtent,faceExtent,0,0}} ;
           const auto& node=tree.node(leaves[i]) ; const auto origin=tree.evaluate(node.corners[0]) ;
           long double area=0 ;
@@ -877,7 +894,7 @@ namespace FVMAdapt {
       }
       if(reverse) std::reverse(out.vertices.begin(),out.vertices.end()) ;
       if(patches) {
-        auto &p=out.patch ; p.surface={2,static_cast<long long>(face)} ; p.sector=loop.size()==4 ? 0:-int(loop.size()) ;
+        auto &p=out.patch ; p.surface=detail::originalFaceSurface(face) ; p.sector=loop.size()==4 ? 0:-int(loop.size()) ;
         p.bounds={{0,0,faceExtent,faceExtent}} ; p.orientation=reverse ? -1:1 ; p.mappedArea=true ;
         const auto measure=geometryMeasure(*sourceFaceGeometry(shape,positions),MeasureOptions{}) ;
         require(measure.converged && measure.measure>0,"corner face area integration did not converge") ; p.area=measure.measure ;
@@ -1080,7 +1097,7 @@ namespace FVMAdapt {
                         {left.edgePoint(edge,hi,1),-1},{left.edgePoint(edge,lo,1),-1}},leftLeaf,rightLeaf}) ;
       const auto& edgeStart=left.layout.polygon[edge] ;
       const auto& edgeEnd=left.layout.polygon[(edge+1)%left.layout.polygon.size()] ;
-      result.back().patch=left.sidePatch({2,static_cast<long long>(face)},*begin,*end,left.reversed(edge) ? -1:1,
+      result.back().patch=left.sidePatch(detail::originalFaceSurface(face),*begin,*end,left.reversed(edge) ? -1:1,
           std::hypot(edgeEnd[0]-edgeStart[0],edgeEnd[1]-edgeStart[1])) ;
     }
     return result ;

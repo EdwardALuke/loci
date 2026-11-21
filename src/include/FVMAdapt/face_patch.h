@@ -2,6 +2,7 @@
 #ifndef LOCI_FVMADAPT_FACE_PATCH_H
 #define LOCI_FVMADAPT_FACE_PATCH_H
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace Loci {
@@ -19,6 +20,13 @@ namespace Loci {
     /// Area integrated on a retained map. Logical patches must be nested.
     bool mappedArea = false ;
   } ;
+
+  namespace FVMAdapt { namespace detail {
+    /// Surface shared by all descendants of one original mesh face.
+    inline std::vector<long long> originalFaceSurface(std::uint64_t face) {
+      return {2,static_cast<long long>(face)} ;
+    }
+  } }
 
 }
 #endif

@@ -152,7 +152,7 @@ namespace Loci { namespace FVMAdapt {
 
     /// Represent a matched polygon as a patch of the original face geometry.
     FacePatch patch(const SourceFace &face,const std::vector<ReferencePoint> &polygon) {
-      FacePatch out ; out.surface={2,static_cast<long long>(face.id)} ; out.orientation=face.reversed ? -1:1 ; out.mappedArea=true ;
+      FacePatch out ; out.surface=detail::originalFaceSurface(face.id) ; out.orientation=face.reversed ? -1:1 ; out.mappedArea=true ;
       constexpr long long extent=1LL<<30 ; out.bounds={{extent,extent,0,0}} ;
       for(const auto &p:polygon) {
         out.polygon.push_back({{p[0].value(),p[1].value()}}) ;

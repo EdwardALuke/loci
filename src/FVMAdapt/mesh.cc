@@ -528,6 +528,9 @@ namespace FVMAdapt {
   /// Find leaves too coarse for neighboring intervals on original edges.
   std::vector<int> parametricEdgeRequests(EntityId root, const ParametricTrace &trace, unsigned difference, NeighborGrading grading) {
     if(grading == NeighborGrading::faces) return {} ;
+    for(const auto &row: trace)
+      if(row.size()!=8) throw std::invalid_argument("invalid parametric edge interval") ;
+
     std::set<int> required ;
     for(const auto &row: trace) {
       const EdgeTraceRow own(row) ;
