@@ -45,25 +45,32 @@ namespace FVMAdapt {
 
     const CubicEdgeUse &operator[](std::size_t i) const { return data[i] ; }
   } ;
+
   /// Empty for maps other than cubic tet, prism, pyramid and hex source geometry.
   CubicEdgeView parametricCubicEdges(const GeometryMap &geometry) ;
+
   /// Construct a cubic standard volume; return null when every edge is straight.
   std::shared_ptr<const GeometryMap> parametricCubicGeometry(const CellTopology &topology,const std::vector<Point> &corners,
       const ParametricEdgeControls &controls) ;
+
   /// Accepted canonical controls; exactly linear edges have empty rows.
   ParametricEdgeControls parametricSourceEdgeControls(const CellTopology &topology,const GeometryMap &geometry) ;
 
   /// Check original corners, supplied controls and source validity; omitted controls retain saved curves.
   void checkParametricSource(const CellTopology &topology,const std::vector<Point> &corners,const GeometryMap &geometry,
       const ParametricEdgeControls &controls = {},JacobianCheckLimits limits = {}) ;
+
   /// Compare complete accepted corner or cubic source geometry in reference order.
   bool sameParametricSource(const GeometryMap &first,const GeometryMap &second) ;
 
   /// Neighbor contacts that require a bounded difference in refinement depth.
   enum class NeighborGrading { faces, edges, vertices } ;
+
   NeighborGrading parametricGrading(const std::string &name) ;
+
   /// Module bounds: depth in [0,30], positive retained-node count, 64 MiB per root.
   HistoryLimits parametricHistoryLimits(int maxDepth, int maxNodes) ;
+
   /// Serialize accepted geometry and retained native split constructions.
   std::vector<unsigned char> encodeParametricHistory(const AffineSubdivision &history) ;
 
@@ -87,21 +94,26 @@ namespace FVMAdapt {
     SplitOperation split ;
     ParametricAction action = ParametricAction::split ;
   } ;
+
   /// A request resolved against one accepted history snapshot.
   struct ParametricLeafRequest {
     TreeNodeId cell ;
     SplitOperation split ;
     ParametricAction action = ParametricAction::split ;
   } ;
+
   /// Empty bytes mean no requests. Duplicate or inactive cell keys reject; split validity is checked when applied.
   std::vector<unsigned char> encodeParametricRequests(const RefinementHistory &history, const std::vector<ParametricRequest> &requests) ;
+
   /// Convenience overload for the native isotropic pattern of each named cell.
   std::vector<unsigned char> encodeParametricRequests(const RefinementHistory &history, const std::vector<CellKey> &cells) ;
+
   std::vector<ParametricLeafRequest> decodeParametricRequests(const std::vector<unsigned char> &record, const RefinementHistory &history) ;
 
   /// Native midpoint grading split. axis == -1 refines in 3D; 0/1/2 preserves a straight X/Y/Z extrusion.
   /// Extrusion mode requires hexes or prisms with matching end faces and no transverse shear.
   SplitOperation parametricGradingSplit(const GeometryMap &root, int axis) ;
+
   /// Also require every active child to span the original extrusion thickness.
   SplitOperation parametricGradingSplit(const AffineSubdivision &history, int axis) ;
 
@@ -137,9 +149,11 @@ namespace FVMAdapt {
       return root==other.root && leaf==other.leaf && face==other.face && directions==other.directions ;
     }
   } ;
+
   /// Active leaf faces covered by multiple neighboring pieces, locally or across an original face.
   /// When requested, also identify the directions divided on each face.
   std::vector<FaceBalanceRequest> parametricDividedFaces(const CellTopology &topology, const AffineSubdivision &history, bool directions = false) ;
+
   std::vector<FaceBalanceRequest> parametricDividedFaces(EntityId face, const CellTopology &leftTopology, const AffineSubdivision &leftHistory,
       const CellTopology &rightTopology, const AffineSubdivision &rightHistory, bool directions = false) ;
 
@@ -154,33 +168,43 @@ namespace FVMAdapt {
   CellTopology parametricCellTopology(EntityId cell, const std::vector<EntityId> &faces,
       const std::vector<std::vector<EntityId>> &outwardFaces,
       const std::vector<EntityId> &edges, const std::vector<std::array<EntityId,2>> &edgeEnds) ;
+
   /// Original IDs and either a standard shape or explicit face/edge connectivity. IDs fit nonnegative int.
   std::vector<int> encodeParametricTopology(const CellTopology &topology) ;
+
   CellTopology decodeParametricTopology(const std::vector<int> &record) ;
 
   /// Indices in history().leafIds() requiring a split within one original cell.
   std::vector<int> parametricLocalRequests(const CellTopology &topology, const AffineSubdivision &history,
       unsigned difference, NeighborGrading grading) ;
+
   /// Leaf refinement requests (face == -1) for unequal levels across a shared face.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const AffineSubdivision &leftHistory,
       const CellTopology &right, const AffineSubdivision &rightHistory, unsigned difference, NeighborGrading grading) ;
+
   /// Rows [edge ID, cell ID, leaf index, depth, lower numerator/denominator, upper numerator/denominator].
   ParametricTrace parametricEdgeTrace(const CellTopology &topology, const AffineSubdivision &history) ;
+
   std::vector<int> parametricEdgeRequests(EntityId root, const ParametricTrace &trace,
       unsigned difference, NeighborGrading grading) ;
+
   /// Maximum touching leaf depth at each original vertex, in native vertex order.
   std::vector<int> parametricVertexDepths(const CellTopology &topology, const AffineSubdivision &history) ;
+
   std::vector<int> parametricVertexRequests(const CellTopology &topology, const AffineSubdivision &history,
       const std::map<EntityId,int> &depths, unsigned difference) ;
 
   /// Sorted unique nodes owned by the original cell or face, including matching-cut intersections.
   std::vector<VertexKey> parametricCellNodes(const CellTopology &topology, const AffineSubdivision &history) ;
+
   std::vector<VertexKey> parametricFaceNodes(EntityId face, const CellTopology &left,
       const AffineSubdivision &leftHistory, const CellTopology *right = nullptr,
       const AffineSubdivision *rightHistory = nullptr) ;
+
   /// Interior polygons; supply agreed original face and edge nodes.
   std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,
       const AffineSubdivision &history, const std::vector<VertexKey> &boundaryNodes) ;
+
   /// Common original-face polygons; supply agreed original edge nodes.
   std::vector<ParametricFace> parametricFacePieces(EntityId face, const CellTopology &left,
       const AffineSubdivision &leftHistory, const std::vector<VertexKey> &edgeNodes,

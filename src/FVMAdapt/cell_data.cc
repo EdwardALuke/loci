@@ -308,16 +308,20 @@ namespace FVMAdapt {
       throw std::invalid_argument("native cuts support only reference centers") ;
     if(options.levels<1 || options.levels>30) throw std::invalid_argument("parametricRefinementLevels must be in [1,30]") ;
     if(record.empty() && incoming.empty() && !selection.select) return *this ;
+
     const bool compact=hexPlan()!=nullptr ;
     auto requests=compact ? decodeRequests(record) : std::vector<ParametricLeafRequest>{} ;
     if(compact && options.extrusionAxis<0) {
       const auto edited=tryEditCompactHex(requests,options.levels,options.center,incoming,nullptr,&selection) ;
       if(edited) return *edited ;
     }
-    checkIncomingFaces(incoming) ; auto cell=workingCopy() ;
+
+    checkIncomingFaces(incoming) ;
+    auto cell=workingCopy() ;
     for(const auto &face:incoming) cell.mergeFace(face.face,face.record.get()) ;
     if(!record.empty()) cell.expand() ;
     if(!compact) requests=decodeParametricRequests(record,cell) ;
+
     for(const auto &request:requests) {
       if(request.action==ParametricAction::coarsen) cell.coarsen(request.cell) ;
       else if(request.action==ParametricAction::isotropic) {
@@ -330,13 +334,19 @@ namespace FVMAdapt {
               const auto split=automaticSplit(*history.geometry().map(history.node(leaf).map),options.aspectRatio,options.minEdgeLength) ;
               if(!split) continue ;
               cell.refine(leaf,*split,options.center) ;
-            } else cell.refineIsotropic(leaf,options.center,options.extrusionAxis) ;
-            if(level+1<options.levels) for(auto child:cell.children(leaf)) next.push_back(child) ;
+            } else {
+              cell.refineIsotropic(leaf,options.center,options.extrusionAxis) ;
+            }
+            if(level+1<options.levels)
+              for(auto child:cell.children(leaf)) next.push_back(child) ;
           }
           leaves.swap(next) ;
         }
-      } else cell.refine(request.cell,request.split,options.center) ;
+      } else {
+        cell.refine(request.cell,request.split,options.center) ;
+      }
     }
+
     selection.refine(cell,options.center,options.extrusionAxis,options.automatic,options.aspectRatio) ;
     return !requests.empty() || !cell.source() ? ParametricCellData(std::move(cell)) : *this ;
   }
@@ -346,23 +356,37 @@ namespace FVMAdapt {
       const ParametricCellData &previous,CenterMethod method,int axis,const IncomingFacePlans &incoming,bool &changed) const {
     changed=false ;
     if(required.empty() && incoming.empty()) return *this ;
+
     if(const auto plan=hexPlan()) {
-      const auto leaves=plan->leaves() ; std::vector<ParametricLeafRequest> requests ;
+      const auto leaves=plan->leaves() ;
+      std::vector<ParametricLeafRequest> requests ;
       for(int index:required) requests.push_back({leaves.at(index),TensorSplit(),ParametricAction::isotropic}) ;
       const auto edited=tryEditCompactHex(requests,1,method,incoming,&changed) ;
       if(edited) return *edited ;
     }
-    checkIncomingFaces(incoming) ; auto cell=workingCopy() ; bool faceChanged=false ;
+
+    checkIncomingFaces(incoming) ;
+    auto cell=workingCopy() ;
+    bool faceChanged=false ;
     for(const auto &face:incoming) faceChanged=cell.mergeFace(face.face,face.record.get()) || faceChanged ;
+
     if(!required.empty()) {
-      cell.expand() ; const auto leaves=cell.leafIds() ; const auto old=previous.workingCell() ;
-      for(int index:required) if(old->source() || !cell.restoreSplit(leaves.at(index),*old)) {
-        const auto selected=directions.find(index) ;
-        cell.refineForBalance(leaves.at(index),method,axis,selected==directions.end() ? 0:selected->second) ;
+      cell.expand() ;
+      const auto leaves=cell.leafIds() ;
+      const auto previousCell=previous.workingCell() ;
+      for(int index:required) {
+        // Restore an accepted split before choosing a new balancing split.
+        if(previousCell->source() || !cell.restoreSplit(leaves.at(index),*previousCell)) {
+          const auto selected=directions.find(index) ;
+          cell.refineForBalance(leaves.at(index),method,axis,selected==directions.end() ? 0:selected->second) ;
+        }
       }
     }
+
     if(required.empty() && !faceChanged) return *this ;
-    ParametricCellData result(std::move(cell)) ; changed=true ; return result ;
+    ParametricCellData result(std::move(cell)) ;
+    changed=true ;
+    return result ;
   }
 
   /// Convert active-leaf tags to persistent refinement and coarsening requests.
@@ -410,11 +434,19 @@ namespace FVMAdapt {
     if(const auto *plan=hexPlan()) {
       for(auto leaf:plan->leaves()) {
         CellPath path ;
-        while(leaf!=0) { const auto parent=plan->parent(leaf) ; const auto children=plan->children(parent) ;
-          path.push_back(std::find(children.begin(),children.end(),leaf)-children.begin()) ; leaf=parent ; }
-        std::reverse(path.begin(),path.end()) ; result.push_back(std::move(path)) ;
+        while(leaf!=0) {
+          const auto parent=plan->parent(leaf) ;
+          const auto children=plan->children(parent) ;
+          path.push_back(std::find(children.begin(),children.end(),leaf)-children.begin()) ;
+          leaf=parent ;
+        }
+        std::reverse(path.begin(),path.end()) ;
+        result.push_back(std::move(path)) ;
       }
-    } else { const auto cell=workingCell() ; for(auto leaf:cell->leafIds()) result.push_back(cell->path(leaf)) ; }
+    } else {
+      const auto cell=workingCell() ;
+      for(auto leaf:cell->leafIds()) result.push_back(cell->path(leaf)) ;
+    }
     return result ;
   }
 

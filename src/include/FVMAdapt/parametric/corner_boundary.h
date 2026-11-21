@@ -24,11 +24,13 @@ namespace FVMAdapt {
     JacobianCheckLimits jacobianLimits ;
     SplitQualityOptions assessment ;
   } ;
+
   struct CornerFaceUse {
     BoundaryId surface ;
     /// Maps the cell's outward vertex order to the stored face order.
     unsigned orientation ;
   } ;
+
   /// One cell's vertices and outward uses of shared faces.
   struct CornerCell { std::vector<BoundaryId> vertices ; std::vector<CornerFaceUse> faces ; } ;
 
@@ -55,8 +57,11 @@ namespace FVMAdapt {
     static void require(bool ok, const char *message) { if(!ok) throw std::invalid_argument(message) ; }
 
     static auto endpoints(VertexId a, VertexId b) { return std::make_pair(std::min(a,b),std::max(a,b)) ; }
+
     BoundaryRecordLimits boundaryLimits() const ;
+
     RecordLimits recordLimits() const ;
+
     /// Shared geometry is appended; edits to existing records are journaled.
     struct Transaction {
       CornerBoundary &state ;
@@ -75,30 +80,46 @@ namespace FVMAdapt {
       ~Transaction() {
         if(committed) return ;
         auto &b = state.boundaries ;
+
         for(auto i = oldEdges.rbegin(); i != oldEdges.rend(); ++i) b.edges[i->first] = std::move(i->second) ;
         for(auto i = oldFaces.rbegin(); i != oldFaces.rend(); ++i) b.faces[i->first] = std::move(i->second) ;
-        b.points.resize(points) ; b.edges.resize(edges) ; b.faces.resize(faces) ; b.geometry.truncate(maps) ;
+
+        b.points.resize(points) ;
+        b.edges.resize(edges) ;
+        b.faces.resize(faces) ;
+        b.geometry.truncate(maps) ;
       }
     } ;
+
     void checkEntity() const ;
+
     VertexId addPoint(const Point &point) ;
+
     EdgeId addEdge(VertexId a, VertexId b, std::shared_ptr<const GeometryMap> geometry, EdgeId parent = absent) ;
+
     SurfaceId addSurface(std::vector<VertexId> vertices, std::vector<EdgeId> edges,
                          std::shared_ptr<const GeometryMap> geometry, int boundary = 0,
                          SurfaceId parent = absent, std::size_t parentSplit = absent) ;
+
     VertexId splitEdge(EdgeId id, Transaction &transaction) ;
+
     EdgeId edgeSegment(EdgeId parent, VertexId endpoint) const ;
+
     /// active[surface] selects a retained split, overriding method; absent or missing leaves it unspecified.
     std::size_t splitSurface(SurfaceId id, CenterMethod method, const std::vector<std::size_t> &active,
       Transaction &transaction, const FaceSplitRecord *accepted = nullptr) ;
+
     /// Include only cuts required by emitted neighboring edges.
     void edgeVertices(EdgeId id, VertexId start, const std::vector<bool> &split, std::vector<VertexId> &vertices) const ;
+
     std::map<std::pair<VertexId,VertexId>,EdgeId> cellEdges(const CornerCell &cell) const ;
 
     /// Check a connected, closed polygon boundary with consistent face orientations.
     void validateCell(const CornerCell &cell) const ;
+
     /// Cone pieces joining the oriented surfaces to an interior point; one logical cell.
     std::vector<std::shared_ptr<const GeometryMap>> cellPieces(const CornerCell &cell, const Point &interior) const ;
+
     /// Require positive sampled cone Jacobians and converged volume integration.
     /// This is not a global injectivity certificate.
     GeometryMeasure measureCell(const CornerCell &cell, const Point &interior) const ;
@@ -116,14 +137,17 @@ namespace FVMAdapt {
     std::vector<TreeNodeId> splitCell(MappedVolumeSubdivision &subdivision, std::vector<CornerCell> &cells,
         TreeNodeId leaf, CenterMethod method, const std::vector<std::size_t> &active,
         const SplitQualityLimits &limits = {}, SplitQuality *report = nullptr) ;
+
     /// Rebuild an accepted hex split. Its shared face choices must already be present.
     void restoreHexCell(MappedVolumeSubdivision &subdivision, std::vector<CornerCell> &cells,
                         HexPlan::Cell leaf, const HexPlan &plan) ;
   private:
     friend class CornerSubdivision ;
+
     /// Selected split indices follow the cell's face order; absent leaves a face unspecified.
     CornerSplit constructCell(const CornerCell &cell, Point interior, CenterMethod method,
                              const std::vector<std::size_t> &selected, Transaction &transaction) ;
+
     std::vector<TreeNodeId> constructCell(MappedVolumeSubdivision &subdivision, std::vector<CornerCell> &cells,
         TreeNodeId leaf, CenterMethod method, const std::vector<std::size_t> &active,
         const SplitQualityLimits &limits, SplitQuality *report, const VertexVolumeSplit *accepted) ;

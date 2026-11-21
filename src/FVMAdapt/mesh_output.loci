@@ -50,11 +50,15 @@ namespace {
   /// Convert face connectivity to zero-based node and one-based cell numbers.
   void numberFaces(const std::vector<ParametricOutputFace> &faces, const ParametricNodeNumbers &numbers,
                    int leftOffset, int rightOffset, int boundary, Loci::FineFaces &output) {
-    output.clear() ; output.reserve(faces.size()) ;
+    output.clear() ;
+    output.reserve(faces.size()) ;
+
     for(const auto &face : faces) {
       // FineFaces uses one-based cell numbers; node numbers are zero-based.
-      std::vector<int> row ; row.reserve(2+face.vertices.size()) ;
-      row.push_back(leftOffset+face.left+1) ; row.push_back(face.right < 0 ? boundary : rightOffset+face.right+1) ;
+      std::vector<int> row ;
+      row.reserve(2+face.vertices.size()) ;
+      row.push_back(leftOffset+face.left+1) ;
+      row.push_back(face.right < 0 ? boundary : rightOffset+face.right+1) ;
       for(const auto &key : face.vertices)
         row.push_back(key.reference.kind == EntityKind::vertex ? int(key.reference.entity) : numbers.at(key)) ;
       output.push_back(std::move(row)) ;
@@ -91,7 +95,8 @@ conditional(parametricAccepted), constraint(interior_faces) {
   try {
     const auto &left=$cl->$parametricTopology, &right=$cr->$parametricTopology ;
     std::vector<Point> positions ;
-    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes($fileNumber(face2node),left,&$cr->$balancedParametricCell,&right,&positions)) ;
+    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
+      $fileNumber(face2node),left,&$cr->$balancedParametricCell,&right,&positions)) ;
     $inner_nodes_face.clear() ;
     for(const auto &p:positions) $inner_nodes_face.push_back(vect3d(p[0],p[1],p[2])) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
@@ -102,7 +107,8 @@ conditional(parametricAccepted), constraint(boundary_faces) {
   try {
     const auto &left=$cl->$parametricTopology ;
     std::vector<Point> positions ;
-    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes($fileNumber(face2node),left,nullptr,nullptr,&positions)) ;
+    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
+      $fileNumber(face2node),left,nullptr,nullptr,&positions)) ;
     $inner_nodes_face.clear() ;
     for(const auto &p:positions) $inner_nodes_face.push_back(vect3d(p[0],p[1],p[2])) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }

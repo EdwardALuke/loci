@@ -17,6 +17,7 @@ namespace FVMAdapt {
 
   /// Union accepted divisions; conflicting centers reject. Both inputs use the same root face order.
   FacePlan mergeFacePlans(const FacePlan &first, const FacePlan &second, const BoundaryRecordLimits &limits = {}) ;
+
   /// Apply accepted choices to existing source geometry. Failure leaves the boundary unchanged.
   /// Return true when retained divisions are added; false when all are already present.
   bool applyFacePlan(CornerBoundary &boundary, BoundaryId face, const FacePlan &plan) ;

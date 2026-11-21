@@ -42,11 +42,14 @@ namespace FVMAdapt {
   class AffineSubdivision {
     HistoryEdit edit_ ;
     std::vector<AffineNode> nodes_ ;
+
     void checkLeaf(TreeNodeId leaf) const ;
+
     CellChange append(TreeNodeId parent, std::vector<Child> children, SplitOperation operation) ;
   public:
     /// Root geometry is the reference shape; maxNodes includes retained ancestors.
     explicit AffineSubdivision(Shape shape, std::size_t maxNodes = 1000000) ;
+
     /// Assemble a root-coordinate view without regenerating the accepted children.
     explicit AffineSubdivision(RefinementHistory history) ;
 
@@ -66,21 +69,33 @@ namespace FVMAdapt {
     NodeRange children(TreeNodeId id) const { return history().children(id) ; }
 
     const SplitOperation *operation(TreeNodeId id) const { return history().operation(id) ; }
+
     /// Active leaf IDs in creation order; placements remain in node(id).cell.
     std::vector<TreeNodeId> leafIdsInCreationOrder() const ;
+
     CellChange refine(TreeNodeId leaf, const SplitOperation &request) ;
+
     CellChange coarsen(TreeNodeId parent) ;
+
     CellChange replace(TreeNodeId parent, const SplitOperation &request) ;
+
     CellChange reactivate(TreeNodeId parent, const SplitConstruction &construction) ;
+
     /// Discard dormant records; persistent cell keys remain unchanged.
     void compact() ;
+
     void swap(AffineSubdivision &other) noexcept ;
+
     /// Refine an active leaf; an empty request leaves it intact. Invalid requests or
     /// resource exhaustion preserve the tree's contents.
     NodeRange splitLeaf(TreeNodeId leaf, const TensorSplit &request) ;
+
     NodeRange splitLeaf(TreeNodeId leaf, const TriangleSplit &request) ;
+
     NodeRange splitLeaf(TreeNodeId leaf, const PrismSplit &request) ;
+
     NodeRange splitLeaf(TreeNodeId leaf, const TetSplit &request) ;
+
     NodeRange splitLeaf(TreeNodeId leaf, const PyramidSplit &request) ;
   } ;
 

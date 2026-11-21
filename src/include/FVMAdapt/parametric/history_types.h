@@ -61,9 +61,16 @@ namespace FVMAdapt {
 
       TreeNodeId operator*() const { return id_ ; }
 
-      iterator &operator++() { ++id_ ; return *this ; }
+      iterator &operator++() {
+        ++id_ ;
+        return *this ;
+      }
 
-      iterator operator++(int) { iterator previous = *this ; ++*this ; return previous ; }
+      iterator operator++(int) {
+        iterator previous = *this ;
+        ++*this ;
+        return previous ;
+      }
 
       bool operator==(iterator other) const { return id_ == other.id_ ; }
 
@@ -75,6 +82,7 @@ namespace FVMAdapt {
     std::size_t size() const { return size_ ; }
 
     bool empty() const { return size_ == 0 ; }
+
     /// Indexing requires index < size(); front() requires a nonempty range.
     TreeNodeId operator[](std::size_t index) const { return first_+index ; }
 
@@ -101,10 +109,12 @@ namespace FVMAdapt {
     std::shared_ptr<const VertexVolumeSplit> vertexVolume ;
     /// Accepted physical polygons for a planar split.
     std::shared_ptr<const PlanarSplit> planar ;
+
     std::size_t childCount() const ;
   } ;
 
   bool operator==(const SplitConstruction &a, const SplitConstruction &b) ;
+
   bool operator<(const SplitConstruction &a, const SplitConstruction &b) ;
 
   /// Nonnull accepted construction and the child's ordinal within it.
@@ -120,7 +130,9 @@ namespace FVMAdapt {
   } ;
 
   bool operator==(const CellKey &a, const CellKey &b) ;
+
   bool operator!=(const CellKey &a, const CellKey &b) ;
+
   bool operator<(const CellKey &a, const CellKey &b) ;
 
 }

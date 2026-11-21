@@ -36,7 +36,9 @@ namespace FVMAdapt {
     CellKey parent = {0,{}} ;
     std::shared_ptr<const SplitConstruction> construction ;
   } ;
+
   bool operator==(const PlanarSplitKey &a, const PlanarSplitKey &b) ;
+
   bool operator<(const PlanarSplitKey &a, const PlanarSplitKey &b) ;
 
   /// Original polygon edge, or a spoke created by splitting owner toward edge index.
@@ -46,7 +48,9 @@ namespace FVMAdapt {
     PlanarSplitKey owner ;
     unsigned index = 0 ;
   } ;
+
   bool operator==(const PlanarEdgeKey &a, const PlanarEdgeKey &b) ;
+
   bool operator<(const PlanarEdgeKey &a, const PlanarEdgeKey &b) ;
 
   /// Exact construction identity, independent of physical coordinates.
@@ -58,7 +62,9 @@ namespace FVMAdapt {
     Fraction position ;
     PlanarSplitKey owner ;
   } ;
+
   bool operator==(const PlanarVertexKey &a, const PlanarVertexKey &b) ;
+
   bool operator<(const PlanarVertexKey &a, const PlanarVertexKey &b) ;
 
   /// Directed subinterval of one original edge or introduced spoke.
@@ -89,15 +95,22 @@ namespace FVMAdapt {
     HistoryEdit edit_ ;
     std::vector<PlanarNode> nodes_ ;
     std::map<PlanarVertexKey,Point> points_ ;
+
     PlanarSplit proposedSplit(TreeNodeId parent, CenterMethod method, MeasureOptions options) const ;
+
     std::vector<PlanarNode> childNodes(TreeNodeId parent, const PlanarSplitKey &owner) const ;
+
     TreeNodeId ownerNode(const PlanarSplitKey &owner) const ;
+
     PlanarVertexKey vertexAt(const PlanarEdgeKey &edge, Fraction position, ExactBudget &budget) const ;
+
     Point evaluate(const PlanarVertexKey &vertex, ExactBudget &budget) const ;
   public:
     /// Root corners follow the polygon loop. Invalid geometry or a zero node limit throws invalid_argument.
     explicit PlanarSubdivision(std::vector<Point> corners, std::size_t maxNodes = 1000000) ;
+
     PlanarSubdivision(std::vector<Point> corners, std::uint64_t root, std::uint64_t revision, HistoryLimits limits) ;
+
     /// Restore accepted polygons without choosing new centers.
     explicit PlanarSubdivision(RefinementHistory history) ;
 
@@ -108,12 +121,16 @@ namespace FVMAdapt {
     const std::vector<PlanarNode> &nodes() const { return nodes_ ; }
 
     const PlanarNode &node(TreeNodeId id) const { return nodes_.at(id) ; }
+
     /// Resolve the selected path; dormant alternatives require history().nodeId(CellKey).
     TreeNodeId nodeId(const CellPath &path) const ;
+
     std::vector<TreeNodeId> leafIds() const ;
+
     /// Original edge endpoints and spoke endpoints alias their existing vertex identities.
     /// Invalid edges or positions outside [0,1] throw invalid_argument or out_of_range.
     PlanarVertexKey vertexAt(const PlanarEdgeKey &edge, Fraction position) const ;
+
     /// Evaluate a retained corner/center or any exact point on a retained edge support.
     Point evaluate(const PlanarVertexKey &vertex) const ;
 
@@ -121,14 +138,19 @@ namespace FVMAdapt {
     /// Invalid requests, limits or invalid children preserve the hierarchy.
     std::vector<TreeNodeId> splitLeaf(TreeNodeId leaf, CenterMethod method = CenterMethod::weighted,
                                      MeasureOptions options = {}) ;
+
     CellChange coarsen(TreeNodeId parent) ;
 
     CellChange replace(TreeNodeId parent, CenterMethod method, MeasureOptions options = {}) ;
+
     CellChange reactivate(TreeNodeId parent, const SplitConstruction &construction) ;
+
     /// Discard dormant constructions; local indices may change, persistent keys do not.
     void compact() ;
+
     /// Require matching source geometry and root identity; apply this object's limits.
     void restoreHistory(RefinementHistory history) ;
+
     void swap(PlanarSubdivision &other) noexcept ;
   } ;
 

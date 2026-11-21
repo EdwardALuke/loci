@@ -44,11 +44,14 @@ namespace FVMAdapt {
       std::uint32_t centers ;
       bool active ;
     } ;
+
     struct Data {
       std::vector<Split> splits ;
       std::vector<HexCenters> centers ;
     } ;
+
     std::unique_ptr<Data> data_ ;
+
     std::uint32_t splitId(Cell cell) const ;
     friend class HexCellMap ;
   public:
@@ -56,45 +59,69 @@ namespace FVMAdapt {
 
     HexPlan(const HexPlan &other) : data_(other.data_ ? std::make_unique<Data>(*other.data_) : nullptr) {}
 
-    HexPlan &operator=(const HexPlan &other) { HexPlan copy(other) ; data_.swap(copy.data_) ; return *this ; }
+    HexPlan &operator=(const HexPlan &other) {
+      HexPlan copy(other) ;
+      data_.swap(copy.data_) ;
+      return *this ;
+    }
+
     HexPlan(HexPlan &&) noexcept = default ;
+
     HexPlan &operator=(HexPlan &&) noexcept = default ;
 
     /// No accepted subdivision is stored. Coarsening retains stored subdivisions.
     bool empty() const { return !data_ ; }
+
+    /// Reachable through the selected ancestor splits.
     bool active(Cell cell) const ;
+
+    /// Active cell with no selected children.
     bool leaf(Cell cell) const ;
 
+    /// A split is retained for this cell, including after coarsening.
     bool accepted(Cell cell) const { return splitId(cell) != absent ; }
+
     Cell parent(Cell cell) const ;
+
     unsigned depth(Cell cell) const ;
+
     /// Active leaves in depth-first child order. IDs remain stable across coarsening and reload.
     std::vector<Cell> leaves() const ;
+
     /// Boxes in leaf order, within [0,extent) on each axis.
     std::vector<LeafBox> leafBoxes() const ;
+
     /// Active leaf containing an integer point in the adjacency boxes.
     Cell findLeaf(const std::array<std::uint32_t,3> &point) const ;
+
     std::size_t leafCount() const ;
+
     /// Accepted children, including dormant ones; throws for a cell never split.
     std::array<Cell,8> children(Cell cell) const ;
+
     HexCenters centers(Cell cell) const ;
 
     /// Certify the reference subdivision before appending. Existing subdivisions reuse their centers.
     /// The caller checks physical geometry and supplies agreed shared-face centers before this operation.
     /// Reactivation selects eight leaves; it does not restore their deeper selections.
     void refine(Cell cell, const HexCenters &centers = {}, JacobianCheckLimits limits = {}) ;
+
     /// Collapse eight active leaves. Reject incomplete families without changing the plan.
     void coarsen(Cell cell) ;
+
     /// Parent of an accepted split, in creation order.
     Cell splitParent(std::size_t index) const ;
+
     /// Temporary child placements from the accepted centers; no geometry is retained in the plan.
     VertexVolumeSplit construction(Cell cell) const ;
 
     std::size_t splitCount() const { return data_ ? data_->splits.size() : 0 ; }
 
     std::size_t centerCount() const { return data_ ? data_->centers.size() : 0 ; }
+
     /// Live object and vector capacity, excluding allocator metadata and caller-owned source geometry.
     std::size_t storageBytes() const ;
+
     /// Explicit links and accepted centers only; the empty plan has an empty encoding.
     std::vector<unsigned char> encode() const ;
 
@@ -112,9 +139,12 @@ namespace FVMAdapt {
     HexCellMap(const GeometryMap &source, const HexPlan &plan, HexPlan::Cell cell) ;
 
     Shape shape() const override { return Shape::hex ; }
+
     /// An affine corner source and midpoint-only ancestry give a constant Jacobian.
     bool affine() const ;
+
     MapValue evaluate(const Point &point) const override ;
+
     Point position(const Point &point) const override ;
   } ;
 

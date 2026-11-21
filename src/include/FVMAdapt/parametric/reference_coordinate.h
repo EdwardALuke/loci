@@ -44,7 +44,9 @@ namespace FVMAdapt {
   public:
     /// A zero denominator throws invalid_argument.
     Fraction(std::int64_t numerator = 0, std::int64_t denominator = 1) ;
+
     Fraction(const Integer &numerator, const Integer &denominator) ;
+
     explicit Fraction(const Rational &value) ;
 
     Integer numerator() const { return boost::multiprecision::numerator(value_) ; }
@@ -84,32 +86,47 @@ namespace FVMAdapt {
     const ExactLimits &limits() const { return limits_ ; }
 
     void check(const Fraction &value) const { checkExact(value,limits_) ; }
+
     /// Charge work or retained bytes; exhaustion throws length_error without changing the counter.
     void operations(std::size_t count = 1) ;
+
     void retain(std::size_t bytes) ;
   } ;
 
   Fraction operator+(const Fraction &a, const Fraction &b) ;
+
   Fraction operator-(const Fraction &a, const Fraction &b) ;
+
   Fraction operator-(const Fraction &a) ;
+
   Fraction operator*(const Fraction &a, const Fraction &b) ;
+
   /// Division by zero throws domain_error.
   Fraction operator/(const Fraction &a, const Fraction &b) ;
+
   bool operator==(const Fraction &a, const Fraction &b) ;
+
   bool operator!=(const Fraction &a, const Fraction &b) ;
+
   bool operator<(const Fraction &a, const Fraction &b) ;
+
   bool operator>(const Fraction &a, const Fraction &b) ;
+
   bool operator<=(const Fraction &a, const Fraction &b) ;
+
   bool operator>=(const Fraction &a, const Fraction &b) ;
 
   /// Exact logical coordinates; physical map evaluation uses approximate(point).
   typedef std::array<Fraction,3> ReferencePoint ;
 
   Point approximate(const ReferencePoint &point) ;
+
   /// Return a native vertex; invalid indices throw out_of_range.
   ReferencePoint referenceVertex(Shape shape, unsigned vertex) ;
+
   /// Exact domain membership, including zero unused components. Unknown shapes throw invalid_argument.
   bool containsExact(Shape shape, const ReferencePoint &point) ;
+
   /// Test boundary membership without constructing boundary-local coordinates.
   /// Outside points return false; invalid shapes or boundary indices throw.
   bool onBoundary(Shape shape, unsigned boundary, const ReferencePoint &point) ;
@@ -118,10 +135,12 @@ namespace FVMAdapt {
   /// Points outside the boundary throw invalid_argument; invalid indices throw out_of_range.
   ReferencePoint boundaryReferencePoint(Shape shape, unsigned boundary,
                                        const ReferencePoint &point) ;
+
   /// Convert a point on the chosen boundary to that boundary's local coordinates.
   /// Points outside the parent or off the boundary throw invalid_argument.
   ReferencePoint boundaryCoordinates(Shape shape, unsigned boundary,
                                      const ReferencePoint &point) ;
+
   /// Apply the same vertex permutation as orientPoint; points outside the shape throw invalid_argument.
   ReferencePoint orientReferencePoint(Shape shape, unsigned orientation,
                                      const ReferencePoint &point) ;

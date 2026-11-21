@@ -87,7 +87,9 @@ $rule pointwise(parametricRequests <- initialParametricCell,parametricTopology,n
   std::map<ParametricNodeKey,char> marking ;
   addNodeTags($initialParametricNodeKeys,$nodeTag,marking) ;
   std::set<int> faces,edges ;
-  for(int face:$lower) faces.insert(face) ; for(int face:$upper) faces.insert(face) ; for(int face:$boundary_map) faces.insert(face) ;
+  for(int face:$lower) faces.insert(face) ;
+  for(int face:$upper) faces.insert(face) ;
+  for(int face:$boundary_map) faces.insert(face) ;
   for(int face:faces) {
     addNodeTags($*initialParametricNodeKeys[face],$*nodeTag[face],marking) ;
     for(int edge:$*face2edge[face]) edges.insert(edge) ;

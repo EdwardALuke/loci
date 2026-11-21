@@ -59,7 +59,7 @@ namespace FVMAdapt {
       }
     }
 
-    /// Require cubic segment maps for all supplied edges.
+    /// Require consecutive directed cubic edges to share identical stored endpoints.
     template<std::size_t N> void validateCubicFaceEdges(const std::array<CubicEdgeUse,N> &edges) {
       validateCubicEdges(edges) ;
       for(std::size_t e=0; e<N; ++e)
@@ -67,7 +67,7 @@ namespace FVMAdapt {
           throw std::invalid_argument("cubic face edges require identical stored endpoints") ;
     }
 
-    /// Require cubic segment maps for all supplied edges.
+    /// Require incident cubic edges to agree on each reference vertex's stored position.
     template<std::size_t N> void validateCubicCellEdges(Shape shape, const std::array<CubicEdgeUse,N> &edges) {
       validateCubicEdges(edges) ;
       const auto &element=referenceElement(shape) ;

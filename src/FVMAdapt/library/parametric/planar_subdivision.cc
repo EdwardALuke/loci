@@ -258,28 +258,38 @@ namespace FVMAdapt {
     static_assert(std::is_nothrow_move_constructible<PlanarNode>::value,"planar publication requires nonthrowing moves") ;
     if(!node(leaf).isLeaf() || !history().active(leaf))
       throw std::invalid_argument("planar subdivision requires an active leaf") ;
+
+    // Prepare the construction and retained point identities before editing history.
     auto split=std::make_shared<const PlanarSplit>(proposedSplit(leaf,method,options)) ;
     auto construction=std::make_shared<const SplitConstruction>(SplitConstruction{split->shape,SplitFamily::planar,1,{},nullptr,split}) ;
     PlanarSplitKey owner{history().key(leaf),construction} ;
-    auto additions=childNodes(leaf,owner) ;
-    std::map<PlanarVertexKey,Point> points ; points.emplace(centerPoint(owner),split->points.back()) ;
-    std::vector<TreeNodeId> ids(additions.size()), result(additions.size()) ;
+    auto newChildren=childNodes(leaf,owner) ;
+    std::map<PlanarVertexKey,Point> points ;
+    points.emplace(centerPoint(owner),split->points.back()) ;
+
+    // Allocate both child-ID buffers and reserve node storage before accepting the split.
+    std::vector<TreeNodeId> childIds(newChildren.size()), result(newChildren.size()) ;
     const std::size_t maximum=std::min(maxNodes(),nodes_.max_size()) ;
-    const std::size_t needed=nodes_.size()+std::min(additions.size(),maximum-nodes_.size()) ;
+    const std::size_t needed=nodes_.size()+std::min(newChildren.size(),maximum-nodes_.size()) ;
     if(nodes_.capacity()<needed) {
       const auto grown=nodes_.capacity()>maximum/2 ? maximum : 2*nodes_.capacity() ;
       nodes_.reserve(std::max(needed,grown)) ;
     }
+
     edit_.refine(leaf,*split) ;
     const auto accepted=history().children(leaf) ;
+
+    // Publish accepted child nodes and their retained point identities.
     for(unsigned ordinal=0; ordinal<accepted.size(); ++ordinal) {
-      ids[ordinal]=result[ordinal]=accepted[ordinal] ;
+      childIds[ordinal]=result[ordinal]=accepted[ordinal] ;
       if(accepted[ordinal] >= nodes_.size()) {
-        additions[ordinal].geometry=history().geometry().map(history().node(accepted[ordinal]).map) ;
-        nodes_.push_back(std::move(additions[ordinal])) ;
+        newChildren[ordinal].geometry=history().geometry().map(history().node(accepted[ordinal]).map) ;
+        nodes_.push_back(std::move(newChildren[ordinal])) ;
       }
     }
-    points_.merge(points) ; nodes_[leaf].children=std::move(ids) ; return result ;
+    points_.merge(points) ;
+    nodes_[leaf].children=std::move(childIds) ;
+    return result ;
   }
 
   /// Select the parent of a complete active leaf family.

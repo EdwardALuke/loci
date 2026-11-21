@@ -29,7 +29,7 @@
 namespace Loci {
 namespace FVMAdapt {
 
-  /// Work limits for exact Bernstein bounds on a map's Jacobian.
+  /// Work limits for bounded checks of a map's Jacobian.
   struct JacobianCheckLimits {
     unsigned maxDepth = 18 ; ///< Maximum successive reference-domain bisections.
     std::size_t maxBoxes = 4096 ; ///< Maximum subdomains examined by one check.
@@ -77,11 +77,16 @@ namespace FVMAdapt {
   enum class GeometryValidity { valid, invalid, unresolved } ;
 
   /// Certify positive interior volume Jacobians or full interior surface rank for supported maps.
-  /// Supports corner maps, affine/bilinear surface cones, and contained corner-map compositions.
-  /// Exact input doubles define the geometry. Unsupported maps, including cubic maps, are unresolved.
-  /// Exhausted bounds are also unresolved.
+  /// Supports corner maps, standard cubic volumes, affine/bilinear surface cones, and contained corner-map compositions.
+  /// Stored doubles define the geometry. Cubic bounds can remain unresolved at boundary singularities.
+  /// Unsupported maps and exhausted bounds are unresolved.
   /// This does not certify boundary incidence, global injectivity or mesh quality.
   GeometryValidity geometryValidity(const GeometryMap &geometry, JacobianCheckLimits limits = {}) ;
+
+  /// Require bounded orientation and regular finite samples for an immutable cubic source.
+  /// Cache successful checks only; later calls can reuse them with a smaller work budget.
+  /// Saved records contain no validity flag and must be checked after decoding.
+  GeometryValidity cubicSourceValidity(const CubicCellMap &geometry, JacobianCheckLimits limits = {}) ;
 
   /// Accept sampled regular geometry or a certified positive interior with boundary singularities.
   /// This retains the ordinary sampled check; it is not a global injectivity certificate.

@@ -129,6 +129,7 @@ $rule constraint(parametricVertexGrading,parametricNoVertexGrading <- parametric
   $parametricVertexGrading=$parametricGrading=="vertices" ? ~EMPTY:EMPTY ;
   $parametricNoVertexGrading=$parametricGrading=="vertices" ? EMPTY:~EMPTY ;
 }
+
 /// Failure while collecting a cell's vertex depths.
 $type parametricCellVertexError store<std::string> ;
 /// Current leaf indices requiring refinement to meet shared vertex depths.
@@ -163,7 +164,8 @@ $rule apply((lower,upper,boundary_map)->parametricFacePlan <- tmpParametricCell,
 
 $rule pointwise(parametricCellEdges,parametricLocalRequests,parametricCheckError <- tmpParametricCell,tmpParametricError,
   parametricTopology,parametricControls), constraint(geom_cells) {
-  $parametricCellEdges.clear() ; $parametricLocalRequests.clear() ;
+  $parametricCellEdges.clear() ;
+  $parametricLocalRequests.clear() ;
   $parametricCheckError = $tmpParametricError ;
   if($tmpParametricError.empty()) try {
     const auto topology = P::decodeParametricTopology($parametricTopology) ;

@@ -101,8 +101,11 @@ namespace FVMAdapt {
       /// Read edge divisions and require finite mapped midpoint positions.
       void readEdge(detail::FacePlanReader &in, unsigned id, Point a, Point b, unsigned depth) {
         if(!in.edge(depth)) return ;
-        const auto p = midpoint(a,b) ; finite(position(id,p)) ;
-        readEdge(in,id,a,p,depth+1) ; readEdge(in,id,p,b,depth+1) ;
+        const auto midpointReference = midpoint(a,b) ;
+        finite(position(id,midpointReference)) ;
+
+        readEdge(in,id,a,midpointReference,depth+1) ;
+        readEdge(in,id,midpointReference,b,depth+1) ;
       }
 
       /// Restore quad divisions and check their mapped centers and midpoints.
@@ -111,20 +114,29 @@ namespace FVMAdapt {
         const auto &quad = referenceElement(Shape::quad) ;
         for(unsigned e = 0; e < 4; ++e) readEdge(in,id,quad.vertices[e],quad.vertices[(e+1)%4],depth) ;
         if(!division.split) return ;
-        nodes[id].center = division.center ; finite(position(id,division.center)) ;
+
+        nodes[id].center = division.center ;
+        finite(position(id,division.center)) ;
         for(unsigned v = 0; v < 4; ++v) {
           finite(position(id,midpoint(quad.vertices[v],quad.vertices[(v+1)%4]))) ;
-          const unsigned child = nodes.size() ; nodes[id].children[v] = child ;
-          FaceNode node ; node.parent = id ; node.corner = v ; nodes.push_back(node) ;
-          readFace(in,child,depth+1) ;
+          const unsigned childId = nodes.size() ;
+          nodes[id].children[v] = childId ;
+          FaceNode childNode ;
+          childNode.parent = id ;
+          childNode.corner = v ;
+          nodes.push_back(childNode) ;
+
+          readFace(in,childId,depth+1) ;
         }
       }
 
       /// Read a complete shared quad-face plan into the temporary face tree.
       void read(const FacePlan &record, const BoundaryRecordLimits &limits) {
         if(record.empty()) return ;
-        detail::FacePlanReader in(record,limits) ; require(in.vertices == 4,"shared face plan shapes differ") ;
-        readFace(in,0,0) ; in.input.finish() ;
+        detail::FacePlanReader in(record,limits) ;
+        require(in.vertices == 4,"shared face plan shapes differ") ;
+        readFace(in,0,0) ;
+        in.input.finish() ;
       }
     } ;
 
@@ -137,12 +149,14 @@ namespace FVMAdapt {
 
     /// Return the reference connectivity of the eight isotropic hex children.
     const VertexVolumeSplit &pattern() {
-      static const auto split = splitVertexVolume(Shape::hex,std::vector<Point>(6,{{.5,.5,0}}),{{.5,.5,.5}}) ; return split ;
+      static const auto split = splitVertexVolume(Shape::hex,std::vector<Point>(6,{{.5,.5,0}}),{{.5,.5,.5}}) ;
+      return split ;
     }
 
     /// List a child face's vertices in the reference split numbering.
     FaceCorners childFace(unsigned child, unsigned face) {
-      const auto &boundary = referenceElement(Shape::hex).boundaries[face] ; FaceCorners vertices ;
+      const auto &boundary = referenceElement(Shape::hex).boundaries[face] ;
+      FaceCorners vertices ;
       for(unsigned v = 0; v < 4; ++v) vertices[v] = pattern().children[child].vertices[boundary.vertices[v]] ;
       return vertices ;
     }
@@ -180,12 +194,14 @@ namespace FVMAdapt {
       static const auto faces = [] {
         std::array<InternalFace,12> result ;
         unsigned next = 0 ;
-        for(unsigned c = 0; c < 8; ++c) for(unsigned f = 0; f < 6; ++f)
-          for(const auto &pair : pattern().internalFaces)
-            if(pair.first.child == c && pair.first.boundary == f) result[next++] = pair ;
+        for(unsigned c = 0; c < 8; ++c)
+          for(unsigned f = 0; f < 6; ++f)
+            for(const auto &pair : pattern().internalFaces)
+              if(pair.first.child == c && pair.first.boundary == f) result[next++] = pair ;
         require(next == 12,"hex construction requires twelve interior faces") ;
         return result ;
-      }() ; return faces ;
+      }() ;
+      return faces ;
     }
   }
 

@@ -32,23 +32,31 @@ namespace FVMAdapt {
   /// Nodes and selected children belong to history(); edits can invalidate node references.
   class MappedVolumeSubdivision {
     HistoryEdit edit_ ;
+
     std::vector<TreeNodeId> append(TreeNodeId leaf, std::shared_ptr<const VertexVolumeSplit> split) ;
     friend struct CornerBoundary ;
+
     /// Keep one leaf append reversible until its shared boundary construction succeeds.
     struct AppendGuard {
       MappedVolumeSubdivision &state ;
       HistoryEdit::MappedRefinement before ;
       bool committed = false ;
+
       AppendGuard(MappedVolumeSubdivision &state, TreeNodeId leaf) ;
+
       AppendGuard(const AppendGuard &) = delete ;
+
       AppendGuard &operator=(const AppendGuard &) = delete ;
+
       ~AppendGuard() ;
     } ;
   public:
     /// A hex, prism or tet map and a positive node limit are required. Physical map validity is the caller's responsibility.
     explicit MappedVolumeSubdivision(std::shared_ptr<const GeometryMap> geometry, std::size_t maxNodes = 1000000) ;
+
     MappedVolumeSubdivision(std::shared_ptr<const GeometryMap> geometry, std::uint64_t root,
                             std::uint64_t revision, HistoryLimits limits) ;
+
     /// Restore accepted geometry and selections without choosing new centers.
     explicit MappedVolumeSubdivision(RefinementHistory history) ;
 
@@ -66,18 +74,25 @@ namespace FVMAdapt {
     std::shared_ptr<const GeometryMap> geometry(TreeNodeId id) const {
       return history().geometry().map(node(id).map) ;
     }
+
     /// Resolve the selected path; dormant alternatives require history().nodeId(CellKey).
     TreeNodeId nodeId(const CellPath &path) const ;
+
     /// Active leaf IDs in creation order.
     std::vector<TreeNodeId> leafIdsInCreationOrder() const ;
+
     CellChange coarsen(TreeNodeId parent) ;
 
     CellChange replace(TreeNodeId parent, const std::vector<Point> &faceCenters,
                        const Point &cellCenter, JacobianCheckLimits limits = {}) ;
+
     CellChange reactivate(TreeNodeId parent, const SplitConstruction &construction) ;
+
     /// Discard dormant constructions; local indices may change, persistent cell keys do not.
     void compact() ;
+
     void restoreHistory(RefinementHistory history) ;
+
     void swap(MappedVolumeSubdivision &other) noexcept ;
 
     /// Split one leaf using boundary-local face centers and a parent-local cell center.

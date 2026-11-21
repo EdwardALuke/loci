@@ -432,6 +432,7 @@ namespace FVMAdapt {
     while(maps) {
       --maps ; GeometryValidity result=GeometryValidity::unresolved ;
       if(const auto *corners=dynamic_cast<const CornerMap *>(map)) result=cornerValidity(*corners,limits,remaining) ;
+      else if(dynamic_cast<const CubicCellMap *>(map)) result=detail::cubicValidity(*map,limits,remaining) ;
       else if(const auto *cone=dynamic_cast<const ConeMap *>(map)) result=coneValidity(*cone,limits,remaining) ;
       else if(const auto *child=dynamic_cast<const RestrictedMap *>(map)) {
         const auto *placement=dynamic_cast<const CornerMap *>(child->referenceMap().get()) ;
@@ -442,6 +443,21 @@ namespace FVMAdapt {
       return restricted && result==GeometryValidity::invalid ? GeometryValidity::unresolved:result ;
     }
     return GeometryValidity::unresolved ;
+  }
+
+  /// Check the original cubic map once; sampled quality cannot replace a bounded result.
+  GeometryValidity cubicSourceValidity(const CubicCellMap &geometry,JacobianCheckLimits limits) {
+    if(limits.maxBoxes==0) throw std::invalid_argument("geometry validity requires a positive box limit") ;
+    if(geometry.sourceValidated_.load(std::memory_order_relaxed)) return GeometryValidity::valid ;
+
+    const auto result=geometryValidity(geometry,limits) ;
+    if(result!=GeometryValidity::valid) return result ;
+    const auto quality=geometryQuality(geometry) ;
+    if(quality.invalidCount || quality.invalidEvaluation) return GeometryValidity::invalid ;
+    if(quality.status!=GeometryQualityStatus::sampled) return GeometryValidity::unresolved ;
+
+    geometry.sourceValidated_.store(true,std::memory_order_relaxed) ;
+    return GeometryValidity::valid ;
   }
 
   /// Accept regular samples or an interior validity proof allowing boundary singularities.

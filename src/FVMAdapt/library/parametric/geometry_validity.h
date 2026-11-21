@@ -9,7 +9,13 @@
 
 namespace Loci {
 namespace FVMAdapt {
+  enum class GeometryValidity ;
+  struct JacobianCheckLimits ;
+
 namespace detail {
+  /// Bound the native Jacobian of a standard cubic source map.
+  GeometryValidity cubicValidity(const GeometryMap &geometry,JacobianCheckLimits limits,std::size_t &remaining) ;
+
   /// Largest coordinate span across a cell, face or edge's corners.
   template<class Position> double pointExtent(std::size_t count, const Position &position) {
     if(!count) return 0 ;

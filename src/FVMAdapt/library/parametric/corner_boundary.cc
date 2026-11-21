@@ -3,6 +3,7 @@
 #include <FVMAdapt/parametric/surface_map.h>
 #include "geometry_validity.h"
 #include <type_traits>
+
 namespace Loci {
 namespace FVMAdapt {
   namespace {
@@ -40,15 +41,22 @@ namespace FVMAdapt {
 
   /// Translate boundary options into retained-record limits.
   BoundaryRecordLimits CornerBoundary::boundaryLimits() const {
-    BoundaryRecordLimits limits ; limits.maxEntities = options.maxEntities ;
-    limits.maxSplits = options.maxEntities ; limits.maxBytes = options.maxSnapshotBytes ; return limits ;
+    BoundaryRecordLimits limits ;
+    limits.maxEntities = options.maxEntities ;
+    limits.maxSplits = options.maxEntities ;
+    limits.maxBytes = options.maxSnapshotBytes ;
+    return limits ;
   }
 
   /// Apply boundary limits to saved geometry records.
   RecordLimits CornerBoundary::recordLimits() const {
-    RecordLimits limits ; limits.maxNodes = options.maxNodes ; limits.maxSplits = options.maxNodes ;
-    limits.maxBytes = options.maxSnapshotBytes ; limits.jacobian = options.jacobianLimits ;
-    limits.maxDepth = HistoryLimits().maxDepth ; return limits ;
+    RecordLimits limits ;
+    limits.maxNodes = options.maxNodes ;
+    limits.maxSplits = options.maxNodes ;
+    limits.maxBytes = options.maxSnapshotBytes ;
+    limits.jacobian = options.jacobianLimits ;
+    limits.maxDepth = HistoryLimits().maxDepth ;
+    return limits ;
   }
 
   /// Require room for another retained boundary entity.
@@ -60,8 +68,10 @@ namespace FVMAdapt {
 
   /// Retain one finite boundary point and return its stable local ID.
   BoundaryId CornerBoundary::addPoint(const Point &point) {
-    checkEntity() ; for(double x: point) require(std::isfinite(x),"nonfinite vertex volume point") ;
-    boundaries.points.push_back(point) ; return boundaries.points.size()-1 ;
+    checkEntity() ;
+    for(double x: point) require(std::isfinite(x),"nonfinite vertex volume point") ;
+    boundaries.points.push_back(point) ;
+    return boundaries.points.size()-1 ;
   }
 
   /// Retain edge endpoints and their geometry with an optional parent edge.
@@ -73,14 +83,16 @@ namespace FVMAdapt {
     }
     checkEntity() ;
     const auto map = boundaries.geometry.capture(geometry) ;
-    boundaries.edges.push_back({{{a,b}},map,parent,{},{}}) ; return boundaries.edges.size()-1 ;
+    boundaries.edges.push_back({{{a,b}},map,parent,{},{}}) ;
+    return boundaries.edges.size()-1 ;
   }
 
   /// Retain an oriented boundary loop and its surface geometry.
   BoundaryId CornerBoundary::addSurface(std::vector<VertexId> vertices, std::vector<EdgeId> edges,
                          std::shared_ptr<const GeometryMap> geometry, int boundary,
                        BoundaryId parent, std::size_t parentSplit) {
-    checkEntity() ; const auto map = boundaries.geometry.capture(geometry) ;
+    checkEntity() ;
+    const auto map = boundaries.geometry.capture(geometry) ;
     boundaries.faces.push_back({parent,parentSplit,map,std::move(vertices),std::move(edges),{},boundary}) ;
     return boundaries.faces.size()-1 ;
   }
@@ -88,7 +100,9 @@ namespace FVMAdapt {
   /// Reuse or create the midpoint and two children of a retained edge.
   BoundaryId CornerBoundary::splitEdge(EdgeId id, Transaction &transaction) {
     if(!boundaries.edges.at(id).cuts.empty()) return boundaries.edges[id].cuts.front().vertex ;
-    const auto edge = boundaries.edges[id] ; const auto geometry = boundaries.geometry.map(edge.geometry) ;
+
+    const auto edge = boundaries.edges[id] ;
+    const auto geometry = boundaries.geometry.map(edge.geometry) ;
     const auto middle = addPoint(geometry->evaluate({{.5,0,0}}).position) ;
     const auto segment = [&](double a, double b) {
       return std::make_shared<RestrictedMap>(geometry,
@@ -96,6 +110,7 @@ namespace FVMAdapt {
     } ;
     const auto first = addEdge(edge.vertices[0],middle,segment(0,.5),id) ;
     const auto second = addEdge(middle,edge.vertices[1],segment(.5,1),id) ;
+
     transaction.saveEdge(id) ;
     boundaries.edges[id].cuts = {{Fraction(1,2),middle}} ;
     boundaries.edges[id].children = {{Fraction(0),Fraction(1,2),first},{Fraction(1,2),Fraction(1),second}} ;
@@ -117,6 +132,7 @@ namespace FVMAdapt {
       return active[id] ;
     }
     for(std::size_t i = 0; i < parent.splits.size(); ++i) if(!accepted && parent.splits[i].centerMethod == method) return i ;
+
     const auto geometry = boundaries.geometry.map(parent.geometry) ;
     const bool piecewise = hasSurfacePieces(*geometry) ;
     const auto *patch = dynamic_cast<const SurfacePatchMap *>(geometry.get()) ;
@@ -124,12 +140,18 @@ namespace FVMAdapt {
     const auto chartPoint = [&](const Point &point) { return patch ? patch->chartPosition(point) : point ; } ;
     const auto center = accepted ? accepted->referenceCenter : faceCenterCoordinates(*geometry,method,options.assessment.measure) ;
     for(std::size_t i = 0; i < parent.splits.size(); ++i) if(parent.splits[i].referenceCenter == center) return i ;
+
     const auto centerVertex = addPoint(geometry->evaluate(center).position) ;
-    const auto coordinates=geometry->referenceCorners() ; const unsigned n=parent.vertices.size() ;
+    const auto coordinates=geometry->referenceCorners() ;
+    const unsigned n=parent.vertices.size() ;
     const auto midpoint=[&](unsigned e) {
-      Point q ; for(unsigned d=0;d<3;++d) q[d]=(coordinates[e][d]+coordinates[(e+1)%n][d])/2 ; return q ;
+      Point q ;
+      for(unsigned d=0;d<3;++d) q[d]=(coordinates[e][d]+coordinates[(e+1)%n][d])/2 ;
+      return q ;
     } ;
-    std::vector<VertexId> midpoints ; std::vector<EdgeId> radial ; std::vector<SurfaceId> children ;
+    std::vector<VertexId> midpoints ;
+    std::vector<EdgeId> radial ;
+    std::vector<SurfaceId> children ;
     for(auto edge: parent.edges) midpoints.push_back(splitEdge(edge,transaction)) ;
     for(unsigned e = 0; e < n; ++e) {
       const auto mid = midpoint(e) ;
@@ -137,6 +159,7 @@ namespace FVMAdapt {
         std::make_shared<CornerMap>(Shape::segment,piecewise ? std::vector<Point>{chartPoint(mid),chartPoint(center)} :
           std::vector<Point>{mid,center})))) ;
     }
+
     for(unsigned v = 0; v < n; ++v) {
       const unsigned prev = (v+n-1)%n ;
       std::vector<Point> corners{coordinates[v],midpoint(v),center,midpoint(prev)} ;
@@ -149,6 +172,7 @@ namespace FVMAdapt {
         {edgeSegment(parent.edges[v],parent.vertices[v]),radial[v],radial[prev],edgeSegment(parent.edges[prev],parent.vertices[v])},
         child,parent.boundary,id,parent.splits.size())) ;
     }
+
     transaction.saveSurface(id) ;
     boundaries.faces[id].splits.push_back({method,center,centerVertex,std::move(children)}) ;
     return parent.splits.size() ;
@@ -178,7 +202,6 @@ namespace FVMAdapt {
     }
     return result ;
   }
-
 
   /// Check retained cell boundaries against their volume subdivisions.
   void CornerBoundary::validateCells(const MappedVolumeSubdivision &subdivision, const std::vector<CornerCell> &cells) const {
@@ -232,19 +255,26 @@ namespace FVMAdapt {
     checkMethod(method) ;
     const auto node = subdivision.node(leafId) ;
     require(subdivision.history().active(leafId) && node.isLeaf(),"vertex volume refinement requires an active leaf") ;
-    const auto geometry = subdivision.geometry(leafId) ; const auto &element = referenceElement(geometry->shape()) ;
-    const CornerCell cell = cells.at(leafId) ; Transaction transaction(*this) ;
-    std::vector<Point> centers ; std::vector<std::size_t> choices ;
+
+    const auto geometry = subdivision.geometry(leafId) ;
+    const auto &element = referenceElement(geometry->shape()) ;
+    const CornerCell cell = cells.at(leafId) ;
+    Transaction transaction(*this) ;
+    std::vector<Point> centers ;
+    std::vector<std::size_t> choices ;
     for(unsigned f = 0; f < element.boundaryCount; ++f) {
       const auto use = cell.faces[f] ;
       if(accepted) require(boundaries.faces[use.surface].splits.size() == 1,"accepted hex face choice is missing") ;
-      const auto choice = accepted ? 0 : splitSurface(use.surface,method,active,transaction) ; choices.push_back(choice) ;
+      const auto choice = accepted ? 0 : splitSurface(use.surface,method,active,transaction) ;
+      choices.push_back(choice) ;
       centers.push_back(orientPoint(element.boundaries[f].shape,inverseOrientation(element.boundaries[f].shape,use.orientation),
         boundaries.faces[use.surface].splits[choice].referenceCenter)) ;
     }
     const auto center = accepted ? accepted->points.back() : cellCenterCoordinates(*geometry,centers,method,options.assessment.measure) ;
     const auto split = std::make_shared<VertexVolumeSplit>(accepted ? *accepted :
       splitVertexVolume(geometry->shape(),centers,center,options.jacobianLimits)) ;
+
+    // Retain the volume construction while boundary edits remain reversible.
     MappedVolumeSubdivision::AppendGuard historyEdit(subdivision,leafId) ;
     auto ids = subdivision.append(leafId,split) ;
     std::vector<std::shared_ptr<const GeometryMap>> maps ;
@@ -255,9 +285,12 @@ namespace FVMAdapt {
       requireSplitQuality(assessment,limits) ;
     }
     if(ids.front() < cells.size()) {
-      historyEdit.committed = transaction.committed = true ; return ids ;
+      historyEdit.committed = transaction.committed = true ;
+      return ids ;
     }
-    const auto parentEdges = cellEdges(cell) ; std::vector<VertexId> vertices = cell.vertices ;
+
+    const auto parentEdges = cellEdges(cell) ;
+    std::vector<VertexId> vertices = cell.vertices ;
     for(unsigned e = 0; e < element.edgeCount; ++e)
       vertices.push_back(splitEdge(parentEdges.at(endpoints(cell.vertices[element.edges[e][0]],cell.vertices[element.edges[e][1]])),transaction)) ;
     for(unsigned f = 0; f < cell.faces.size(); ++f) vertices.push_back(boundaries.faces[cell.faces[f].surface].splits[choices[f]].centerVertex) ;
@@ -268,7 +301,8 @@ namespace FVMAdapt {
       children[c].faces.resize(6,{absent,0}) ;
     }
     const auto childFaceVertices = [&](const FaceUse &face) {
-      std::vector<VertexId> result ; const auto &boundary = referenceElement(Shape::hex).boundaries[face.boundary] ;
+      std::vector<VertexId> result ;
+      const auto &boundary = referenceElement(Shape::hex).boundaries[face.boundary] ;
       for(unsigned v = 0; v < boundary.vertexCount; ++v) result.push_back(children[face.child].vertices[boundary.vertices[v]]) ;
       return result ;
     } ;
@@ -279,14 +313,18 @@ namespace FVMAdapt {
     for(const auto &piece: split->boundaryPieces) {
       const auto use = cell.faces[piece.boundary] ;
       const auto corner = orientedVertex(element.boundaries[piece.boundary].shape,use.orientation,piece.corner) ;
-      const auto face = boundaries.faces[use.surface].splits[choices[piece.boundary]].children[corner] ; assign(piece.face,face) ;
+      const auto face = boundaries.faces[use.surface].splits[choices[piece.boundary]].children[corner] ;
+      assign(piece.face,face) ;
       for(auto edge: boundaries.faces[face].edges) {
-        const auto &ends = boundaries.edges[edge].vertices ; constructionEdges.emplace(endpoints(ends[0],ends[1]),edge) ;
+        const auto &ends = boundaries.edges[edge].vertices ;
+        constructionEdges.emplace(endpoints(ends[0],ends[1]),edge) ;
       }
     }
+
     // Endpoint lookup is local to this accepted cell construction, never global geometry identity.
     for(const auto &face: split->internalFaces) {
-      auto faceVertices = childFaceVertices(face.first) ; const auto map = boundaryMap(maps[face.first.child],face.first.boundary) ;
+      auto faceVertices = childFaceVertices(face.first) ;
+      const auto map = boundaryMap(maps[face.first.child],face.first.boundary) ;
       std::vector<EdgeId> faceEdges ;
       for(unsigned e = 0; e < faceVertices.size(); ++e) {
         const auto a = faceVertices[e], b = faceVertices[(e+1)%faceVertices.size()] ;
@@ -294,8 +332,12 @@ namespace FVMAdapt {
         if(found == constructionEdges.end()) found = constructionEdges.emplace(endpoints(a,b),addEdge(a,b,boundaryMap(map,e))).first ;
         faceEdges.push_back(found->second) ;
       }
-      const auto surface = addSurface(std::move(faceVertices),std::move(faceEdges),map) ; assign(face.first,surface) ; assign(face.second,surface) ;
+      const auto surface = addSurface(std::move(faceVertices),std::move(faceEdges),map) ;
+      assign(face.first,surface) ;
+      assign(face.second,surface) ;
     }
+
+    // Reserve cell storage before committing the boundary and history edits.
     require(ids.front() == cells.size(),"noncontiguous new vertex volume children") ;
     static_assert(std::is_nothrow_move_constructible<CornerCell>::value,"cell publication requires nonthrowing moves") ;
     const auto needed = cells.size()+children.size() ;
@@ -305,7 +347,8 @@ namespace FVMAdapt {
       cells.reserve(std::max(needed,grown)) ;
     }
     for(auto &child: children) cells.push_back(std::move(child)) ;
-    historyEdit.committed = transaction.committed = true ; return ids ;
+    historyEdit.committed = transaction.committed = true ;
+    return ids ;
   }
 
 }

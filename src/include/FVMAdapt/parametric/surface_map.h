@@ -80,6 +80,7 @@ namespace FVMAdapt {
     /// The same piece's coordinates in SurfacePieces::source.
     std::shared_ptr<const GeometryMap> coordinates ;
   } ;
+
   struct SurfacePieces {
     std::shared_ptr<const GeometryMap> source ; ///< Retained surface shared by all pieces.
     /// Map from the requested surface's local coordinates to the retained source coordinates.

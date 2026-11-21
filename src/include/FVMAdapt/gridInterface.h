@@ -181,6 +181,7 @@ namespace Loci {
       FVMAdapt::MeshQualityReport *qualityReport = nullptr) ;
 
   /// Record an installed original mesh before its first adaptation. Collective outside queries.
+  /// Initialize state and the faceState fact; leave DataXFER_DB unchanged.
   bool recordRefinementBaseFaces(fact_db &facts,rule_db &rules,RefinementState &state,
       const std::string &casename,const RefinementOptions &options,std::string &error) ;
 

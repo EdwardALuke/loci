@@ -123,21 +123,26 @@ namespace FVMAdapt {
     }
 
     /// Intersect convex polygons using exact reference coordinates.
-    Polygon clip(Polygon p,const Polygon &boundary) {
+    Polygon clip(Polygon polygon,const Polygon &boundary) {
       const auto sign=twiceSignedArea(boundary)>0 ? 1:-1 ;
-      for(unsigned e=0;e<boundary.size() && !p.empty();++e) {
-        Polygon next ; const auto &a=boundary[e],&b=boundary[(e+1)%boundary.size()] ;
-        for(unsigned i=0;i<p.size();++i) {
-          const auto &u=p[i],&v=p[(i+1)%p.size()] ; const Exact x=sign*turn(a,b,u),y=sign*turn(a,b,v) ;
-          if(x>=0) next.push_back(u) ;
-          if((x<0 && y>0) || (x>0 && y<0)) {
-            const Exact t=x/(x-y) ; next.push_back({{u[0]+t*(v[0]-u[0]),u[1]+t*(v[1]-u[1])}}) ;
+      for(unsigned e=0;e<boundary.size() && !polygon.empty();++e) {
+        Polygon next ;
+        const auto &a=boundary[e],&b=boundary[(e+1)%boundary.size()] ;
+        for(unsigned i=0;i<polygon.size();++i) {
+          const auto &start=polygon[i],&end=polygon[(i+1)%polygon.size()] ;
+          const Exact startSide=sign*turn(a,b,start),endSide=sign*turn(a,b,end) ;
+          if(startSide>=0) next.push_back(start) ;
+          if((startSide<0 && endSide>0) || (startSide>0 && endSide<0)) {
+            const Exact t=startSide/(startSide-endSide) ;
+            next.push_back({{start[0]+t*(end[0]-start[0]),start[1]+t*(end[1]-start[1])}}) ;
           }
         }
-        p.clear() ; for(const auto &q:next) if(p.empty() || p.back()!=q) p.push_back(q) ;
-        if(p.size()>1 && p.front()==p.back()) p.pop_back() ;
+
+        polygon.clear() ;
+        for(const auto &q:next) if(polygon.empty() || polygon.back()!=q) polygon.push_back(q) ;
+        if(polygon.size()>1 && polygon.front()==polygon.back()) polygon.pop_back() ;
       }
-      return p ;
+      return polygon ;
     }
 
     /// Map a point between corresponding triangles and compute its derivatives.
@@ -221,10 +226,13 @@ namespace FVMAdapt {
 
     /// Evaluate supported reference placements using exact arithmetic.
     ExactPoint exactChartPosition(const GeometryMap &map,const ExactPoint &q) {
-      if(const auto *r=dynamic_cast<const RestrictedMap *>(&map)) return exactChartPosition(*r->parent(),exactChartPosition(*r->referenceMap(),q)) ;
+      if(const auto *r=dynamic_cast<const RestrictedMap *>(&map))
+        return exactChartPosition(*r->parent(),exactChartPosition(*r->referenceMap(),q)) ;
+
       const auto *c=dynamic_cast<const CornerMap *>(&map) ;
       if(c && (c->shape()==Shape::segment || c->shape()==Shape::triangle || c->shape()==Shape::quad)) {
-        const auto &p=c->corners() ; ExactPoint out ;
+        const auto &p=c->corners() ;
+        ExactPoint out ;
         for(unsigned d=0;d<3;++d) {
           out[d]=Exact(p[0][d])+q[0]*(Exact(p[1][d])-Exact(p[0][d])) ;
           if(c->shape()==Shape::triangle) out[d]+=q[1]*(Exact(p[2][d])-Exact(p[0][d])) ;
@@ -233,39 +241,57 @@ namespace FVMAdapt {
         }
         return out ;
       }
+
       if(const auto *polygon=dynamic_cast<const PolygonMap *>(&map)) {
-        const auto refs=polygon->referenceCorners() ; const auto r=exactPolygon({refs.begin(),refs.end()}) ; const XY x{{q[0],q[1]}} ;
+        const auto refs=polygon->referenceCorners() ;
+        const auto r=exactPolygon({refs.begin(),refs.end()}) ;
+        const XY x{{q[0],q[1]}} ;
         for(unsigned i=0;i<r.size();++i) {
           const auto &a=r[i],&b=r[(i+1)%r.size()] ;
           if(turn(a,b,x)!=0) continue ;
-          const unsigned axis=a[0]!=b[0] ? 0:1 ; const Exact t=(x[axis]-a[axis])/(b[axis]-a[axis]) ;
-          ExactPoint out ; for(unsigned d=0;d<3;++d) out[d]=Exact(polygon->corners()[i][d])+t*
-            (Exact(polygon->corners()[(i+1)%r.size()][d])-Exact(polygon->corners()[i][d])) ; return out ;
+          const unsigned axis=a[0]!=b[0] ? 0:1 ;
+          const Exact t=(x[axis]-a[axis])/(b[axis]-a[axis]) ;
+          ExactPoint out ;
+          for(unsigned d=0;d<3;++d) out[d]=Exact(polygon->corners()[i][d])+t*
+            (Exact(polygon->corners()[(i+1)%r.size()][d])-Exact(polygon->corners()[i][d])) ;
+          return out ;
         }
-        Exact total=0 ; ExactPoint out{} ;
+
+        Exact total=0 ;
+        ExactPoint out{} ;
         for(unsigned i=0;i<r.size();++i) {
           const auto &a=r[(i+r.size()-1)%r.size()],&b=r[i],&c=r[(i+1)%r.size()] ;
-          const Exact weight=turn(a,b,c)/(turn(a,b,x)*turn(b,c,x)) ; total+=weight ;
+          const Exact weight=turn(a,b,c)/(turn(a,b,x)*turn(b,c,x)) ;
+          total+=weight ;
           for(unsigned d=0;d<3;++d) out[d]+=weight*Exact(polygon->corners()[i][d]) ;
         }
-        require(total!=0,"surface chart has singular coordinates") ; for(auto &x:out) x/=total ; return out ;
+        require(total!=0,"surface chart has singular coordinates") ;
+        for(auto &x:out) x/=total ;
+        return out ;
       }
       throw std::invalid_argument("piecewise geometry requires a supported chart placement") ;
     }
 
     /// Select the incident fan sector, allowing only outer-boundary roundoff.
     unsigned fanSector(ReferenceCorners refs,Shape shape,const ExactPoint &point) {
-      const auto c=referenceCenter(shape) ; const XY x{{point[0],point[1]}} ;
-      unsigned selected=0 ; Exact best ;
+      const auto c=referenceCenter(shape) ;
+      const XY x{{point[0],point[1]}} ;
+      unsigned selected=0 ;
+      Exact best ;
       for(unsigned i=0;i<refs.size();++i) {
         const auto triangle=exactPolygon({c,refs[i],refs[(i+1)%refs.size()]}) ;
-        bool inside=true ; Exact score ;
+        bool inside=true ;
+        Exact score ;
         for(unsigned e=0;e<3;++e) {
           const Exact value=turn(triangle[e],triangle[(e+1)%3],x) ;
-          inside=inside && value>=0 ; if(e==0 || value<score) score=value ;
+          inside=inside && value>=0 ;
+          if(e==0 || value<score) score=value ;
         }
         if(inside) return i ;
-        if(i==0 || score>best) { best=score ; selected=i ; }
+        if(i==0 || score>best) {
+          best=score ;
+          selected=i ;
+        }
       }
 
       // Accepted chart coordinates can round just beyond an outer edge. Continue
@@ -715,13 +741,29 @@ namespace FVMAdapt {
 
   /// Evaluate the selected planar fan sector and its one-sided derivatives.
   MapValue FanMap::evaluate(const Point &p) const {
-    finite(p) ; const auto c=referenceCenter(shape_) ; unsigned selected=0 ; long double best=-std::numeric_limits<long double>::infinity() ;
+    finite(p) ;
+    const auto c=referenceCenter(shape_) ;
+    unsigned selected=0 ;
+    long double best=-std::numeric_limits<long double>::infinity() ;
     const XY x{{Exact(p[0]),Exact(p[1])}} ;
     for(unsigned i=0;i<reference_.size();++i) {
       const auto triangle=exactPolygon({c,reference_[i],reference_[(i+1)%reference_.size()]}) ;
-      const auto sign=twiceSignedArea(triangle)>0 ? 1:-1 ; bool inside=true ; long double score=std::numeric_limits<long double>::infinity() ;
-      for(unsigned e=0;e<3;++e) { const Exact t=sign*turn(triangle[e],triangle[(e+1)%3],x) ; inside=inside && t>=0 ; score=std::min(score,t.convert_to<long double>()) ; }
-      if(inside) { selected=i ; break ; } if(score>best) { best=score ; selected=i ; }
+      const auto sign=twiceSignedArea(triangle)>0 ? 1:-1 ;
+      bool inside=true ;
+      long double score=std::numeric_limits<long double>::infinity() ;
+      for(unsigned e=0;e<3;++e) {
+        const Exact t=sign*turn(triangle[e],triangle[(e+1)%3],x) ;
+        inside=inside && t>=0 ;
+        score=std::min(score,t.convert_to<long double>()) ;
+      }
+      if(inside) {
+        selected=i ;
+        break ;
+      }
+      if(score>best) {
+        best=score ;
+        selected=i ;
+      }
     }
     return affineTriangle({{c,reference_[selected],reference_[(selected+1)%reference_.size()]}},
       {{center_,corners_[selected],corners_[(selected+1)%corners_.size()]}},p) ;

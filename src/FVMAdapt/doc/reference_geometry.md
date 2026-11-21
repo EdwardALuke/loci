@@ -132,6 +132,9 @@ approximate the retained geometry. Children dividing a fixed mapped parent
 reproduce its volume within integration accuracy, but coarse and fine polygonal
 output meshes can have different volumes.
 
+Cubic source cells must pass a bounded check for local folding when created or
+read. An unresolved check rejects adaptation.
+
 Map validity and output quality are separate requirements. The output cells
 need positive volumes and acceptable face angles and skewness. A center method
 determines split placement and does not guarantee good cell quality.

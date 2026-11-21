@@ -70,20 +70,28 @@ $rule blackbox(parametricControls,parametricRegion,parametricSources,parametricI
     prelude {
   namespace P=Loci::FVMAdapt ;
   *$parametricControls=P::AdaptationControls() ;
-  $parametricRegion->reset() ; $parametricSources->clear() ; *$parametricInputError="" ;
+  $parametricRegion->reset() ;
+  $parametricSources->clear() ;
+  *$parametricInputError="" ;
+
   try {
-    auto &controls=*$parametricControls ; auto &refinement=controls.refinement ;
+    auto &controls=*$parametricControls ;
+    auto &refinement=controls.refinement ;
     controls.quality={ (*$parametricQualityMode), (*$parametricQualityCentroid), (*$parametricMaxNonOrthogonality),
       (*$parametricMaxFaceWarpage), (*$parametricMaxChildVolumeRatio) } ;
     controls.quality.validate() ;
     refinement.center=P::parametricCenterMethod(*$parametricCenterMethod) ;
-    refinement.levels=*$parametricRefinementLevels ; refinement.extrusionAxis=*$parametricExtrusionAxis ;
-    refinement.automatic=*$parametricAutomaticSplit ; refinement.aspectRatio=*$parametricSplitAspectRatio ;
+    refinement.levels=*$parametricRefinementLevels ;
+    refinement.extrusionAxis=*$parametricExtrusionAxis ;
+    refinement.automatic=*$parametricAutomaticSplit ;
+    refinement.aspectRatio=*$parametricSplitAspectRatio ;
     refinement.minEdgeLength=*$parametricMinEdgeLength ;
-    controls.levelDifference=*$parametricLevelDifference ; controls.maxRounds=*$parametricMaxRounds ;
+    controls.levelDifference=*$parametricLevelDifference ;
+    controls.maxRounds=*$parametricMaxRounds ;
     controls.grading=P::parametricGrading(*$parametricGrading) ;
     controls.faceBalance=P::parametricFaceBalance(*$parametricFaceBalance) ;
     controls.directionalBalance=*$parametricDirectionalBalance ;
+
     if(refinement.levels<1 || refinement.levels>30)
       throw std::invalid_argument("parametricRefinementLevels must be in [1,30]") ;
     if(controls.levelDifference<0 || controls.levelDifference>30)

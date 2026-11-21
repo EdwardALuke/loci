@@ -312,9 +312,10 @@ namespace FVMAdapt {
       std::array<std::vector<std::size_t>,3> order ;
 
       /// Deduplicate reference points and index them along each coordinate axis.
-      void sort() {
+      void buildIndex() {
         std::sort(points.begin(),points.end()) ;
         points.erase(std::unique(points.begin(),points.end()),points.end()) ;
+
         for(unsigned d = 0; d < 3; ++d) {
           for(std::size_t p = 0; p < points.size(); ++p) order[d].push_back(p) ;
           std::sort(order[d].begin(),order[d].end(),[&](std::size_t a, std::size_t b) {
@@ -324,9 +325,12 @@ namespace FVMAdapt {
       }
 
       /// Find indexed reference points lying on the supplied segment.
-      std::vector<ReferencePoint> onEdge(const ReferencePoint &first, const ReferencePoint &second, unsigned axis) const {
+      /// Exclude the second endpoint to avoid duplicate vertices.
+      std::vector<ReferencePoint> pointsOnEdge(const ReferencePoint &first, const ReferencePoint &second, unsigned axis) const {
         typedef std::vector<std::size_t>::const_iterator Iterator ;
-        Iterator begin = order[0].begin(), end = order[0].end() ; std::size_t count = points.size() ;
+        Iterator begin = order[0].begin(), end = order[0].end() ;
+        std::size_t count = points.size() ;
+
         // Query the narrowest coordinate range before testing exact collinearity.
         for(unsigned d = 0; d < 3; ++d) {
           const auto lower = std::lower_bound(order[d].begin(),order[d].end(),std::min(first[d],second[d]),
@@ -334,12 +338,17 @@ namespace FVMAdapt {
           const auto upper = std::upper_bound(lower,order[d].end(),std::max(first[d],second[d]),
               [&](const Fraction &value, std::size_t p) { return value < points[p][d] ; }) ;
           if(std::size_t(upper-lower) < count) {
-            begin = lower ; end = upper ; count = std::size_t(upper-lower) ;
+            begin = lower ;
+            end = upper ;
+            count = std::size_t(upper-lower) ;
           }
         }
+
         std::vector<ReferencePoint> result ;
         for(auto p = begin; p != end; ++p)
-          if(points[*p] != second && onSegment(points[*p],first,second,axis)) result.push_back(points[*p]) ;
+          if(points[*p] != second && onSegment(points[*p],first,second,axis))
+            result.push_back(points[*p]) ;
+
         std::sort(result.begin(),result.end(),[&](const ReferencePoint &a, const ReferencePoint &b) {
           return first[axis] < second[axis] ? a[axis] < b[axis] : b[axis] < a[axis] ;
         }) ;
@@ -373,7 +382,7 @@ namespace FVMAdapt {
             throw std::logic_error("vertex entity is absent from an incident root") ;
           result[root].points.push_back(point) ;
         }
-      for(PointIndex &index : result) index.sort() ;
+      for(PointIndex &index : result) index.buildIndex() ;
       return result ;
     }
 
@@ -390,11 +399,14 @@ namespace FVMAdapt {
         const std::size_t edges = dimension == 2 ? old.size()-1 : old.size() ;
         for(std::size_t e = 0; e < edges; ++e) {
           const ReferencePoint &first = old[e], &second = old[(e+1)%old.size()] ;
-          unsigned axis = 0 ; while(axis < 3 && first[axis] == second[axis]) ++axis ;
+          unsigned axis = 0 ;
+          while(axis < 3 && first[axis] == second[axis]) ++axis ;
           if(axis == 3) throw std::logic_error("zero-length assembled face edge") ;
-          for(const ReferencePoint &point : points[root].onEdge(first,second,axis)) {
+
+          for(const ReferencePoint &point : points[root].pointsOnEdge(first,second,axis)) {
             if(count == limit) throw std::length_error("assembled face vertex limit exceeded") ;
-            loop.push_back(topology.vertexKey(point)) ; ++count ;
+            loop.push_back(topology.vertexKey(point)) ;
+            ++count ;
           }
         }
         if(dimension == 2) {

@@ -37,6 +37,7 @@ namespace FVMAdapt {
 
   /// Extra refinement for divided faces: none, more than half, or also a disjoint pair.
   enum class FaceBalance { none, majority, opposite } ;
+
   /// Face loops use cell-local vertex numbers. In 2D, supply the polygon's edges.
   /// Only active subdivisions count; saved but unused cuts must be excluded.
   bool faceBalanceRequired(const std::vector<std::vector<unsigned>> &faces,
@@ -51,7 +52,9 @@ namespace FVMAdapt {
   } ;
 
   bool operator==(const VertexKey &a, const VertexKey &b) ;
+
   bool operator!=(const VertexKey &a, const VertexKey &b) ;
+
   bool operator<(const VertexKey &a, const VertexKey &b) ;
 
   /// Local incidence and orientations of one original cell; contains no physical geometry.
@@ -68,16 +71,19 @@ namespace FVMAdapt {
     /// faces for dimension 3; otherwise those lists are empty. Counts/duplicates throw invalid_argument.
     CellTopology(Shape shape, EntityId cell, std::vector<EntityId> vertices,
                  std::vector<EntityId> edges = {}, std::vector<EntityId> faces = {}) ;
+
     /// A closed polygon shell. Edge endpoints and outward face loops index vertices.
     CellTopology(EntityId cell, std::vector<EntityId> vertices, std::vector<EntityId> edges,
                  std::vector<EntityId> faces, std::vector<std::array<unsigned,2>> edgeVertices,
                  std::vector<std::vector<unsigned>> faceVertices) ;
+
     /// Same original IDs, local ordering and connectivity.
     bool operator==(const CellTopology &) const ;
 
     bool operator!=(const CellTopology &other) const { return !(*this==other) ; }
 
     bool isStandard() const { return shape_.has_value() ; }
+
     /// Reference shape; throws for cells defined only by their bounding faces.
     Shape shape() const ;
 
@@ -88,8 +94,11 @@ namespace FVMAdapt {
     std::size_t edgeCount() const { return edges_.size() ; }
 
     std::size_t faceCount() const { return faces_.size() ; }
+
     std::array<unsigned,2> edgeVertices(unsigned edge) const ;
+
     std::vector<unsigned> faceVertices(unsigned face) const ;
+
     Shape faceShape(unsigned face) const ;
 
     /// Original IDs in local topology order; invalid indices throw out_of_range.
@@ -98,14 +107,18 @@ namespace FVMAdapt {
     EntityId edgeId(unsigned edge) const { return edges_.at(edge) ; }
 
     EntityId faceId(unsigned face) const { return faces_.at(face) ; }
+
     /// Map local edge coordinates to increasing endpoint-ID order; invalid indices throw out_of_range.
     unsigned edgeOrientation(unsigned edge) const ;
+
     /// Map local face coordinates to the lexicographically least vertex-ID loop among its orientations.
     /// Invalid indices throw out_of_range.
     unsigned faceOrientation(unsigned face) const ;
+
     /// Reduce to an original vertex, edge or face when possible; otherwise use cell coordinates.
     /// Requires a standard cell. Outside points throw invalid_argument.
     VertexKey vertexKey(const ReferencePoint &point) const ;
+
     /// Locate a canonical key in this cell; return false unchanged if its entity is not incident.
     /// Requires a standard cell. Invalid/noncanonical coordinates throw invalid_argument.
     bool locateVertex(const VertexKey &key, ReferencePoint &point) const ;

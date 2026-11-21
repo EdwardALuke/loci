@@ -39,13 +39,20 @@ namespace FVMAdapt {
     MapId source_ = noBoundary ;
     std::vector<CornerNode> nodes_ ;
     std::vector<CornerConstruction> splits_ ;
+
     CornerSubdivision(std::uint64_t root, HistoryLimits limits) ;
+
     BoundaryRecordLimits savedBoundaryLimits() const ;
+
     void validate() const ;
+
     /// Check cell records after the boundary tables have been validated.
     void validateCells() const ;
+
     void validateSplit(const CornerConstruction &split) const ;
+
     GeometryMeasure measureCellGeometry(const CornerCell &cell, const Point &interior) const ;
+
     std::shared_ptr<const GeometryMap> project(std::shared_ptr<const GeometryMap> map) const ;
   public:
     CornerSubdivision(std::uint64_t root, CornerBoundary boundary, CornerCell cell, Point interior, HistoryLimits limits = {}) ;
@@ -59,11 +66,16 @@ namespace FVMAdapt {
     /// A null source leaves the supplied boundary coordinates physical.
     CornerSubdivision(std::uint64_t root, std::shared_ptr<const GeometryMap> source,
         CornerBoundary boundary, CornerCell cell, Point interior, HistoryLimits limits = {}) ;
+
     /// Null for a cell supplied directly through its physical boundary.
     std::shared_ptr<const GeometryMap> sourceGeometry() const ;
+
     Point position(BoundaryId vertex) const ;
+
     std::shared_ptr<const GeometryMap> edgeGeometry(BoundaryId edge) const ;
+
     std::shared_ptr<const GeometryMap> faceGeometry(BoundaryId face) const ;
+
     /// Physical volume pieces; mapped descendants all compose with the original source.
     std::vector<std::shared_ptr<const GeometryMap>> cellPieces(TreeNodeId id) const ;
 
@@ -77,27 +89,41 @@ namespace FVMAdapt {
 
     /// Refinement can invalidate node references.
     const CornerNode &node(TreeNodeId id) const { return nodes_.at(id) ; }
+
+    /// Reachable through the selected ancestor splits.
     bool active(TreeNodeId id) const ;
 
+    /// Active cell with no selected children.
     bool leaf(TreeNodeId id) const { return active(id) && !node(id).refined ; }
+
     unsigned depth(TreeNodeId id) const ;
+
     CellPath path(TreeNodeId id) const ;
+
     /// Resolve an active or dormant path. Child order is the parent vertex order.
     TreeNodeId nodeId(const CellPath &path) const ;
+
     /// Retained children, including dormant ones; empty for a cell never split.
     NodeRange children(TreeNodeId id) const ;
+
     std::vector<TreeNodeId> leafIds() const ;
+
     /// New splits reuse accepted shared faces. Reactivation uses the entire accepted construction.
     /// Failed edits preserve both the tree and its boundary geometry.
     NodeRange refine(TreeNodeId leaf, CenterMethod method) ;
 
     /// Reference centers for mapped sources, weighted centers for physical boundary cells.
     NodeRange refine(TreeNodeId leaf) { return refine(leaf,source_==noBoundary ? CenterMethod::weighted:CenterMethod::reference) ; }
+
     /// Collapse a complete active leaf family; neighboring cuts remain in the shared boundary tables.
     void coarsen(TreeNodeId parent) ;
 
     /// Physical volume and centroid; sampled Jacobian checks are not a global validity certificate.
-    GeometryMeasure measure(TreeNodeId id) const { const auto &n=node(id) ; return measureCellGeometry(n.cell,n.interior) ; }
+    GeometryMeasure measure(TreeNodeId id) const {
+      const auto &n=node(id) ;
+      return measureCellGeometry(n.cell,n.interior) ;
+    }
+
     /// Save explicit cell links, accepted constructions and shared geometry; IDs keep their order.
     std::vector<unsigned char> encode() const ;
 

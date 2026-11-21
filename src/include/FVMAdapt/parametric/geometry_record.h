@@ -75,6 +75,7 @@ namespace FVMAdapt {
 
     std::size_t payloadBytes() const { return sizeof(Data) ; }
   } ;
+
   using CubicTetRecord = CubicVolumeRecord<6> ;
   using CubicPrismRecord = CubicVolumeRecord<9> ;
   using CubicPyramidRecord = CubicVolumeRecord<8> ;
@@ -177,6 +178,7 @@ namespace FVMAdapt {
       std::size_t depth, evaluationCost ;
       std::size_t controls = 0, bytes = 0 ;
     } ;
+
     GeometryLimits limits_ ;
     std::vector<GeometryRecord> records_ ;
     std::vector<CachedMap> maps_ ;

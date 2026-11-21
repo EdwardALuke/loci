@@ -24,6 +24,7 @@
 
 #include "reference_element.h"
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -245,9 +246,23 @@ namespace FVMAdapt {
   /// The same checks apply as for cubicTriangleFromEdges; the edge maps remain shared.
   BoundarySurfaceMap cubicQuadFromEdges(const std::array<CubicEdgeUse,4> &edges) ;
 
+  enum class GeometryValidity ;
+  struct JacobianCheckLimits ;
+
+  /// Immutable cubic source geometry retains successful admission checks in memory.
+  class CubicCellMap : public GeometryMap {
+    mutable std::atomic<bool> sourceValidated_{false} ;
+    friend GeometryValidity cubicSourceValidity(const CubicCellMap &,JacobianCheckLimits) ;
+  protected:
+    CubicCellMap() = default ;
+
+    CubicCellMap(const CubicCellMap &other)
+      : sourceValidated_(other.sourceValidated_.load(std::memory_order_relaxed)) {}
+  } ;
+
   /// Cubic tetrahedron whose four faces use cubicTriangleFromEdges.
   /// Edges follow referenceElement(Shape::tet).edges, including their directions.
-  class CubicTetMap final : public GeometryMap {
+  class CubicTetMap final : public CubicCellMap {
     const std::array<CubicEdgeUse,6> edges_ ;
     std::array<Point,4> faceControls_ ;
     Point origin_ ;
@@ -260,6 +275,9 @@ namespace FVMAdapt {
 
     const auto &edges() const { return edges_ ; }
 
+    /// Retained face controls used by the volume evaluator.
+    const auto &faceControls() const { return faceControls_ ; }
+
     MapValue evaluate(const Point &point) const override ;
 
     Point position(const Point &point) const override ;
@@ -267,7 +285,7 @@ namespace FVMAdapt {
 
   /// Prism with cubic triangular ends and Coons quad sides, all derived from its edges.
   /// Edges follow referenceElement(Shape::prism).edges, including their directions.
-  class CubicPrismMap final : public GeometryMap {
+  class CubicPrismMap final : public CubicCellMap {
     const std::array<CubicEdgeUse,9> edges_ ;
     std::array<Point,2> faceControls_ ;
     Point origin_ ;
@@ -280,6 +298,9 @@ namespace FVMAdapt {
 
     const auto &edges() const { return edges_ ; }
 
+    /// Retained face controls used by the volume evaluator.
+    const auto &faceControls() const { return faceControls_ ; }
+
     MapValue evaluate(const Point &point) const override ;
 
     Point position(const Point &point) const override ;
@@ -287,7 +308,7 @@ namespace FVMAdapt {
 
   /// Pyramid with a Coons base and cubic triangular sides, all derived from its edges.
   /// Edges follow referenceElement(Shape::pyramid).edges, including their directions.
-  class CubicPyramidMap final : public GeometryMap {
+  class CubicPyramidMap final : public CubicCellMap {
     const std::array<CubicEdgeUse,8> edges_ ;
     std::array<Point,4> faceControls_ ;
     Point origin_ ;
@@ -300,6 +321,9 @@ namespace FVMAdapt {
 
     const auto &edges() const { return edges_ ; }
 
+    /// Retained face controls used by the volume evaluator.
+    const auto &faceControls() const { return faceControls_ ; }
+
     /// The apex has a position but no unique derivative; other points at z == 1 are singular.
     MapValue evaluate(const Point &point) const override ;
 
@@ -308,7 +332,7 @@ namespace FVMAdapt {
 
   /// Hex blended from cubic edges; each face is the Coons surface of its four edges.
   /// Edges follow referenceElement(Shape::hex).edges, including their directions.
-  class CubicHexMap final : public GeometryMap {
+  class CubicHexMap final : public CubicCellMap {
     const std::array<CubicEdgeUse,12> edges_ ;
     Point origin_ ;
   public:

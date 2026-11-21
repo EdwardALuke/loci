@@ -76,6 +76,7 @@ namespace FVMAdapt {
   /// For polygons, codes 0..n-1 map i to (i+code)%n; codes n..2*n-1 map i to (code-i)%n.
   /// Segment codes are identity and reversal. Invalid indices throw out_of_range.
   unsigned orientedVertex(Shape shape, unsigned orientation, unsigned vertex) ;
+
   /// Cyclic face orientation for any vertex count >= 3.
   unsigned orientedVertex(unsigned vertices, unsigned orientation, unsigned vertex) ;
 

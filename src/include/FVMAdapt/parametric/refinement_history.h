@@ -77,11 +77,14 @@ namespace FVMAdapt {
     std::vector<std::size_t> owners_ ;
     std::vector<std::size_t> firstSplit_, nextSplit_ ;
     std::size_t retainedBytes_ = 0 ;
+
     std::size_t splitId(TreeNodeId parent, const SplitConstruction &construction) const ;
+
     /// Only the decoder supplies mapped constructions already validated under these limits.
     static RefinementHistory restoreRecords(std::uint64_t root, std::uint64_t revision,
         GeometryStore geometry, std::vector<CellNode> nodes, std::vector<AcceptedSplit> splits,
         HistoryLimits limits, bool mappedValidated) ;
+
     friend RefinementHistory decodeRefinement(const std::vector<unsigned char> &record, const RecordLimits &limits) ;
     friend class HistoryEdit ;
   public:
@@ -104,25 +107,40 @@ namespace FVMAdapt {
     std::size_t retainedBytes() const { return retainedBytes_+geometry_.retainedBytes() ; }
 
     const CellNode &node(TreeNodeId id) const { return nodes_.at(id) ; }
+
     /// Accepted affine placement; mapped children throw invalid_argument. The root is the identity.
     const Child &localCell(TreeNodeId id) const ;
+
     /// Selected children; empty when this node has no selected split.
     NodeRange children(TreeNodeId id) const ;
+
     /// Children of a retained construction, selected or dormant; empty if it is not saved.
     NodeRange retainedChildren(TreeNodeId parent, const SplitConstruction &construction) const ;
+
     /// Selected native request; null for a leaf or a mapped/planar construction.
     const SplitOperation *operation(TreeNodeId id) const ;
+
     /// Active root-reachable leaves in child order; dormant records are excluded.
     std::vector<TreeNodeId> leafIds() const ;
+
+    /// Reachable through the selected ancestor splits; excludes dormant records.
     bool active(TreeNodeId id) const ;
+
+    /// Child ordinals from the root; does not distinguish replaced constructions.
     CellPath path(TreeNodeId id) const ;
+
+    /// Original-cell identity and accepted construction ancestry.
     CellKey key(TreeNodeId id) const ;
+
     /// Find an active or dormant cell by identity; missing keys throw out_of_range.
     TreeNodeId nodeId(const CellKey &key) const ;
+
     /// Compose affine child placements into root reference coordinates.
     /// Mapped or planar ancestry throws invalid_argument.
     Placement rootPlacement(TreeNodeId id) const ;
+
     void swap(RefinementHistory &other) noexcept ;
+
     /// Import accepted records; validate topology, local geometry and limits before publication.
     /// Preserve accepted centers and split choices; rebuild and validate derived charts.
     static RefinementHistory restore(std::uint64_t root, std::uint64_t revision,
@@ -145,11 +163,17 @@ namespace FVMAdapt {
   /// Candidate edit; failures preserve its previous contents and the input snapshot.
   class HistoryEdit {
     RefinementHistory history_ ;
+
     void checkFamily(TreeNodeId parent) const ;
+
     CellChange change(TreeNodeId parent, const std::shared_ptr<const SplitConstruction> &construction) const ;
+
     CellChange select(TreeNodeId parent, std::size_t split) ;
+
     std::size_t preflight(TreeNodeId leaf, const SplitOperation &request) const ;
+
     CellChange append(TreeNodeId parent, SplitOperation request, std::vector<Child> children) ;
+
     CellChange publish(TreeNodeId parent, std::optional<SplitOperation> request, SplitConstruction construction) ;
     friend class AffineSubdivision ;
     /// One mapped leaf edit changes its parent selection and appends to these tables.
@@ -157,7 +181,9 @@ namespace FVMAdapt {
       TreeNodeId parent ;
       std::size_t nodes, splits, maps, firstSplit, retainedBytes ;
     } ;
+
     MappedRefinement beforeMappedRefinement(TreeNodeId leaf) const ;
+
     void undoMappedRefinement(const MappedRefinement &before) noexcept ;
     friend class MappedVolumeSubdivision ;
   public:
@@ -167,20 +193,26 @@ namespace FVMAdapt {
     const RefinementHistory &snapshot() const { return history_ ; }
 
     void swap(HistoryEdit &other) noexcept { history_.swap(other.history_) ; }
+
     /// Refine an active leaf; an empty request leaves it intact.
     CellChange refine(TreeNodeId leaf, const SplitOperation &request) ;
 
     /// Refine with accepted nonlinear reference charts; physical geometry is composed unchanged.
     CellChange refine(TreeNodeId leaf, const VertexVolumeSplit &split, JacobianCheckLimits limits = {}) ;
+
     /// Refine with accepted physical planar polygons and independent child corner charts.
     CellChange refine(TreeNodeId leaf, const PlanarSplit &split) ;
+
     /// Collapse a complete active leaf family; accepted constructions remain available.
     CellChange coarsen(TreeNodeId parent) ;
+
     /// Select a nonempty split of an active leaf or complete active leaf family.
     CellChange replace(TreeNodeId parent, const SplitOperation &request) ;
 
     CellChange replace(TreeNodeId parent, const VertexVolumeSplit &split, JacobianCheckLimits limits = {}) ;
+
     CellChange replace(TreeNodeId parent, const PlanarSplit &split) ;
+
     /// Select retained children as leaves; deeper selections are not restored.
     CellChange reactivate(TreeNodeId parent, const SplitConstruction &construction) ;
 

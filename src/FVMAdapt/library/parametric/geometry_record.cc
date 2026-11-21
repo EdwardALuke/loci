@@ -208,6 +208,8 @@ namespace FVMAdapt {
     const MapId first = size() ;
     if(records.size() > limits_.maxRecords-first)
       throw std::length_error("geometry record limit exceeded") ;
+
+    // Validate controls and account for retained storage without changing the store.
     std::size_t controls = controls_, bytes = bytes_ ;
     const auto retain = [&](std::size_t count) {
       if(count > maxBytes-bytes)
@@ -227,6 +229,7 @@ namespace FVMAdapt {
           if(!std::isfinite(value))
             throw std::invalid_argument("geometry controls must be finite") ;
     } ;
+
     std::vector<std::pair<std::size_t,std::size_t>> retained ;
     retained.reserve(records.size()) ;
     for(const GeometryRecord &record : records) {
@@ -258,10 +261,12 @@ namespace FVMAdapt {
         } else if constexpr(std::is_same_v<Record,ConeRecord>) {
           countControls({description.apex}) ;
         } else if constexpr(std::is_same_v<Record,BoundaryFanRecord>) {
-          retain(sizeof(std::array<MapId,4>)) ; countControls({description.center()}) ;
+          retain(sizeof(std::array<MapId,4>)) ;
+          countControls({description.center()}) ;
         } else if constexpr(std::is_same_v<Record,FanRecord>) {
           retain(sizeof(std::vector<Point>)+sizeof(Point)) ;
-          countControls(description.corners()) ; countControls({description.center()}) ;
+          countControls(description.corners()) ;
+          countControls({description.center()}) ;
           retain(description.corners().size()*sizeof(Point)) ;
         } else if constexpr(std::is_same_v<Record,SurfacePatchRecord>) {
           countControls(description.chartCorners) ;
@@ -272,6 +277,7 @@ namespace FVMAdapt {
       retained.emplace_back(controls,bytes) ;
     }
 
+    // Build evaluators in dependency order before accepting any records.
     std::vector<CachedMap> maps ;
     maps.reserve(records.size()) ;
     for(const GeometryRecord &record : records) {
@@ -280,6 +286,7 @@ namespace FVMAdapt {
         if(id-first < maps.size()) return maps[id-first] ;
         throw std::invalid_argument("geometry references must precede their composition") ;
       } ;
+
       maps.push_back(std::visit([&](const auto &description) -> CachedMap {
         using Record = std::decay_t<decltype(description)> ;
         std::size_t cost = 0 ;
@@ -294,7 +301,8 @@ namespace FVMAdapt {
           if(description.shape==Shape::polygon) {
             const auto n=description.corners.size() ;
             if(n && n>(limits_.exact.maxOperations-cost)/n) throw std::length_error("polygon evaluation work limit exceeded") ;
-            work(n*n) ; return {std::make_shared<PolygonMap>(description.corners),0,cost} ;
+            work(n*n) ;
+            return {std::make_shared<PolygonMap>(description.corners),0,cost} ;
           }
           return {std::make_shared<CornerMap>(description.shape,description.corners),0,cost} ;
         } else if constexpr(std::is_same_v<Record,FanRecord>) {
@@ -309,7 +317,8 @@ namespace FVMAdapt {
           }
           return {std::make_shared<BezierMap>(description.shape,description.degree,description.controls),0,cost} ;
         } else if constexpr(std::is_same_v<Record,CubicTriangleRecord>) {
-          work(description.controls.size()) ; work(3*3) ;
+          work(description.controls.size()) ;
+          work(3*3) ;
           std::array<Point,10> points ;
           std::copy(description.controls.begin(),description.controls.end(),points.begin()) ;
           return {std::make_shared<CubicTriangleMap>(points),0,cost} ;
@@ -318,7 +327,8 @@ namespace FVMAdapt {
         } else {
           std::size_t depth=0 ;
           for(auto id:geometryDependencies(record)) {
-            const auto &dependency=lookup(id) ; depth=std::max(depth,dependency.depth) ;
+            const auto &dependency=lookup(id) ;
+            depth=std::max(depth,dependency.depth) ;
             // Cubic volumes read shared controls directly, without evaluating the edge maps.
             if constexpr(!isCubicVolumeRecord<Record>) work(dependency.evaluationCost) ;
           }
@@ -329,11 +339,13 @@ namespace FVMAdapt {
           else if constexpr(std::is_same_v<Record,BoundarySurfaceRecord>) {
             std::array<std::shared_ptr<const GeometryMap>,4> edges ;
             for(unsigned e=0; e<4; ++e) edges[e]=lookup(description.edges[e]).value ;
-            work(4) ; return {std::make_shared<BoundarySurfaceMap>(std::move(edges)),depth+1,cost} ;
+            work(4) ;
+            return {std::make_shared<BoundarySurfaceMap>(std::move(edges)),depth+1,cost} ;
           } else if constexpr(std::is_same_v<Record,BoundaryFanRecord>) {
             std::array<std::shared_ptr<const GeometryMap>,4> edges ;
             for(unsigned e=0;e<4;++e) edges[e]=lookup(description.edges()[e]).value ;
-            work(4) ; return {std::make_shared<BoundaryFanMap>(std::move(edges),description.center()),depth+1,cost} ;
+            work(4) ;
+            return {std::make_shared<BoundaryFanMap>(std::move(edges),description.center()),depth+1,cost} ;
           } else if constexpr(isCubicVolumeRecord<Record>) {
             constexpr auto count=std::tuple_size_v<std::decay_t<decltype(description.edges())>> ;
             std::array<CubicEdgeUse,count> edges ;
@@ -342,19 +354,24 @@ namespace FVMAdapt {
               edges[e].reversed=(description.reversed() & (1u<<e)) != 0 ;
             }
             if constexpr(std::is_same_v<Record,CubicHexRecord>) {
-              work(3*3*3+48+8) ; return {std::make_shared<CubicHexMap>(std::move(edges)),depth+1,cost} ;
+              work(3*3*3+48+8) ;
+              return {std::make_shared<CubicHexMap>(std::move(edges)),depth+1,cost} ;
             } else if constexpr(std::is_same_v<Record,CubicTetRecord>) {
-              work(4*3+20) ; return {std::make_shared<CubicTetMap>(std::move(edges)),depth+1,cost} ;
+              work(4*3+20) ;
+              return {std::make_shared<CubicTetMap>(std::move(edges)),depth+1,cost} ;
             } else if constexpr(std::is_same_v<Record,CubicPrismRecord>) {
-              work(2*3*3+32) ; return {std::make_shared<CubicPrismMap>(std::move(edges)),depth+1,cost} ;
+              work(2*3*3+32) ;
+              return {std::make_shared<CubicPrismMap>(std::move(edges)),depth+1,cost} ;
             } else {
               static_assert(std::is_same_v<Record,CubicPyramidRecord>,"cubic volume needs an evaluator") ;
-              work(4*3*3+25+16) ; return {std::make_shared<CubicPyramidMap>(std::move(edges)),depth+1,cost} ;
+              work(4*3*3+25+16) ;
+              return {std::make_shared<CubicPyramidMap>(std::move(edges)),depth+1,cost} ;
             }
           } else if constexpr(std::is_same_v<Record,ConeRecord>) {
             return {std::make_shared<ConeMap>(lookup(description.base).value,description.apex),depth+1,cost} ;
           } else {
-            const auto n=description.chartCorners.size() ; work(n) ;
+            const auto n=description.chartCorners.size() ;
+            work(n) ;
             if(n>4) {
               if(n>(limits_.exact.maxOperations-cost)/n) throw std::length_error("polygon evaluation work limit exceeded") ;
               work(n*n) ;
@@ -367,7 +384,7 @@ namespace FVMAdapt {
       maps.back().bytes = retained[maps.size()-1].second ;
     }
 
-    // All allocation and validation precede the no-throw append.
+    // Reserve storage and register evaluators before appending accepted records.
     static_assert(std::is_nothrow_move_constructible<GeometryRecord>::value,
                   "geometry records must support a no-throw commit") ;
     reserve(maps_,first+maps.size()) ;
@@ -378,6 +395,7 @@ namespace FVMAdapt {
       for(const auto &map : maps) captured_.erase(map.value.get()) ;
       throw ;
     }
+
     for(GeometryRecord &record : records) records_.push_back(std::move(record)) ;
     for(CachedMap &map : maps) maps_.push_back(std::move(map)) ;
     controls_ = controls ;

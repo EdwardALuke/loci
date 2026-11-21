@@ -15,6 +15,15 @@ namespace FVMAdapt {
     constexpr unsigned historyRequestVersion = 3 ;
     constexpr unsigned boundaryRequestVersion = 4 ;
 
+    /// Reject folded or unverified cubic sources before accepting their history.
+    void requireCubicSource(const CubicCellMap &geometry,JacobianCheckLimits limits) {
+      const auto validity=cubicSourceValidity(geometry,limits) ;
+      if(validity==GeometryValidity::invalid)
+        throw std::invalid_argument("invalid cubic source geometry") ;
+      if(validity==GeometryValidity::unresolved)
+        throw std::invalid_argument("unresolved cubic source geometry within Jacobian check limits") ;
+    }
+
     /// Read and validate the action of one refinement request.
     ParametricAction readAction(detail::RecordReader &in) {
       const auto action = ParametricAction(in.byte()) ;
@@ -327,8 +336,10 @@ namespace FVMAdapt {
           throw std::invalid_argument("supplied cubic controls differ from saved source geometry") ;
       }
     }
-    if(corner ? !validParametricSource(*corner,limits):!validGeometry(geometry,{},limits))
+    if(corner && !validParametricSource(*corner,limits))
       throw std::invalid_argument("invalid or unresolved parametric root geometry") ;
+    if(const auto *cubic=dynamic_cast<const CubicCellMap *>(&geometry))
+      requireCubicSource(*cubic,limits) ;
   }
 
   /// Compare original source geometry independently of refinement state.
@@ -359,7 +370,11 @@ namespace FVMAdapt {
 
   /// Restore and validate an accepted standard-element subdivision history.
   AffineSubdivision decodeParametricHistory(const std::vector<unsigned char> &record, HistoryLimits limits) {
-    return AffineSubdivision(decodeRefinement(record,recordLimits(limits))) ;
+    auto history=decodeRefinement(record,recordLimits(limits)) ;
+    const auto geometry=history.geometry().map(history.node(0).map) ;
+    if(const auto *cubic=dynamic_cast<const CubicCellMap *>(geometry.get()))
+      requireCubicSource(*cubic,limits.jacobian) ;
+    return AffineSubdivision(std::move(history)) ;
   }
 
   /// Build or restore a standard-element history with matching original geometry.

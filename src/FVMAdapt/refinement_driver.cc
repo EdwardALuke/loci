@@ -12,7 +12,8 @@ namespace Loci {
 namespace FVMAdapt {
   namespace {
     /// Supply a named parameter as an input fact.
-    template<class T> void setInputParameter(fact_db &facts,const std::string &name,const T &value) {
+    template<class T>
+    void setInputParameter(fact_db &facts,const std::string &name,const T &value) {
       param<T> p ;
       *p=value ;
       facts.create_fact(name,p) ;
@@ -46,23 +47,29 @@ namespace FVMAdapt {
 
     /// Select mesh, history and donor outputs for an adaptation query.
     struct AdaptationOutput {
-      bool historyOnly=false,transferData=true ;
-      std::string tagFile,cellParents ;
+      bool historyOnly=false ;
+      bool transferData=true ;
+      std::string tagFile ;
+      std::string cellParents ;
       const RefinementState *parent=nullptr ; ///< Override donors on replay; otherwise use the input history.
     } ;
 
     /// Run adaptation and retain accepted results; rejection leaves grid and state unchanged.
     bool adapt(CPTR<refinedGridData> &grid,rule_db &rules,RefinementState &state,
-        storeRepP tags,const std::string &mesh,const RefinementOptions &options,const AdaptationOutput &output,std::string &error,MeshQualityReport *qualityReport=nullptr) {
-      const std::string casename=mesh.size()>4 && mesh.substr(mesh.size()-4)==".vog" ? mesh.substr(0,mesh.size()-4):mesh ;
+        storeRepP tags,const std::string &mesh,const RefinementOptions &options,
+        const AdaptationOutput &output,std::string &error,MeshQualityReport *qualityReport=nullptr) {
+      const std::string casename=mesh.size()>4 && mesh.substr(mesh.size()-4)==".vog"
+        ? mesh.substr(0,mesh.size()-4):mesh ;
       error.clear() ;
       if(qualityReport) *qualityReport=MeshQualityReport() ;
+
       try {
         options.quality.validate() ;
       } catch(const std::exception &e) {
         error=e.what() ;
         return false ;
       }
+
       if(state.histories!=0 && state.source!=mesh) {
         error="parametric state belongs to another source mesh" ;
         return false ;
@@ -92,13 +99,14 @@ namespace FVMAdapt {
       createEdgesPar(facts) ;
       constraint geometry=facts.get_variable("geom_cells") ;
       const entitySet cells=*geometry ;
-      const auto checkCount=[&](storeRepP history) {
+
+      const auto matchesRootCount=[&](storeRepP history) {
         if(history==0) return true ;
         int local[2]={int(cells.size()),int(history->domain().size())},global[2]={0,0} ;
         MPI_Allreduce(local,global,2,MPI_INT,MPI_SUM,MPI_COMM_WORLD) ;
         return global[0]==global[1] ;
       } ;
-      if(!checkCount(state.histories) || (output.parent && !checkCount(output.parent->histories))) {
+      if(!matchesRootCount(state.histories) || (output.parent && !matchesRootCount(output.parent->histories))) {
         error="parametric history root count differs from source grid" ;
         return false ;
       }
@@ -107,12 +115,15 @@ namespace FVMAdapt {
       savedHistory.set_entitySet(~EMPTY) ;
       *savedHistory=state.histories ;
       facts.create_fact("parametricHistoryInput",savedHistory) ;
+
       blackbox<storeRepP> cubicInput ;
       cubicInput.set_entitySet(~EMPTY) ;
       *cubicInput=options.cubicEdges ;
       facts.create_fact("parametricCubicGeometryInput",cubicInput) ;
+
       installRefinementOptions(facts,options) ;
-      setInputParameter(facts,"parametricHistoryReplay",tags==0 && output.tagFile.empty() && options.regionFile.empty() && options.sourceFile.empty() && state.histories!=0) ;
+      setInputParameter(facts,"parametricHistoryReplay",tags==0 && output.tagFile.empty() &&
+        options.regionFile.empty() && options.sourceFile.empty() && state.histories!=0) ;
       const bool parentOverride=!output.cellParents.empty() && output.parent;
       if(!output.cellParents.empty())
         setInputParameter(facts,"cell2parent_file_par",output.cellParents) ;
@@ -134,14 +145,17 @@ namespace FVMAdapt {
         error="parametric initialization query failed" ;
         return false ;
       }
+
       const_store<std::string> initialErrors=facts.get_variable("parametricInitialError") ;
-      int bad=0,anyBad=0 ;
-      for(int cell:cells) if(!initialErrors[cell].empty()) {
-        bad=1 ;
-        std::cerr<<initialErrors[cell]<<std::endl ;
+      int localFailure=0,globalFailure=0 ;
+      for(int cell:cells) {
+        if(!initialErrors[cell].empty()) {
+          localFailure=1 ;
+          std::cerr<<initialErrors[cell]<<std::endl ;
+        }
       }
-      MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
-      if(anyBad) {
+      MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+      if(globalFailure) {
         error="invalid parametric source geometry or history" ;
         return false ;
       }
@@ -164,13 +178,16 @@ namespace FVMAdapt {
           error="parametric parent history query failed" ;
           return false ;
         }
+
         const_store<std::string> parentErrors=facts.get_variable("parametricParentError") ;
-        for(int cell:cells) if(!parentErrors[cell].empty()) {
-          bad=1 ;
-          std::cerr<<parentErrors[cell]<<std::endl ;
+        for(int cell:cells) {
+          if(!parentErrors[cell].empty()) {
+            localFailure=1 ;
+            std::cerr<<parentErrors[cell]<<std::endl ;
+          }
         }
-        MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
-        if(anyBad) {
+        MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+        if(globalFailure) {
           error="invalid parametric parent history" ;
           return false ;
         }
@@ -187,17 +204,22 @@ namespace FVMAdapt {
         }
         const_param<int> inner=facts.get_variable("parametricInnerNodeCount"),originals=facts.get_variable("num_original_nodes") ;
         if(MPI_rank==0) oldCount=*inner+*originals ;
-      } else for(int cell:cells) oldCount+=initialized[cell].leafCount() ;
+      } else {
+        for(int cell:cells) oldCount+=initialized[cell].leafCount() ;
+      }
+
       if(tags!=0) {
         store<char> marking=tags ;
         tagCount=marking.domain().size() ;
-        for(int cell:marking.domain()) if(marking[cell]<0 || marking[cell]>2) bad=1 ;
+        for(int cell:marking.domain())
+          if(marking[cell]<0 || marking[cell]>2) localFailure=1 ;
       }
-      MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+      MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
       MPI_Allreduce(&oldCount,&totalOld,1,MPI_INT,MPI_SUM,MPI_COMM_WORLD) ;
       MPI_Allreduce(&tagCount,&totalTags,1,MPI_INT,MPI_SUM,MPI_COMM_WORLD) ;
-      if(anyBad || (tags!=0 && totalTags!=totalOld)) {
-        error="invalid parametric tags: old "+options.tagLocation+"="+std::to_string(totalOld)+", tags="+std::to_string(totalTags)+", invalid value="+std::to_string(anyBad) ;
+      if(globalFailure || (tags!=0 && totalTags!=totalOld)) {
+        error="invalid parametric tags: old "+options.tagLocation+"="+std::to_string(totalOld)+
+          ", tags="+std::to_string(totalTags)+", invalid value="+std::to_string(globalFailure) ;
         return false ;
       }
 
@@ -238,15 +260,18 @@ namespace FVMAdapt {
         error="parametric adaptation query failed" ;
         return false ;
       }
+
       const_param<bool> accepted=facts.get_variable("parametricAccepted") ;
       const_param<MeshQualityReport> measured=facts.get_variable("parametricQualityReport") ;
       if(qualityReport) *qualityReport=*measured ;
       if(options.quality.mode!="off" && MPI_rank==0)
         std::cout<<"FVMAdapt quality: "<<measured->description(options.quality)<<std::endl ;
+
       if(!*accepted) {
         const_store<std::string> reasons=facts.get_variable("parametricError") ;
-        for(int cell:cells) if(!reasons[cell].empty())
-          std::cerr<<"Parametric cell "<<cell<<": "<<reasons[cell]<<std::endl ;
+        for(int cell:cells)
+          if(!reasons[cell].empty())
+            std::cerr<<"Parametric cell "<<cell<<": "<<reasons[cell]<<std::endl ;
         error="parametric adaptation rejected; accepted mesh retained" ;
         return false ;
       }
@@ -259,16 +284,18 @@ namespace FVMAdapt {
       }
 
       if(options.faceHistory) {
-        bad=0 ;
+        localFailure=0 ;
         for(const char *name:{"parametricCellPatchError","parametricFacePatchError"}) {
           const_store<std::string> errors=facts.get_variable(name) ;
-          for(int entity:errors.domain()) if(!errors[entity].empty()) {
-            bad=1 ;
-            std::cerr<<errors[entity]<<std::endl ;
+          for(int entity:errors.domain()) {
+            if(!errors[entity].empty()) {
+              localFailure=1 ;
+              std::cerr<<errors[entity]<<std::endl ;
+            }
           }
         }
-        MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
-        if(anyBad) {
+        MPI_Allreduce(&localFailure,&globalFailure,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+        if(globalFailure) {
           error="parametric face patches rejected; accepted mesh retained" ;
           return false ;
         }
@@ -283,17 +310,22 @@ namespace FVMAdapt {
       // Construct the accepted mesh before publishing state.
       CPTR<refinedGridData> candidate=new refinedGridData ;
       readBCfromVOG(mesh,candidate->boundary_ids) ;
-      store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
+      store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),
+        faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
       int nodeCount=0,faceCount=0,cellCount=0 ;
       createVOGNode(candidate->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,candidate->local_nodes) ;
+
       store<FineFaces> cellFaces=facts.get_variable("fine_faces_cell"),faces=facts.get_variable("fine_faces") ;
       createVOGFace(nodeCount,cellFaces,faces,facts,faceCount,cellCount,candidate->new_cl,candidate->new_cr,
-                    candidate->new_face2node,candidate->local_faces,candidate->local_cells,options.faceHistory ? &recordedFacePatches(*candidate):nullptr) ;
+                    candidate->new_face2node,candidate->local_faces,candidate->local_cells,
+                    options.faceHistory ? &recordedFacePatches(*candidate):nullptr) ;
+
       blackbox<std::vector<std::pair<std::string,entitySet>>> outputTags=facts.get_variable("volTag_blackbox") ;
       candidate->volTags=*outputTags ;
       collectCellFields(*candidate,facts,options.cellState,options.edgeLengths) ;
       candidate->hasFaceHistory=options.faceHistory ;
-      if(options.faceHistory) prepareParametricFaceState(*candidate,casename,state.faces,state.histories,next->histories,cellParents) ;
+      if(options.faceHistory)
+        prepareParametricFaceState(*candidate,casename,state.faces,state.histories,next->histories,cellParents) ;
 
       if(output.transferData) {
         DataXFER_DB.insertItem("c2p",cellParents) ;
@@ -401,17 +433,15 @@ namespace FVMAdapt {
 
     RefinementState candidate ;
     CPTR<refinedGridData> grid ;
+    FVMAdapt::AdaptationOutput output ;
+    output.transferData=false ;
     auto baseOptions=options ;
     baseOptions.regionFile.clear() ;
     baseOptions.sourceFile.clear() ;
     if(baseOptions.quality.mode=="reject") baseOptions.quality.mode="report" ;
-    if(!onlineRefineMesh(grid,rules,candidate,0,casename,baseOptions,error)) return false ;
+    if(!FVMAdapt::adapt(grid,rules,candidate,0,casename+".vog",baseOptions,output,error)) return false ;
     candidate.faces=recordBaseParametricFaces(facts,*grid,casename,candidate.histories) ;
     state=std::move(candidate) ;
-
-    DataXFER_DB.deleteItem("parametricHistory") ;
-    DataXFER_DB.deleteItem("cellweights") ;
-    DataXFER_DB.deleteItem("c2p") ;
     return true ;
   }
 

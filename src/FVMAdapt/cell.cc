@@ -1031,25 +1031,62 @@ namespace FVMAdapt {
       return cornerFacePieces(face,c,points,rc,patches) ;
     }
     require(!rc || rc->extruded(),"mixed native and center-based boundaries are unsupported") ;
-    ExtrudedView left(t,*c.extruded()) ; const int layer=left.cap(face) ;
-    if(layer>=0) { require(!rc,"center-based extrusion end faces must be boundary faces") ; left.addBoundaryPoints(points) ; return left.caps(layer) ; }
-    const unsigned edge=left.side(face) ; const auto lu=left.sideUses(edge) ; std::vector<EdgeUse> ru ; std::set<Fraction> cuts ;
-    for(const auto &u:lu) { cuts.insert(left.coordinate(edge,u.use.begin)) ; cuts.insert(left.coordinate(edge,u.use.end)) ; }
-    if(rc) {
-      const ExtrudedView right(*r,*rc->extruded()) ; const unsigned re=right.side(face) ; ru=right.sideUses(re) ;
-      require(left.layout.planes==right.layout.planes && c.extruded()->axis==rc->extruded()->axis,"neighbor extrusion planes differ") ;
-      for(auto &u:ru) { u.use.begin=right.coordinate(re,u.use.begin) ; u.use.end=right.coordinate(re,u.use.end) ; cuts.insert(u.use.begin) ; cuts.insert(u.use.end) ; }
+    ExtrudedView left(t,*c.extruded()) ;
+    const int layer=left.cap(face) ;
+    if(layer>=0) {
+      require(!rc,"center-based extrusion end faces must be boundary faces") ;
+      left.addBoundaryPoints(points) ;
+      return left.caps(layer) ;
     }
+
+    // Split the shared side at every division required by either cell.
+    const unsigned edge=left.side(face) ;
+    const auto leftUses=left.sideUses(edge) ;
+    std::vector<EdgeUse> rightUses ;
+    std::set<Fraction> cuts ;
+    for(const auto &use:leftUses) {
+      cuts.insert(left.coordinate(edge,use.use.begin)) ;
+      cuts.insert(left.coordinate(edge,use.use.end)) ;
+    }
+    if(rc) {
+      const ExtrudedView right(*r,*rc->extruded()) ;
+      const unsigned rightEdge=right.side(face) ;
+      rightUses=right.sideUses(rightEdge) ;
+      require(left.layout.planes==right.layout.planes && c.extruded()->axis==rc->extruded()->axis,"neighbor extrusion planes differ") ;
+      for(auto &use:rightUses) {
+        use.use.begin=right.coordinate(rightEdge,use.use.begin) ;
+        use.use.end=right.coordinate(rightEdge,use.use.end) ;
+        cuts.insert(use.use.begin) ;
+        cuts.insert(use.use.end) ;
+      }
+    }
+
     std::vector<ParametricOutputFace> result ;
-    for(auto a=cuts.begin(),b=std::next(a);b!=cuts.end();++a,++b) {
-      int li=-1,ri=-1 ;
-      for(const auto &u:lu) { const auto x=left.coordinate(edge,u.use.begin),y=left.coordinate(edge,u.use.end) ; if(std::min(x,y)<=*a && std::max(x,y)>=*b) { require(li<0,"overlapping extrusion side cells") ; li=u.leaf ; } }
-      for(const auto &u:ru) if(std::min(u.use.begin,u.use.end)<=*a && std::max(u.use.begin,u.use.end)>=*b) { require(ri<0,"overlapping neighbor extrusion cells") ; ri=u.leaf ; }
-      require(li>=0 && (!rc || ri>=0),"extrusion side coverage is incomplete") ;
-      const auto x=left.coordinate(edge,*a),y=left.coordinate(edge,*b) ; const auto lo=std::min(x,y),hi=std::max(x,y) ;
-      result.push_back({{{left.edgePoint(edge,lo,0),-1},{left.edgePoint(edge,hi,0),-1},{left.edgePoint(edge,hi,1),-1},{left.edgePoint(edge,lo,1),-1}},li,ri}) ;
-      const auto& pa=left.layout.polygon[edge] ; const auto& pb=left.layout.polygon[(edge+1)%left.layout.polygon.size()] ;
-      result.back().patch=left.sidePatch({2,static_cast<long long>(face)},*a,*b,left.reversed(edge) ? -1:1,std::hypot(pb[0]-pa[0],pb[1]-pa[1])) ;
+    for(auto begin=cuts.begin(),end=std::next(begin);end!=cuts.end();++begin,++end) {
+      int leftLeaf=-1,rightLeaf=-1 ;
+      for(const auto &use:leftUses) {
+        const auto x=left.coordinate(edge,use.use.begin),y=left.coordinate(edge,use.use.end) ;
+        if(std::min(x,y)<=*begin && std::max(x,y)>=*end) {
+          require(leftLeaf<0,"overlapping extrusion side cells") ;
+          leftLeaf=use.leaf ;
+        }
+      }
+      for(const auto &use:rightUses) {
+        if(std::min(use.use.begin,use.use.end)<=*begin && std::max(use.use.begin,use.use.end)>=*end) {
+          require(rightLeaf<0,"overlapping neighbor extrusion cells") ;
+          rightLeaf=use.leaf ;
+        }
+      }
+      require(leftLeaf>=0 && (!rc || rightLeaf>=0),"extrusion side coverage is incomplete") ;
+
+      const auto x=left.coordinate(edge,*begin),y=left.coordinate(edge,*end) ;
+      const auto lo=std::min(x,y),hi=std::max(x,y) ;
+      result.push_back({{{left.edgePoint(edge,lo,0),-1},{left.edgePoint(edge,hi,0),-1},
+                        {left.edgePoint(edge,hi,1),-1},{left.edgePoint(edge,lo,1),-1}},leftLeaf,rightLeaf}) ;
+      const auto& edgeStart=left.layout.polygon[edge] ;
+      const auto& edgeEnd=left.layout.polygon[(edge+1)%left.layout.polygon.size()] ;
+      result.back().patch=left.sidePatch({2,static_cast<long long>(face)},*begin,*end,left.reversed(edge) ? -1:1,
+          std::hypot(edgeEnd[0]-edgeStart[0],edgeEnd[1]-edgeStart[1])) ;
     }
     return result ;
   }

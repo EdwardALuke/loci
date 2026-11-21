@@ -45,6 +45,7 @@ namespace FVMAdapt {
                                  const std::vector<Point> &midpoints,
                                  CenterMethod method = CenterMethod::weighted,
                                  MeasureOptions options = {}) ;
+
   /// Validate accepted points and child connectivity without choosing a new center.
   void validatePlanarSplit(const PlanarSplit &split, const std::vector<Point> &parentCorners) ;
 

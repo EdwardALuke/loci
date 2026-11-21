@@ -33,6 +33,7 @@ namespace FVMAdapt {
     FaceUse face ;
     Shape shape ;
     Placement placement ;
+
     /// Convert a point in the placed piece to its local coordinates. Outside points or
     /// degenerate placements throw invalid_argument.
     ReferencePoint coordinates(const ReferencePoint &point) const ;
@@ -49,11 +50,13 @@ namespace FVMAdapt {
     FaceUse face ;
     std::vector<ReferencePoint> vertices ;
   } ;
+
   /// Common polygon and its incident leaf faces.
   struct PolygonMatch {
     std::vector<ReferencePoint> vertices ;
     FaceUse first, second ;
   } ;
+
   /// Reconcile convex covers without requiring an affine map for each polygon.
   /// Both covers must cover the same part of the face; empty intersections are omitted.
   std::vector<PolygonMatch> reconcilePolygons(Shape frame,

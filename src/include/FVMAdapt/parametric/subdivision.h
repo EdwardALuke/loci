@@ -35,11 +35,15 @@ namespace FVMAdapt {
   struct Placement {
     ReferencePoint origin ;
     std::array<ReferencePoint,3> columns ;
+
     Placement() ;
+
     /// Evaluate any exact point.
     ReferencePoint apply(const ReferencePoint &point) const ;
+
     /// Compose parent and child placements as parent(child(q)).
     Placement compose(const Placement &child) const ;
+
     /// Numerical affine evaluator on the supplied shape, with constant derivatives.
     /// Unused coordinates are ignored; unused derivative columns are zero.
     /// Containment and injectivity are the caller's responsibility.
@@ -66,8 +70,10 @@ namespace FVMAdapt {
     Fraction position ;
 
     TriangleSplit() : kind(Kind::none), edge(0), position(1,2) {}
+
     /// Divide the selected edge at position in (0,1) and join it to the opposite vertex.
     static TriangleSplit bisectEdge(unsigned edge, Fraction position = Fraction(1,2)) ;
+
     /// Four triangles defined by the three edge midpoints.
     static TriangleSplit uniform4() ;
   } ;
@@ -87,8 +93,10 @@ namespace FVMAdapt {
     unsigned diagonal ;
 
     TetSplit() : kind(Kind::none), edge(0), position(1,2), diagonal(0) {}
+
     /// Divide the selected edge at position in (0,1) and join it to the opposite edge.
     static TetSplit bisectEdge(unsigned edge, Fraction position = Fraction(1,2)) ;
+
     /// Eight midpoint tets. The central diagonal joins midpoint pairs (01,23),
     /// (12,03) or (20,13) for diagonal 0, 1 or 2. No quality policy is implied.
     static TetSplit uniform8(unsigned diagonal) ;
@@ -100,6 +108,7 @@ namespace FVMAdapt {
     Kind kind ;
 
     PyramidSplit() : kind(Kind::none) {}
+
     /// Four base-corner pyramids, top and inverted middle pyramids, then four side tets.
     static PyramidSplit uniform10() ;
   } ;
@@ -164,19 +173,25 @@ namespace FVMAdapt {
   /// Split a triangle; children retain the native triangle shape and positive orientation.
   /// Invalid edge indices, positions or patterns throw invalid_argument.
   SplitResult split(const TriangleSplit &request) ;
+
   /// Split a prism with base children varying fastest, then increasing axial coordinate.
   /// Invalid cuts or unrepresentable child counts throw invalid_argument.
   SplitResult split(const PrismSplit &request) ;
+
   /// Shape-checked overloads; mismatched shapes throw invalid_argument.
   SplitResult split(Shape shape, const TriangleSplit &request) ;
+
   SplitResult split(Shape shape, const PrismSplit &request) ;
 
   /// Split a tet; uniform children start with the four original corners, then the central ring.
   /// Invalid edges, positions, diagonals or patterns throw invalid_argument.
   SplitResult split(const TetSplit &request) ;
+
   /// Split a pyramid; all children have positive affine placements in the parent reference cell.
   SplitResult split(const PyramidSplit &request) ;
+
   SplitResult split(Shape shape, const TetSplit &request) ;
+
   SplitResult split(Shape shape, const PyramidSplit &request) ;
 
 }
