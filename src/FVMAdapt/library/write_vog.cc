@@ -472,6 +472,9 @@ namespace Loci {
     //
     vector<int> csplits(p) ;
     MPI_Allgather(&csplit,1,MPI_INT,&csplits[0],1,MPI_INT,MPI_COMM_WORLD) ;
+    // Empty ranks share the next nonempty child rank's lower bound.
+    for(int i=p-2;i>=0;--i)
+      if(csplits[i]==UNIVERSE_MAX) csplits[i]=csplits[i+1] ;
     for(int i=0;i<p-1;++i)
       splits[i] = pair<int,int>(csplits[i+1],std::numeric_limits<int>::lowest()) ;
     sort(c2p.begin(),c2p.end()) ;
@@ -814,7 +817,8 @@ namespace Loci {
     vector<pair<int,int> > cell2weights(psz) ;
     entitySet::const_iterator ii = cwdom.begin() ;
     cnt = parentoffsets[r] ;
-    int mincell = p2c[0].second ;
+    // Empty ranks contribute the identity to the global minimum.
+    int mincell = std::numeric_limits<int>::max() ;
     int cnt2 = 0 ;
     for(int i=0;i<psz;) {
       while(i<psz && p2c[i].first == cnt) {
@@ -1070,7 +1074,8 @@ namespace Loci {
     vector<pair<int,int> > cell2weights(psz) ;
     entitySet::const_iterator ii = cwdom.begin() ;
     cnt = parentoffsets[r] ;
-    int mincell = p2c[0].second ;
+    // Empty ranks contribute the identity to the global minimum.
+    int mincell = std::numeric_limits<int>::max() ;
     int cnt2 = 0 ;
     for(int i=0;i<psz;) {
       while(i<psz && p2c[i].first == cnt) {
