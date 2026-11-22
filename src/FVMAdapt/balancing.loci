@@ -56,9 +56,13 @@ $type tmpParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 $type tmpParametricError store<std::string> ;
 /// Number of completed neighbor-grading rounds, shared by all cells.
 $type parametricRound param<int> ;
+/// This cell's state was unchanged in the current grading round.
 $type parametricCellUnchanged store<bool> ;
+/// Every cell is unchanged in the current grading round.
 $type parametricAllUnchanged param<bool> ;
+/// At least one cell reported an error in the grading iteration.
 $type parametricAnyFailure param<bool> ;
+/// Stop grading on global convergence or failure.
 $type finishParametricBalancing param<bool> ;
 
 $rule singleton(parametricRound{parametricBalance=0}), constraint(geom_cells) {

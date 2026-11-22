@@ -19,6 +19,7 @@ $type parametricSources blackbox<std::vector<Loci::FVMAdapt::SpacingSource> > ;
 $type parametricInputError blackbox<std::string> ;
 /// Supplied canonical cubic controls on original edges; empty means unspecified.
 $type parametricInputEdgeControls store<Loci::FineNodes> ;
+/// Invalid supplied controls on this original edge.
 $type parametricInputEdgeError store<std::string> ;
 /// Every supplied endpoint pair identifies an original edge.
 $type parametricGeometryPairsValid param<bool> ;
@@ -43,6 +44,7 @@ $type initialParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 $type balancedParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 /// Finished balancing candidate, before optional physical quality acceptance.
 $type candidateParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+/// This original cell's input, request or balancing failure; empty on success.
 $type candidateParametricError store<std::string> ;
 /// True when balancing completed without a local or remote failure.
 $type parametricBalanced param<bool> ;
@@ -52,6 +54,7 @@ $type candidateParametricEdgeTrace store<Loci::FineFaces> ;
 $type parametricQualityAccepted param<bool> ;
 
 namespace {
+  /// Combine incident-cell edge divisions as sorted, distinct rows.
   template<class T> struct ParametricTraceUnion {
     void operator()(T &target, const T &source) {
       if(&target == &source) return ;

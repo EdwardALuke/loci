@@ -95,6 +95,7 @@ namespace FVMAdapt {
 
     VertexId addPoint(const Point &point) ;
 
+    /// Geometry runs from a to b; storage uses increasing endpoint IDs.
     EdgeId addEdge(VertexId a, VertexId b, std::shared_ptr<const GeometryMap> geometry, EdgeId parent = absent) ;
 
     SurfaceId addSurface(std::vector<VertexId> vertices, std::vector<EdgeId> edges,

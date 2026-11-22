@@ -172,6 +172,7 @@ namespace FVMAdapt {
 
   /// Append-only accepted descriptions and their shared immutable evaluators.
   /// Arbitrary callback maps cannot enter this store by corner sampling.
+  /// Appending may invalidate references to records; existing map IDs remain valid.
   class GeometryStore {
     struct CachedMap {
       std::shared_ptr<const GeometryMap> value ;

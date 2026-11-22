@@ -50,6 +50,7 @@ namespace FVMAdapt {
   std::vector<unsigned char> encodeGeometry(const GeometryStore &geometry,
                                            std::vector<MapId> &encodedIds, const RecordLimits &limits = {}) ;
 
+  /// Decode and validate a complete geometry table under the supplied limits.
   GeometryStore decodeGeometry(const std::vector<unsigned char> &record,
                                const RecordLimits &limits = {}) ;
 

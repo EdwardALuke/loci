@@ -39,7 +39,8 @@ namespace FVMAdapt {
     ReferencePoint coordinates(const ReferencePoint &point) const ;
   } ;
 
-  /// One common piece, with canonical ordered vertices and coordinates on both leaf boundaries.
+  /// Common-frame vertices and their two incident leaf placements.
+  /// Each placement converts these vertices to its leaf-local coordinates.
   struct BoundaryMatch {
     std::vector<ReferencePoint> vertices ;
     BoundaryUse first, second ;
@@ -51,7 +52,7 @@ namespace FVMAdapt {
     std::vector<ReferencePoint> vertices ;
   } ;
 
-  /// Common polygon and its incident leaf faces.
+  /// Common-frame polygon and its incident leaf faces.
   struct PolygonMatch {
     std::vector<ReferencePoint> vertices ;
     FaceUse first, second ;

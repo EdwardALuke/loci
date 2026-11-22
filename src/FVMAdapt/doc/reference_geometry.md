@@ -117,8 +117,8 @@ reshaping it. Available methods depend on the cell and split; see
 ## General Cells
 
 A general input polyhedron is bounded by shared face maps and uses straight
-edges, although its faces may be nonplanar. It requires an interior point from
-which the whole boundary is visible without leaving the cell.
+edges, although its faces may be nonplanar. The average of its vertex positions
+must lie inside the cell and see the whole boundary without leaving it.
 
 Splitting creates one child around each vertex. Internal quadrilateral faces
 follow their four boundary curves; children need not have a standard element shape.

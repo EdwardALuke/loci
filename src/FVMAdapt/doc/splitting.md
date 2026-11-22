@@ -215,8 +215,17 @@ nonstandard children retain their parent's geometry.
 
 The `mixed` family selects native hex/prism splits and corner splits for other
 cells. It requires full 3D refinement, reference centers and midpoint cuts at
-mixed interfaces. Source cells requiring piecewise face patches do not accept
-curved edge input.
+mixed interfaces.
+
+The `native` family uses `corner` splitting when a source face requires triangular
+patches. This case requires full 3D refinement and straight edges.
+
+A minimum size can limit tagged and geometric refinement. Without automatic
+direction selection, a leaf is not split when half its shortest edge is below
+this size. Automatic hex/prism splitting checks each candidate direction
+separately, allowing longer directions to split. Edge lengths use endpoint
+distances, ignoring the protected extrusion direction. Explicit cuts and balancing
+may refine further.
 
 Accepted split points remain in the [history](@ref fvmadapt_plans_and_balancing)
 for reuse after coarsening. A valid reference split does not by itself guarantee

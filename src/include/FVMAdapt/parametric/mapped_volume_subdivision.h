@@ -91,6 +91,7 @@ namespace FVMAdapt {
     /// Discard dormant constructions; local indices may change, persistent cell keys do not.
     void compact() ;
 
+    /// Require matching root identity, geometry and revision; apply this object's limits.
     void restoreHistory(RefinementHistory history) ;
 
     void swap(MappedVolumeSubdivision &other) noexcept ;
