@@ -275,7 +275,7 @@ namespace FVMAdapt {
         auto &owners = segments[std::minmax(first,second)] ; owners.insert(cells.begin(),cells.end()) ;
       } ;
       for(const auto &match : matches) {
-        const Cells cells{int(match.first.face.child),offset+int(match.second.face.child)} ; grade(cells) ;
+        const Cells cells{int(match.first.child),offset+int(match.second.child)} ; grade(cells) ;
         for(unsigned v = 0; v < match.vertices.size(); ++v) {
           const auto &point = match.vertices[v] ;
           if(grading == NeighborGrading::faces) checkFacePoint(point) ;
@@ -368,13 +368,21 @@ namespace FVMAdapt {
 
     /// Reuse matched shared-face pieces to identify divided leaf faces and axes.
     std::vector<FaceBalanceRequest> dividedFaceRequests(const CellTopology &left, const AffineSubdivision &lh,
-        const CellTopology &right, const AffineSubdivision &rh, const std::vector<BoundaryMatch> &matches, bool directions) {
+        const CellTopology &right, const AffineSubdivision &rh, const std::vector<BoundaryMatch> &matches,
+        const std::vector<BoundaryUse> &first, const std::vector<BoundaryUse> &second, bool directions) {
       DividedFaces a,b ;
       for(const auto &m : matches) {
-        ++a[{m.first.face.child,m.first.face.boundary}].count ;
-        ++b[{m.second.face.child,m.second.face.boundary}].count ;
+        ++a[{m.first.child,m.first.boundary}].count ;
+        ++b[{m.second.child,m.second.boundary}].count ;
       }
       if(directions) {
+        // Only directional requests need the inverse maps retained by the input covers.
+        const auto index = [](const std::vector<BoundaryUse> &cover) {
+          std::map<std::pair<unsigned,unsigned>,const BoundaryUse *> uses ;
+          for(const auto &use : cover) uses.emplace(std::make_pair(use.face.child,use.face.boundary),&use) ;
+          return uses ;
+        } ;
+        const auto firstUses = index(first), secondUses = index(second) ;
         const auto ll = lh.history().leafIds(), rl = rh.history().leafIds() ;
         const auto collect = [&](DividedFaces &parts, const BoundaryUse &side, Shape shape,
                                  const std::vector<ReferencePoint> &points) {
@@ -384,8 +392,10 @@ namespace FVMAdapt {
           part.directions |= faceDirections(shape,side.face.boundary,local) ;
         } ;
         for(const auto &m : matches) {
-          collect(a,m.first,lh.node(ll.at(m.first.face.child)).cell.shape,m.vertices) ;
-          collect(b,m.second,rh.node(rl.at(m.second.face.child)).cell.shape,m.vertices) ;
+          collect(a,*firstUses.at({m.first.child,m.first.boundary}),
+                  lh.node(ll.at(m.first.child)).cell.shape,m.vertices) ;
+          collect(b,*secondUses.at({m.second.child,m.second.boundary}),
+                  rh.node(rl.at(m.second.child)).cell.shape,m.vertices) ;
         }
       }
       auto out = dividedFaceRequests(left.id(),a,directions) ;
@@ -622,7 +632,7 @@ namespace FVMAdapt {
       const CellTopology &right, const AffineSubdivision &rh,bool directions) {
     std::vector<BoundaryUse> first,second ;
     const auto matches = sharedFaceMatches(face,left,lh,right,rh,first,second) ;
-    return dividedFaceRequests(left,lh,right,rh,matches,directions) ;
+    return dividedFaceRequests(left,lh,right,rh,matches,first,second,directions) ;
   }
 
   /// Grade accepted shared-face contacts and optionally report divided leaf faces.
@@ -646,7 +656,7 @@ namespace FVMAdapt {
     for(int leaf : gradeFaceContacts(matches,contacts,depths,offset,difference,grading))
       result.push_back({int(leaf < offset ? left.id() : right.id()),leaf < offset ? leaf : leaf-offset,-1}) ;
     if(divisions || directions) {
-      const auto divided = dividedFaceRequests(left,lh,right,rh,matches,directions) ;
+      const auto divided = dividedFaceRequests(left,lh,right,rh,matches,first,second,directions) ;
       result.insert(result.end(),divided.begin(),divided.end()) ;
     }
     return result ;
@@ -767,7 +777,7 @@ namespace FVMAdapt {
     std::vector<std::vector<int>> faces ; faces.reserve(matches.size()) ;
     for(const auto &match : matches) {
       const auto loop = points.completeLoop(match.vertices,reversed) ;
-      std::vector<int> row{int(match.first.face.child),right ? int(match.second.face.child) : -1} ;
+      std::vector<int> row{int(match.first.child),right ? int(match.second.child) : -1} ;
       row.reserve(2+loop.size()) ; row.insert(row.end(),loop.begin(),loop.end()) ;
       faces.push_back(std::move(row)) ;
     }

@@ -29,6 +29,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace Loci {
@@ -216,12 +217,13 @@ namespace FVMAdapt {
       }
 
       /// Follow original-face incidence, then restrict each retained leaf placement once.
-      std::vector<BoundaryUse> originalCover(unsigned boundary, const Placement &orientation,
+      std::vector<BoundaryUse> originalCover(unsigned boundary, unsigned orientation,
                                              std::size_t limit) const {
         // An undivided root already uses the original-face frame.
         if(subdivision_.isLeaf(0)) {
           if(limit == 0) throw std::length_error("boundary cover limit exceeded") ;
-          return {leafFace(0,boundary,orientation)} ;
+          const auto shape = referenceElement(subdivision_.shape()).boundaries[boundary].shape ;
+          return {leafFace(0,boundary,orientationPlacement(shape,orientation))} ;
         }
         std::vector<BoundaryUse> uses ;
         std::vector<std::pair<TreeNodeId,unsigned>> pending{{0,boundary}} ;
@@ -231,8 +233,8 @@ namespace FVMAdapt {
           if(children.empty()) {
             if(uses.size() == limit) throw std::length_error("boundary cover limit exceeded") ;
             const auto &cell = subdivision_.node(side.first).cell ;
-            const auto local = detail::boundaryPlacement(subdivision_.shape(),cell,side.second,boundary) ;
-            uses.push_back(leafFace(side.first,side.second,orientation.compose(local))) ;
+            const auto placement = detail::boundaryPlacement(subdivision_.shape(),cell,side.second,boundary,orientation) ;
+            uses.push_back(leafFace(side.first,side.second,placement)) ;
           } else {
             const auto connectivity = subdivision_.history().connectivity(side.first) ;
             for(auto it = connectivity.boundaryFaces.rbegin(); it != connectivity.boundaryFaces.rend(); ++it)
@@ -266,8 +268,8 @@ namespace FVMAdapt {
               visit(match,toRoot,swapSides) ; ++count ;
             } ;
             if(subdivision_.history().node(first).isLeaf() && subdivision_.history().node(second).isLeaf()) {
-              BoundaryMatch match{{},leafFace(first,connection.first.boundary,Placement()),
-                                     leafFace(second,connection.second.boundary,secondFrame)} ;
+              BoundaryMatch match{{},{numbers_.at(first),connection.first.boundary},
+                                     {numbers_.at(second),connection.second.boundary},false,reverses(shape,secondFrame)} ;
               for(unsigned v = 0; v < referenceElement(shape).vertexCount; ++v)
                 match.vertices.push_back(referenceVertex(shape,v)) ;
               emit(match) ;
@@ -288,10 +290,10 @@ namespace FVMAdapt {
     } ;
 
     /// Express a matched face piece in one incident root's coordinates.
-    FaceSide makeSide(const std::vector<LeafUse> &leaves, const BoundaryUse &use,
+    FaceSide makeSide(const std::vector<LeafUse> &leaves, FaceUse use, bool reversed,
                       const Placement &toRoot, const std::vector<ReferencePoint> &points) {
-      LeafUse owner = leaves[use.face.child] ; owner.boundary = use.face.boundary ;
-      FaceSide result ; result.cell = owner ; result.reversed = reverses(use.shape,use.placement) ;
+      LeafUse owner = leaves[use.child] ; owner.boundary = use.boundary ;
+      FaceSide result ; result.cell = owner ; result.reversed = reversed ;
       for(const auto &point : points) result.points.push_back(toRoot.apply(point)) ;
       return result ;
     }
@@ -305,8 +307,8 @@ namespace FVMAdapt {
         throw std::length_error("assembled boundary limit exceeded") ;
       vertices += match.vertices.size() ;
       CellFace face ;
-      face.sides.push_back(makeSide(leaves,match.first,firstMap,match.vertices)) ;
-      if(secondMap) face.sides.push_back(makeSide(leaves,match.second,*secondMap,match.vertices)) ;
+      face.sides.push_back(makeSide(leaves,match.first,match.firstReversed,firstMap,match.vertices)) ;
+      if(secondMap) face.sides.push_back(makeSide(leaves,match.second,match.secondReversed,*secondMap,match.vertices)) ;
       if(swapSides) std::swap(face.sides[0],face.sides[1]) ;
       if(secondMap && face.sides[0].reversed == face.sides[1].reversed)
         throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
@@ -931,13 +933,13 @@ namespace FVMAdapt {
 
     traversal.interfaces(contacts.remainingFaces(),[&](const BoundaryMatch &match,
         const Placement &toRoot, bool) {
-      if(reverses(match.first.shape,match.first.placement) == reverses(match.second.shape,match.second.placement))
+      if(match.firstReversed == match.secondReversed)
         throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
       std::vector<unsigned> vertices ;
       for(const auto &point : match.vertices) vertices.push_back(points.intersection(toRoot.apply(point))) ;
-      contacts.face(vertices,{match.first.face.child,match.second.face.child}) ;
+      contacts.face(vertices,{match.first.child,match.second.child}) ;
       auto sorted = vertices ; std::sort(sorted.begin(),sorted.end()) ;
-      for(const auto &side : {match.first.face,match.second.face}) {
+      for(const auto &side : {match.first,match.second}) {
         auto own = points.face(leaves[side.child],side.boundary) ; std::sort(own.begin(),own.end()) ;
         if(own != sorted) conforming = false ;
       }
@@ -1007,19 +1009,19 @@ namespace FVMAdapt {
       faces.push_back({{sides,std::move(vertices)},reversed}) ;
     } ;
     traversal.interfaces(limits.faces,[&](const BoundaryMatch &match, const Placement &toRoot, bool swapSides) {
-      const bool firstReversed = reverses(match.first.shape,match.first.placement) ;
-      const bool secondReversed = reverses(match.second.shape,match.second.placement) ;
+      const bool firstReversed = match.firstReversed ;
+      const bool secondReversed = match.secondReversed ;
       if(firstReversed == secondReversed)
         throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
       std::vector<unsigned> vertices ;
       for(const auto &point : match.vertices) vertices.push_back(points.intersection(toRoot.apply(point))) ;
       auto sorted = vertices ; std::sort(sorted.begin(),sorted.end()) ;
-      for(const auto &side : {match.first.face,match.second.face}) {
+      for(const auto &side : {match.first,match.second}) {
         auto own = points.face(ids[side.child],side.boundary) ; std::sort(own.begin(),own.end()) ;
         if(own != sorted) conforming = false ;
       }
-      std::array<LeafUse,2> sides{{{0,ids[match.first.face.child],match.first.face.boundary},
-                                 {0,ids[match.second.face.child],match.second.face.boundary}}} ;
+      std::array<LeafUse,2> sides{{{0,ids[match.first.child],match.first.boundary},
+                                 {0,ids[match.second.child],match.second.boundary}}} ;
       if(swapSides) std::swap(sides[0],sides[1]) ;
       append(std::move(vertices),sides,swapSides ? secondReversed : firstReversed) ;
     },[&](TreeNodeId first, TreeNodeId second, const InternalFace &connection) {
@@ -1125,12 +1127,11 @@ namespace FVMAdapt {
       throw std::invalid_argument("subdivision shape differs from its original topology") ;
     const auto &element = referenceElement(topology.shape()) ;
     if(boundary >= element.boundaryCount) throw std::out_of_range("original boundary index") ;
-    const auto shape = element.boundaries[boundary].shape ;
     const unsigned orientation = element.dimension == 3 ? topology.faceOrientation(boundary) : topology.edgeOrientation(boundary) ;
     const auto leaves = subdivision.history().leafIds() ;
     if(leaves.size() > std::numeric_limits<unsigned>::max()) throw std::length_error("too many boundary leaves") ;
     BoundaryTraversal traversal(subdivision,leaves) ;
-    return traversal.originalCover(boundary,orientationPlacement(shape,orientation),leaves.size()) ;
+    return traversal.originalCover(boundary,orientation,leaves.size()) ;
   }
 
   /// Match identical accepted covers directly; reconcile genuinely different divisions.
@@ -1138,18 +1139,25 @@ namespace FVMAdapt {
       const std::vector<BoundaryUse> &second, std::size_t maxPieces) {
     if(first.size() == second.size()) {
       using Polygon = std::vector<ReferencePoint> ;
-      using Piece = std::pair<Polygon,std::size_t> ;
+      struct Piece {
+        Polygon vertices ;
+        std::size_t input ;
+        bool reversed ;
+      } ;
       const auto ordered = [](const std::vector<BoundaryUse> &uses) {
         std::vector<Piece> pieces ; pieces.reserve(uses.size()) ;
         for(std::size_t i = 0; i < uses.size(); ++i) {
           const auto &use = uses[i] ; Polygon points ;
           for(unsigned v = 0; v < referenceElement(use.shape).vertexCount; ++v)
             points.push_back(use.placement.apply(referenceVertex(use.shape,v))) ;
-          if(reverses(use.shape,use.placement)) std::reverse(points.begin(),points.end()) ;
+          const bool reversed = reverses(use.shape,use.placement) ;
+          if(reversed) std::reverse(points.begin(),points.end()) ;
           std::rotate(points.begin(),std::min_element(points.begin(),points.end()),points.end()) ;
-          pieces.emplace_back(std::move(points),i) ;
+          pieces.push_back({std::move(points),i,reversed}) ;
         }
-        std::sort(pieces.begin(),pieces.end()) ;
+        std::sort(pieces.begin(),pieces.end(),[](const Piece &a, const Piece &b) {
+          return std::tie(a.vertices,a.input) < std::tie(b.vertices,b.input) ;
+        }) ;
         return pieces ;
       } ;
       auto a = ordered(first) ;
@@ -1160,13 +1168,15 @@ namespace FVMAdapt {
       bool same = true ;
       if(!sameInput)
         for(std::size_t i = 0; i < a.size(); ++i)
-          if(a[i].first != b[i].first) { same = false ; break ; }
+          if(a[i].vertices != b[i].vertices) { same = false ; break ; }
       if(same) {
         if(a.size() > maxPieces) throw std::length_error("boundary piece limit exceeded") ;
         std::vector<BoundaryMatch> matches ; matches.reserve(a.size()) ;
-        for(std::size_t i = 0; i < a.size(); ++i)
-          matches.push_back({std::move(a[i].first),first[a[i].second],
-                             second[sameInput ? a[i].second : b[i].second]}) ;
+        for(std::size_t i = 0; i < a.size(); ++i) {
+          const auto &other = sameInput ? a[i] : b[i] ;
+          matches.push_back({std::move(a[i].vertices),first[a[i].input].face,
+                             second[other.input].face,a[i].reversed,other.reversed}) ;
+        }
         return matches ;
       }
     }

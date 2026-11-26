@@ -352,13 +352,15 @@ namespace FVMAdapt {
 
   namespace detail {
 
-    /// Restrict an accepted child placement to the fixed parent-face frame.
+    /// Restrict an accepted child placement directly to the oriented parent-face frame.
     Placement boundaryPlacement(Shape parent, const Child &child,
-                                unsigned childBoundary, unsigned parentBoundary) {
+                                unsigned childBoundary, unsigned parentBoundary, unsigned orientation) {
       const auto &childElement = referenceElement(child.shape) ;
       checkedBoundary(childElement,childBoundary) ;
       const auto &parentElement = referenceElement(parent) ;
       const auto &parentFace = checkedBoundary(parentElement,parentBoundary) ;
+      if(orientation >= orientationCount(parentFace.shape))
+        throw std::out_of_range("reference orientation index") ;
       const auto &source = referenceData(childElement).boundaries[childBoundary] ;
       const auto &target = referenceData(parentElement).boundaries[parentBoundary] ;
 
@@ -375,7 +377,7 @@ namespace FVMAdapt {
         }
         auto offset = mapped ;
         if(i == 0) for(unsigned d = 0; d < 3; ++d) offset[d] -= target.origin[d] ;
-        const auto local = target.projectVector(offset) ;
+        auto local = target.projectVector(offset) ;
 
         // Re-embedding rejects off-face associations, including unused coordinates.
         auto restored = target.embedVector(local) ;
@@ -383,6 +385,13 @@ namespace FVMAdapt {
         if(restored != mapped)
           throw std::invalid_argument("point is not on the chosen reference boundary") ;
 
+        // Fixed face rotations and reflections preserve the reference domain.
+        if(orientation) {
+          const auto &frame = referenceData(referenceElement(parentFace.shape)).orientations[orientation] ;
+          local = frame.embedVector(local) ;
+          if(i == 0) for(unsigned d = 0; d < 3; ++d)
+            if(frame.origin[d]) local[d] += frame.origin[d] ;
+        }
         auto &value = i == 0 ? result.origin : result.columns[i-1] ;
         for(unsigned d = 0; d < 3; ++d) value[d] = Fraction(local[d]) ;
         // The affine basis points must lie within the parent face, not only its plane.

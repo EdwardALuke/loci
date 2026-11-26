@@ -39,11 +39,12 @@ namespace FVMAdapt {
     ReferencePoint coordinates(const ReferencePoint &point) const ;
   } ;
 
-  /// Common-frame vertices and their two incident leaf placements.
-  /// Each placement converts these vertices to its leaf-local coordinates.
+  /// Common-frame vertices and their incident leaf faces.
+  /// Input covers retain the maps into each leaf face's local coordinates.
   struct BoundaryMatch {
     std::vector<ReferencePoint> vertices ;
-    BoundaryUse first, second ;
+    FaceUse first, second ;
+    bool firstReversed = false, secondReversed = false ; ///< Local orientation relative to the common frame.
   } ;
 
   /// One convex polygon in common triangle/quad face coordinates.

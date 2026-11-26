@@ -48,9 +48,9 @@ namespace detail {
   void completeSubdivision(Shape shape, const std::vector<Child> &children,
                            SplitConnectivity &result, bool includeIncidence = false) ;
 
-  /// Place one accepted child face in its parent boundary coordinates.
+  /// Place one accepted child face in the oriented parent boundary coordinates.
   Placement boundaryPlacement(Shape parent, const Child &child,
-                              unsigned childBoundary, unsigned parentBoundary) ;
+                              unsigned childBoundary, unsigned parentBoundary, unsigned orientation = 0) ;
 
   /// Complete a newly constructed conforming split template.
   void completeSubdivision(SplitResult &result) ;

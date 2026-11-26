@@ -42,6 +42,7 @@ namespace FVMAdapt {
       Exact measure ; ///< Length in 1D; twice the positive polygon area in 2D.
       std::array<Exact,2> lower, upper ;
       bool rectangular = false ; ///< Its axis-aligned bounds describe the entire piece.
+      bool reversed = false ; ///< Input placement reverses the common frame.
     } ;
 
     /// Visit piece pairs whose bounds overlap, within one cover or across two covers.
@@ -202,7 +203,7 @@ namespace FVMAdapt {
       const Exact determinant = dimension == 1 ? a[0] : a[0]*b[1]-a[1]*b[0] ;
       if(determinant == 0)
         throw std::invalid_argument("boundary placement is degenerate") ;
-      Piece result ; result.input = index ;
+      Piece result ; result.input = index ; result.reversed = determinant < 0 ;
       result.rectangular = frame == Shape::quad && use.shape == Shape::quad &&
         ((a[1] == 0 && b[0] == 0) || (a[0] == 0 && b[1] == 0)) ;
       if(result.rectangular) {
@@ -306,7 +307,8 @@ namespace FVMAdapt {
       if(result.size() >= maxPieces || result.size() == result.max_size())
         throw std::length_error("boundary reconciliation exceeds the piece limit") ;
       BoundaryMatch match ;
-      match.first = first[left.input] ; match.second = second[right.input] ;
+      match.first = first[left.input].face ; match.second = second[right.input].face ;
+      match.firstReversed = left.reversed ; match.secondReversed = right.reversed ;
       for(const ExactPoint &point : vertices)
         match.vertices.push_back({{Fraction(point[0]),Fraction(point[1]),Fraction(point[2])}}) ;
       result.push_back(std::move(match)) ;
