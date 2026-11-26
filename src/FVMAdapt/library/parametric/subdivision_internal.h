@@ -38,8 +38,25 @@ namespace detail {
   /// Place a positively oriented tet, exchanging the last two vertices when necessary.
   Child tetChild(std::array<ReferencePoint,4> vertices) ;
 
-  /// Derive complete boundary and edge correspondence for a conforming split template.
+  /// Connections of validated tensor children with positive, unpermuted local axes.
+  SplitConnectivity tensorConnectivity(Shape shape, const TensorSplit &request, bool includeIncidence = false) ;
+
+  /// Add point and edge incidence from validated tensor grid indices, without geometric searches.
+  void completeTensorIncidence(Shape shape, const TensorSplit &request, SplitConnectivity &result) ;
+
+  /// Derive connections from accepted placements, including their local orientations.
+  void completeSubdivision(Shape shape, const std::vector<Child> &children,
+                           SplitConnectivity &result, bool includeIncidence = false) ;
+
+  /// Place one accepted child face in its parent boundary coordinates.
+  Placement boundaryPlacement(Shape parent, const Child &child,
+                              unsigned childBoundary, unsigned parentBoundary) ;
+
+  /// Complete a newly constructed conforming split template.
   void completeSubdivision(SplitResult &result) ;
+
+  /// Add boundary coordinates and edge intervals to known local connections.
+  void completeSubdivision(SplitResult &result, SplitConnectivity connections) ;
 
   /// Validate accepted child regions against the requested native partition in linear work.
   /// Positive chart orientations may differ; accepted placements are never regenerated.

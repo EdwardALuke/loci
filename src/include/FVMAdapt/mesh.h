@@ -63,9 +63,6 @@ namespace FVMAdapt {
   /// Compare complete accepted corner or cubic source geometry in reference order.
   bool sameParametricSource(const GeometryMap &first,const GeometryMap &second) ;
 
-  /// Neighbor contacts that require a bounded difference in refinement depth.
-  enum class NeighborGrading { faces, edges, vertices } ;
-
   NeighborGrading parametricGrading(const std::string &name) ;
 
   /// Module bounds: depth in [0,30], positive retained-node count, 64 MiB per root.
@@ -174,13 +171,25 @@ namespace FVMAdapt {
 
   CellTopology decodeParametricTopology(const std::vector<int> &record) ;
 
+  /// Results shared by the local grading and original-edge/vertex rules.
+  struct LocalCellQueries {
+    std::vector<int> requests ;
+    std::vector<std::vector<int>> edges ;
+    std::vector<std::array<int,3>> vertices ; ///< [original vertex ID, leaf index, depth].
+  } ;
+
+  LocalCellQueries parametricLocalQueries(const CellTopology &, const AffineSubdivision &,
+                                        unsigned difference, NeighborGrading) ;
+
   /// Indices in history().leafIds() requiring a split within one original cell.
   std::vector<int> parametricLocalRequests(const CellTopology &topology, const AffineSubdivision &history,
       unsigned difference, NeighborGrading grading) ;
 
   /// Leaf refinement requests (face == -1) for unequal levels across a shared face.
+  /// divisions or directions also appends divided leaf faces from the same matched cover.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const AffineSubdivision &leftHistory,
-      const CellTopology &right, const AffineSubdivision &rightHistory, unsigned difference, NeighborGrading grading) ;
+      const CellTopology &right, const AffineSubdivision &rightHistory, unsigned difference, NeighborGrading grading,
+      bool divisions = false, bool directions = false) ;
 
   /// Rows [edge ID, cell ID, leaf index, depth, lower numerator/denominator, upper numerator/denominator].
   ParametricTrace parametricEdgeTrace(const CellTopology &topology, const AffineSubdivision &history) ;

@@ -65,6 +65,30 @@ namespace {
     }
   }
 
+  /// Number each distinct point once, then translate the indexed face loops.
+  void numberIndexedFaces(const Loci::FineFaces &points, const Loci::FineFaces &faces,
+                          const ParametricNodeNumbers &numbers, int leftOffset, int rightOffset,
+                          int boundary, Loci::FineFaces &output) {
+    std::vector<int> nodes ; nodes.reserve(points.size()) ;
+    for(const auto &key:decodeParametricNodeKeys(points))
+      nodes.push_back(key.reference.kind==EntityKind::vertex ? int(key.reference.entity):numbers.at(key)) ;
+
+    output.clear() ; output.reserve(faces.size()) ;
+    for(const auto &face:faces) {
+      std::vector<int> row ; row.reserve(face.size()) ;
+      row.push_back(leftOffset+face[0]+1) ;
+      row.push_back(face[1]<0 ? boundary:rightOffset+face[1]+1) ;
+      for(std::size_t i=2;i<face.size();++i) row.push_back(nodes.at(face[i])) ;
+      output.push_back(std::move(row)) ;
+    }
+  }
+
+  /// Append the shared point identities supplied by one original edge or face.
+  void appendNodeKeys(const Loci::FineFaces &record, std::vector<ParametricNodeKey> &points) {
+    const auto keys=decodeParametricNodeKeys(record) ;
+    points.insert(points.end(),keys.begin(),keys.end()) ;
+  }
+
   /// Report an output entity failure and abort the distributed query.
   void parametricOutputError(int entity, const std::exception &error) {
     std::cerr << "Parametric mesh output failed at entity " << entity << ": " << error.what() << std::endl ;
@@ -77,51 +101,108 @@ namespace {
 // Owned nodes and output counts
 //-----------------------------------------------------------------------------
 
-/// Sorted original-entity-owned node keys, shared by counting, positioning and numbering.
-$type parametricNodeKeys store<Loci::FineFaces> ;
+/// Sorted owned-node records; construction proceeds from edges to faces, then cells.
+$type parametricEdgeNodeKeys store<Loci::FineFaces> ;
+$type parametricFaceNodeKeys store<Loci::FineFaces> ;
+$type parametricCellNodeKeys store<Loci::FineFaces> ;
 
-/// Cell-owned node identities and positions from the same accepted subdivision.
-$rule pointwise(parametricNodeKeys,inner_nodes_cell <- balancedParametricCell,parametricTopology), conditional(parametricAccepted), constraint(geom_cells) {
+$rule pointwise(parametricEdgeNodeKeys <- balancedParametricEdgeTrace,fileNumber(edge2node)), conditional(parametricAccepted), constraint(edge2node->pos) {
   try {
+    $parametricEdgeNodeKeys = encodeParametricNodeKeys(parametricEdgeNodes($fileNumber(edge2node),$balancedParametricEdgeTrace)) ;
+  } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
+}
+
+/// Native node collection and face output share the same accepted subdivision.
+$rule pointwise(parametricCellNodeKeys,inner_nodes_cell,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
+  balancedParametricCell,parametricTopology,(lower,upper,boundary_map)->parametricFaceNodeKeys,
+  (lower,upper,boundary_map)->face2edge->parametricEdgeNodeKeys), conditional(parametricAccepted), constraint(geom_cells) {
+  try {
+    $parametricIndexedOutput=$balancedParametricCell.nativeOutput() ;
+    $parametricOutputPoints.clear() ; $parametricOutputFaces.clear() ;
     std::vector<Point> positions ;
-    $parametricNodeKeys = encodeParametricNodeKeys($balancedParametricCell.cellNodes($parametricTopology,&positions)) ;
+    if($parametricIndexedOutput) {
+      std::vector<ParametricNodeKey> boundary ; std::vector<int> edges ;
+      const auto addFace=[&](int face) {
+        appendNodeKeys($*parametricFaceNodeKeys[face],boundary) ;
+        for(int edge:$*face2edge[face]) edges.push_back(edge) ;
+      } ;
+      for(int face:$lower) addFace(face) ;
+      for(int face:$upper) addFace(face) ;
+      for(int face:$boundary_map) addFace(face) ;
+      std::sort(edges.begin(),edges.end()) ; edges.erase(std::unique(edges.begin(),edges.end()),edges.end()) ;
+      for(int edge:edges) appendNodeKeys($*parametricEdgeNodeKeys[edge],boundary) ;
+      auto output=indexOutputFaces($balancedParametricCell.cellFaces($parametricTopology,boundary)) ;
+      $parametricOutputPoints=std::move(output.nodes) ; $parametricOutputFaces=std::move(output.faces) ;
+      const auto root=decodeParametricTopology($parametricTopology).id() ;
+      $parametricCellNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::cell,root) ;
+      positions=$balancedParametricCell.nativePositions($parametricTopology,$parametricCellNodeKeys) ;
+    } else {
+      $parametricCellNodeKeys=encodeParametricNodeKeys($balancedParametricCell.cellNodes($parametricTopology,&positions)) ;
+    }
     $inner_nodes_cell.clear() ;
     for(const auto &p:positions) $inner_nodes_cell.push_back(vect3d(p[0],p[1],p[2])) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(parametricNodeKeys,inner_nodes_face <- fileNumber(face2node), (cl,cr)->(parametricTopology,balancedParametricCell)),
+$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
+  fileNumber(face2node),(cl,cr)->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys),
 conditional(parametricAccepted), constraint(interior_faces) {
   try {
     const auto &left=$cl->$parametricTopology, &right=$cr->$parametricTopology ;
+    $parametricIndexedOutput=$cl->$balancedParametricCell.nativeOutput() && $cr->$balancedParametricCell.nativeOutput() ;
+    $parametricOutputPoints.clear() ; $parametricOutputFaces.clear() ;
     std::vector<Point> positions ;
-    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
-      $fileNumber(face2node),left,&$cr->$balancedParametricCell,&right,&positions)) ;
+    if($parametricIndexedOutput) {
+      std::vector<ParametricNodeKey> edges ;
+      for(int edge:$face2edge) appendNodeKeys($*parametricEdgeNodeKeys[edge],edges) ;
+      auto output=indexOutputFaces($cl->$balancedParametricCell.facePieces(
+        $fileNumber(face2node),left,edges,&$cr->$balancedParametricCell,&right)) ;
+      $parametricOutputPoints=std::move(output.nodes) ; $parametricOutputFaces=std::move(output.faces) ;
+      $parametricFaceNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::face,$fileNumber(face2node)) ;
+      positions=$cl->$balancedParametricCell.nativePositions(left,$parametricFaceNodeKeys) ;
+    } else {
+      $parametricFaceNodeKeys=encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
+        $fileNumber(face2node),left,&$cr->$balancedParametricCell,&right,&positions)) ;
+    }
     $inner_nodes_face.clear() ;
     for(const auto &p:positions) $inner_nodes_face.push_back(vect3d(p[0],p[1],p[2])) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(parametricNodeKeys,inner_nodes_face <- fileNumber(face2node), cl->(parametricTopology,balancedParametricCell)),
+$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
+  fileNumber(face2node),cl->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys),
 conditional(parametricAccepted), constraint(boundary_faces) {
   try {
     const auto &left=$cl->$parametricTopology ;
+    $parametricIndexedOutput=$cl->$balancedParametricCell.nativeOutput() ;
+    $parametricOutputPoints.clear() ; $parametricOutputFaces.clear() ;
     std::vector<Point> positions ;
-    $parametricNodeKeys = encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
-      $fileNumber(face2node),left,nullptr,nullptr,&positions)) ;
+    if($parametricIndexedOutput) {
+      std::vector<ParametricNodeKey> edges ;
+      for(int edge:$face2edge) appendNodeKeys($*parametricEdgeNodeKeys[edge],edges) ;
+      auto output=indexOutputFaces($cl->$balancedParametricCell.facePieces($fileNumber(face2node),left,edges)) ;
+      $parametricOutputPoints=std::move(output.nodes) ; $parametricOutputFaces=std::move(output.faces) ;
+      $parametricFaceNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::face,$fileNumber(face2node)) ;
+      positions=$cl->$balancedParametricCell.nativePositions(left,$parametricFaceNodeKeys) ;
+    } else {
+      $parametricFaceNodeKeys=encodeParametricNodeKeys($cl->$balancedParametricCell.faceNodes(
+        $fileNumber(face2node),left,nullptr,nullptr,&positions)) ;
+    }
     $inner_nodes_face.clear() ;
     for(const auto &p:positions) $inner_nodes_face.push_back(vect3d(p[0],p[1],p[2])) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(parametricNodeKeys <- balancedParametricEdgeTrace,fileNumber(edge2node)), conditional(parametricAccepted), constraint(edge2node->pos) {
-  try {
-    $parametricNodeKeys = encodeParametricNodeKeys(parametricEdgeNodes($fileNumber(edge2node),$balancedParametricEdgeTrace)) ;
-  } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
+$rule pointwise(balanced_num_inner_nodes <- parametricEdgeNodeKeys), conditional(parametricAccepted), constraint(edge2node->pos) {
+  $balanced_num_inner_nodes = int($parametricEdgeNodeKeys.size()) ;
 }
 
-$rule pointwise(balanced_num_inner_nodes <- parametricNodeKeys), conditional(parametricAccepted), constraint(parametricNodeKeys) {
-  $balanced_num_inner_nodes = int($parametricNodeKeys.size()) ;
+$rule pointwise(balanced_num_inner_nodes <- parametricFaceNodeKeys), conditional(parametricAccepted), constraint(faces) {
+  $balanced_num_inner_nodes = int($parametricFaceNodeKeys.size()) ;
+}
+
+$rule pointwise(balanced_num_inner_nodes <- parametricCellNodeKeys), conditional(parametricAccepted), constraint(geom_cells) {
+  $balanced_num_inner_nodes = int($parametricCellNodeKeys.size()) ;
 }
 
 /// Leaf counts remain available when rejection selects the preceding cell state.
@@ -141,12 +222,12 @@ $rule pointwise(fineCellDepth <- balancedParametricCell), conditional(parametric
 // Physical positions from retained root coordinates
 //-----------------------------------------------------------------------------
 
-$rule pointwise(inner_nodes_edge <- parametricNodeKeys,parametricSourceEdgeGeometry,edge2node->(pos,fileNumber(pos))), conditional(parametricAccepted), constraint(edge2node->pos) {
+$rule pointwise(inner_nodes_edge <- parametricEdgeNodeKeys,parametricSourceEdgeGeometry,edge2node->(pos,fileNumber(pos))), conditional(parametricAccepted), constraint(edge2node->pos) {
   try {
     const bool reverse = $edge2node[1]->$fileNumber(pos) < $edge2node[0]->$fileNumber(pos) ;
     const vect3d &first = $edge2node[reverse ? 1 : 0]->$pos, &second = $edge2node[reverse ? 0 : 1]->$pos ;
     $inner_nodes_edge.clear() ;
-    for(const auto &key : decodeParametricNodeKeys($parametricNodeKeys)) {
+    for(const auto &key : decodeParametricNodeKeys($parametricEdgeNodeKeys)) {
       const auto p=$parametricSourceEdgeGeometry.position({first.x,first.y,first.z},{second.x,second.y,second.z},key.reference.point[0].value()) ;
       $inner_nodes_edge.push_back(vect3d(p[0],p[1],p[2])) ;
     }
@@ -157,48 +238,63 @@ $rule pointwise(inner_nodes_edge <- parametricNodeKeys,parametricSourceEdgeGeome
 // Shared polygon connectivity
 //-----------------------------------------------------------------------------
 
-$rule pointwise(fine_faces_cell <- balancedParametricCell,parametricTopology,parametricNodeKeys,balanced_node_offset,balanced_cell_offset,
-(lower,upper,boundary_map)->(parametricNodeKeys,balanced_node_offset),
-(lower,upper,boundary_map)->face2edge->(parametricNodeKeys,balanced_node_offset)), conditional(parametricAccepted), constraint(geom_cells) {
+$rule pointwise(fine_faces_cell <- balancedParametricCell,parametricTopology,parametricCellNodeKeys,balanced_node_offset,balanced_cell_offset,
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+(lower,upper,boundary_map)->(parametricFaceNodeKeys,balanced_node_offset),
+(lower,upper,boundary_map)->face2edge->(parametricEdgeNodeKeys,balanced_node_offset)), conditional(parametricAccepted), constraint(geom_cells) {
   try {
     ParametricNodeNumbers numbers ; std::vector<ParametricNodeKey> boundary ;
-    addNodeNumbers($parametricNodeKeys,$balanced_node_offset,numbers) ;
+    addNodeNumbers($parametricCellNodeKeys,$balanced_node_offset,numbers) ;
     std::vector<int> faces ;
     for(int face : $lower) faces.push_back(face) ;
     for(int face : $upper) faces.push_back(face) ;
     for(int face : $boundary_map) faces.push_back(face) ;
     std::vector<int> edges ;
     for(int face : faces) {
-      addNodeNumbers($*parametricNodeKeys[face],$*balanced_node_offset[face],numbers,&boundary) ;
+      addNodeNumbers($*parametricFaceNodeKeys[face],$*balanced_node_offset[face],numbers,$parametricIndexedOutput ? nullptr:&boundary) ;
       for(int edge : $*face2edge[face]) edges.push_back(edge) ;
     }
     std::sort(edges.begin(),edges.end()) ; edges.erase(std::unique(edges.begin(),edges.end()),edges.end()) ;
-    for(int edge : edges) addNodeNumbers($*parametricNodeKeys[edge],$*balanced_node_offset[edge],numbers,&boundary) ;
-    numberFaces($balancedParametricCell.cellFaces($parametricTopology,boundary),numbers,$balanced_cell_offset,$balanced_cell_offset,0,$fine_faces_cell) ;
+    for(int edge : edges)
+      addNodeNumbers($*parametricEdgeNodeKeys[edge],$*balanced_node_offset[edge],numbers,$parametricIndexedOutput ? nullptr:&boundary) ;
+    if($parametricIndexedOutput)
+      numberIndexedFaces($parametricOutputPoints,$parametricOutputFaces,numbers,$balanced_cell_offset,$balanced_cell_offset,0,$fine_faces_cell) ;
+    else
+      numberFaces($balancedParametricCell.cellFaces($parametricTopology,boundary),numbers,$balanced_cell_offset,$balanced_cell_offset,0,$fine_faces_cell) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(fine_faces <- fileNumber(face2node),parametricNodeKeys,balanced_node_offset,
-face2edge->(parametricNodeKeys,balanced_node_offset),(cl,cr)->(parametricTopology,balancedParametricCell,balanced_cell_offset)), conditional(parametricAccepted), constraint(interior_faces) {
+$rule pointwise(fine_faces <- fileNumber(face2node),parametricFaceNodeKeys,balanced_node_offset,
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+face2edge->(parametricEdgeNodeKeys,balanced_node_offset),(cl,cr)->(parametricTopology,balancedParametricCell,balanced_cell_offset)), conditional(parametricAccepted), constraint(interior_faces) {
   try {
     const auto &left=$cl->$parametricTopology, &right=$cr->$parametricTopology ;
     ParametricNodeNumbers numbers ; std::vector<ParametricNodeKey> edgeNodes ;
-    addNodeNumbers($parametricNodeKeys,$balanced_node_offset,numbers) ;
-    for(int edge : $face2edge) addNodeNumbers($*parametricNodeKeys[edge],$*balanced_node_offset[edge],numbers,&edgeNodes) ;
-    numberFaces($cl->$balancedParametricCell.facePieces($fileNumber(face2node),left,edgeNodes,&$cr->$balancedParametricCell,&right),numbers,
-                $cl->$balanced_cell_offset,$cr->$balanced_cell_offset,0,$fine_faces) ;
+    addNodeNumbers($parametricFaceNodeKeys,$balanced_node_offset,numbers) ;
+    for(int edge : $face2edge)
+      addNodeNumbers($*parametricEdgeNodeKeys[edge],$*balanced_node_offset[edge],numbers,$parametricIndexedOutput ? nullptr:&edgeNodes) ;
+    if($parametricIndexedOutput)
+      numberIndexedFaces($parametricOutputPoints,$parametricOutputFaces,numbers,$cl->$balanced_cell_offset,$cr->$balanced_cell_offset,0,$fine_faces) ;
+    else
+      numberFaces($cl->$balancedParametricCell.facePieces($fileNumber(face2node),left,edgeNodes,&$cr->$balancedParametricCell,&right),numbers,
+                  $cl->$balanced_cell_offset,$cr->$balanced_cell_offset,0,$fine_faces) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(fine_faces <- fileNumber(face2node),parametricNodeKeys,balanced_node_offset,
-face2edge->(parametricNodeKeys,balanced_node_offset),cl->(parametricTopology,balancedParametricCell,balanced_cell_offset),ref->boundary_tags), conditional(parametricAccepted), constraint(boundary_faces) {
+$rule pointwise(fine_faces <- fileNumber(face2node),parametricFaceNodeKeys,balanced_node_offset,
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+face2edge->(parametricEdgeNodeKeys,balanced_node_offset),cl->(parametricTopology,balancedParametricCell,balanced_cell_offset),ref->boundary_tags), conditional(parametricAccepted), constraint(boundary_faces) {
   try {
     const auto &left=$cl->$parametricTopology ;
     ParametricNodeNumbers numbers ; std::vector<ParametricNodeKey> edgeNodes ;
-    addNodeNumbers($parametricNodeKeys,$balanced_node_offset,numbers) ;
-    for(int edge : $face2edge) addNodeNumbers($*parametricNodeKeys[edge],$*balanced_node_offset[edge],numbers,&edgeNodes) ;
+    addNodeNumbers($parametricFaceNodeKeys,$balanced_node_offset,numbers) ;
+    for(int edge : $face2edge)
+      addNodeNumbers($*parametricEdgeNodeKeys[edge],$*balanced_node_offset[edge],numbers,$parametricIndexedOutput ? nullptr:&edgeNodes) ;
     const int boundary = -std::atoi($ref->$boundary_tags.c_str()+3) ;
-    numberFaces($cl->$balancedParametricCell.facePieces($fileNumber(face2node),left,edgeNodes),numbers,$cl->$balanced_cell_offset,0,boundary,$fine_faces) ;
+    if($parametricIndexedOutput)
+      numberIndexedFaces($parametricOutputPoints,$parametricOutputFaces,numbers,$cl->$balanced_cell_offset,0,boundary,$fine_faces) ;
+    else
+      numberFaces($cl->$balancedParametricCell.facePieces($fileNumber(face2node),left,edgeNodes),numbers,$cl->$balanced_cell_offset,0,boundary,$fine_faces) ;
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 

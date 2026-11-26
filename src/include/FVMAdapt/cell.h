@@ -240,8 +240,10 @@ namespace FVMAdapt {
   std::vector<int> parametricLocalRequests(const CellTopology &topology, const ParametricCell &cell,
       unsigned difference, NeighborGrading grading) ;
 
+  /// Shared-face depth requests, optionally including divided faces and split directions.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &leftTopology, const ParametricCell &leftCell,
-      const CellTopology &rightTopology, const ParametricCell &rightCell, unsigned difference, NeighborGrading grading) ;
+      const CellTopology &rightTopology, const ParametricCell &rightCell, unsigned difference, NeighborGrading grading,
+      bool divisions = false, bool directions = false) ;
 
   ParametricTrace parametricEdgeTrace(const CellTopology &topology, const ParametricCell &cell) ;
 
@@ -288,6 +290,10 @@ namespace FVMAdapt {
   std::vector<ParametricOutputFace> parametricFacePieces(EntityId face, const CellTopology &leftTopology, const ParametricCell &leftCell,
       const std::vector<ParametricNodeKey> &edgeNodes, const CellTopology *right = nullptr, const ParametricCell *rightCell = nullptr,
       bool patches = false) ;
+
+  /// Populate retained-surface identity and area on existing native face polygons.
+  void parametricNativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
+      const AffineSubdivision &cell,const EntityId *originalFace = nullptr) ;
 
   /// Physical positions in the supplied original-cell-owned output-key order.
   std::vector<Point> parametricCellPositions(const ParametricCell &cell, const std::vector<ParametricNodeKey> &nodes) ;

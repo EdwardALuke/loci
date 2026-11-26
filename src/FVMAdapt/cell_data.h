@@ -24,6 +24,17 @@ namespace FVMAdapt {
 
   std::vector<ParametricNodeKey> decodeParametricNodeKeys(const Loci::FineFaces &record) ;
 
+  /// Unique node records and face rows [left leaf, right leaf, node indices...].
+  struct IndexedFaces {
+    Loci::FineFaces nodes, faces ;
+  } ;
+
+  /// Index face vertices without changing face order or loop orientation.
+  IndexedFaces indexOutputFaces(const std::vector<ParametricOutputFace> &faces) ;
+
+  /// Select one original entity's node records, preserving their order.
+  Loci::FineFaces ownedOutputNodes(const Loci::FineFaces &nodes,EntityKind kind,EntityId owner) ;
+
   /// Output numbers from sorted owner records, borrowed unchanged for this object's lifetime.
   class ParametricNodeNumbers {
     struct Owner {
@@ -141,6 +152,9 @@ namespace FVMAdapt {
     /// Other records still need merging and validation against the shared boundary.
     bool needsFaceMerge(EntityId face, const ParametricRecord &incoming) const ;
 
+    /// Local grading, edge intervals and optional original-vertex contacts from one candidate.
+    LocalCellQueries localQueries(const CellTopology &topology, unsigned difference, NeighborGrading grading, int axis) const ;
+
     /// Read accepted topology directly for hexes; other split families use their existing queries.
     std::vector<int> localRequests(const CellTopology &topology, unsigned difference, NeighborGrading grading, int axis) const ;
 
@@ -150,8 +164,10 @@ namespace FVMAdapt {
 
     std::vector<int> vertexRequests(const CellTopology &topology, const std::map<EntityId,int> &depths, unsigned difference) const ;
 
+    /// Shared depth and optional divided-face requests from the accepted neighbors.
     std::vector<FaceBalanceRequest> faceRequests(EntityId face, const CellTopology &leftTopology, const ParametricCellData &rightCell,
-        const CellTopology &rightTopology, unsigned difference, NeighborGrading grading) const ;
+        const CellTopology &rightTopology, unsigned difference, NeighborGrading grading,
+        bool divisions = false, bool directions = false) const ;
 
     /// Active divided-face queries; compact hexes read split topology without physical geometry.
     std::vector<FaceBalanceRequest> dividedFaces(EntityId face,const CellTopology &leftTopology,const ParametricCellData &rightCell,
@@ -185,6 +201,16 @@ namespace FVMAdapt {
 
     std::vector<FacePatch> facePatches(EntityId face,const std::vector<int> &topology,const ParametricCellData *right = nullptr,
         const std::vector<int> *rightTopology = nullptr) const ;
+
+    /// True for retained native subdivisions, without expanding other cell forms.
+    bool nativeOutput() const ;
+
+    /// Evaluate supplied canonical node records on the native root map.
+    std::vector<Point> nativePositions(const std::vector<int> &topology,const Loci::FineFaces &nodes) const ;
+
+    /// Describe indexed native faces without reconstructing their connectivity.
+    std::vector<FacePatch> nativePatches(const std::vector<int> &topology,const Loci::FineFaces &nodes,
+        const Loci::FineFaces &faces,const EntityId *originalFace = nullptr) const ;
 
     bool compactHex() const ;
 

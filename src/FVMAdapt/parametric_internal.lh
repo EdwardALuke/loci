@@ -42,6 +42,7 @@ $type initialParametricHistory store<Loci::FVMAdapt::ParametricRecord> ;
 $type initialParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 /// Accepted output state; rules construct working geometry when needed.
 $type balancedParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
 /// Finished balancing candidate, before optional physical quality acceptance.
 $type candidateParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 /// This original cell's input, request or balancing failure; empty on success.
@@ -52,6 +53,13 @@ $type parametricBalanced param<bool> ;
 $type candidateParametricEdgeTrace store<Loci::FineFaces> ;
 /// Quality calculations completed and met the selected acceptance policy.
 $type parametricQualityAccepted param<bool> ;
+
+/// Native output shares one point table and indexed face loops until numbering and optional history finish.
+$type parametricIndexedOutput store<bool> ;
+/// Distinct output points in the nine-integer node-key format.
+$type parametricOutputPoints store<Loci::FineFaces> ;
+/// Rows [left leaf, right leaf, point indices...] into parametricOutputPoints.
+$type parametricOutputFaces store<Loci::FineFaces> ;
 
 namespace {
   /// Combine incident-cell edge divisions as sorted, distinct rows.

@@ -157,6 +157,61 @@ namespace FVMAdapt {
     std::array<Fraction,2> endpoints ;
   } ;
 
+  /// A child face on the specified parent boundary.
+  struct ParentFace {
+    FaceUse face ;
+    unsigned boundary ;
+  } ;
+
+  /// A child edge on the specified parent edge.
+  struct ParentEdge {
+    unsigned child, edge, parentEdge ;
+  } ;
+
+  /// Smallest containing parent entity; the parent cell uses its dimension and index zero.
+  struct ParentEntity {
+    unsigned dimension, index ;
+  } ;
+
+  /// One split-local point in parent coordinates, with every containing parent edge and boundary.
+  /// Membership bit i refers to parent edge or boundary i; local indices are not persistent keys.
+  struct SplitPoint {
+    ReferencePoint point ;
+    ParentEntity parent ;
+    unsigned parentEdges, parentBoundaries ;
+  } ;
+
+  /// A split-local edge; point indices increase. Masks contain the entire edge, not just an endpoint.
+  struct SplitEdge {
+    std::array<unsigned,2> points ;
+    ParentEntity parent ;
+    unsigned parentEdges, parentBoundaries ;
+  } ;
+
+  /// A child vertex's split-local point.
+  struct ChildVertexUse {
+    unsigned child, vertex, point ;
+  } ;
+
+  /// A child edge's split-local segment; reversed follows the child's directed edge ordering.
+  struct ChildEdgeUse {
+    unsigned child, edge, segment ;
+    bool reversed ;
+  } ;
+
+  /// Derived incidence of one accepted split. Child uses follow child and local-entity order.
+  /// Point and edge indices are local handles; their ordering is not a saved identity.
+  struct SplitConnectivity {
+    std::vector<InternalFace> internalFaces ;
+    std::vector<ParentFace> boundaryFaces ;
+    std::vector<ParentEdge> boundaryEdges ;
+    /// Point and edge tables are populated only when incidence is requested.
+    std::vector<SplitPoint> points ;
+    std::vector<SplitEdge> edges ;
+    std::vector<ChildVertexUse> childVertices ;
+    std::vector<ChildEdgeUse> childEdges ;
+  } ;
+
   /// Complete local subdivision, with every child boundary paired or assigned to its parent boundary.
   struct SplitResult {
     Shape shape ;

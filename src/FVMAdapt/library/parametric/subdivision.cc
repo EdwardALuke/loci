@@ -287,13 +287,18 @@ namespace FVMAdapt {
     return tensorChildren(shape,TensorGrid(shape,request)) ;
   }
 
-  /// Construct tensor-product children with their face and edge correspondence.
-  SplitResult split(Shape shape, const TensorSplit &request) {
-    const TensorGrid grid(shape,request) ;
+  /// Connect tensor children by interval counts and child indices.
+  SplitConnectivity detail::tensorConnectivity(Shape shape, const TensorSplit &request, bool includeIncidence) {
     const ReferenceElement &element = referenceElement(shape) ;
     const unsigned dimension = element.dimension ;
-    const auto &count = grid.count ;
-    const std::size_t childCount = grid.childCount ;
+    std::array<std::size_t,3> count = {{1,1,1}} ;
+    std::size_t childCount = 1 ;
+    for(unsigned d = 0; d < dimension; ++d) {
+      count[d] = checkedSum(request.cuts[d].size(),1) ;
+      childCount = checkedProduct(childCount,count[d]) ;
+    }
+    if(childCount > std::numeric_limits<unsigned>::max())
+      throw std::invalid_argument("subdivision has too many children") ;
 
     std::array<BoundaryDirection,6> directions ;
     std::array<std::array<unsigned,2>,3> axisBoundaries = {} ;
@@ -312,11 +317,11 @@ namespace FVMAdapt {
     for(unsigned e = 0; e < element.edgeCount; ++e)
       edgeCount = checkedSum(edgeCount,count[edgeAxis(element,e)]) ;
 
-    SplitResult result ; result.shape = shape ;
-    checkCapacity(result.children,childCount) ; checkCapacity(result.internalFaces,internalCount) ;
-    checkCapacity(result.boundaryPieces,boundaryCount) ; checkCapacity(result.edgePieces,edgeCount) ;
-    result.children = tensorChildren(shape,grid) ; result.internalFaces.reserve(internalCount) ;
-    result.boundaryPieces.reserve(boundaryCount) ; result.edgePieces.reserve(edgeCount) ;
+    SplitConnectivity result ;
+    checkCapacity(result.internalFaces,internalCount) ;
+    checkCapacity(result.boundaryFaces,boundaryCount) ; checkCapacity(result.boundaryEdges,edgeCount) ;
+    result.internalFaces.reserve(internalCount) ;
+    result.boundaryFaces.reserve(boundaryCount) ; result.boundaryEdges.reserve(edgeCount) ;
     const std::array<std::size_t,3> stride = {{1,count[0],checkedProduct(count[0],count[1])}} ;
 
     for(std::size_t k = 0; k < count[2]; ++k)
@@ -324,8 +329,6 @@ namespace FVMAdapt {
         for(std::size_t i = 0; i < count[0]; ++i) {
           const std::array<std::size_t,3> index = {{i,j,k}} ;
           const unsigned child = unsigned(i+count[0]*(j+count[1]*k)) ;
-          const Child &current = result.children[child] ;
-
           for(unsigned b = 0; b < element.boundaryCount; ++b) {
             const unsigned axis = directions[b].axis, side = directions[b].side ;
             if(side == 0 && index[axis] != 0) continue ;
@@ -334,34 +337,31 @@ namespace FVMAdapt {
               const FaceUse second = {unsigned(child+stride[axis]),axisBoundaries[axis][0]} ;
               result.internalFaces.push_back({first,second,orientations[axis]}) ;
             } else {
-              BoundaryPiece piece ; piece.face = {child,b} ; piece.boundary = b ;
-              const Boundary &face = element.boundaries[b] ;
-              piece.vertices.reserve(face.vertexCount) ;
-              for(unsigned v = 0; v < face.vertexCount; ++v) {
-                const ReferencePoint point = current.placement.apply(referenceVertex(shape,face.vertices[v])) ;
-                piece.vertices.push_back(boundaryCoordinates(shape,b,point)) ;
-              }
-              result.boundaryPieces.push_back(std::move(piece)) ;
+              result.boundaryFaces.push_back({{child,b},b}) ;
             }
           }
 
           for(unsigned e = 0; e < element.edgeCount; ++e) {
             const unsigned axis = edgeAxis(element,e) ;
-            const ReferencePoint first = referenceVertex(shape,element.edges[e][0]) ;
+            const Point &first = element.vertices[element.edges[e][0]] ;
             bool onParentEdge = true ;
             for(unsigned d = 0; d < dimension; ++d) {
               if(d == axis) continue ;
-              if((first[d] == Fraction(0) && index[d] != 0) ||
-                 (first[d] == Fraction(1) && index[d]+1 != count[d])) onParentEdge = false ;
+              if((first[d] == 0 && index[d] != 0) ||
+                 (first[d] == 1 && index[d]+1 != count[d])) onParentEdge = false ;
             }
-            if(!onParentEdge) continue ;
-            const ReferencePoint second = referenceVertex(shape,element.edges[e][1]) ;
-            const ReferencePoint a = current.placement.apply(first), b = current.placement.apply(second) ;
-            const Fraction direction = second[axis]-first[axis] ;
-            result.edgePieces.push_back({child,e,e,{{(a[axis]-first[axis])/direction,
-                                                    (b[axis]-first[axis])/direction}}}) ;
+            if(onParentEdge) result.boundaryEdges.push_back({child,e,e}) ;
           }
         }
+    if(includeIncidence) completeTensorIncidence(shape,request,result) ;
+    return result ;
+  }
+
+  /// Construct tensor-product children with their face and edge correspondence.
+  SplitResult split(Shape shape, const TensorSplit &request) {
+    SplitResult result ; result.shape = shape ;
+    result.children = detail::splitChildren(shape,request) ;
+    detail::completeSubdivision(result,detail::tensorConnectivity(shape,request)) ;
     return result ;
   }
 

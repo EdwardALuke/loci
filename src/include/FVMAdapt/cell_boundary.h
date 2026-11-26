@@ -29,6 +29,9 @@
 namespace Loci {
 namespace FVMAdapt {
 
+  /// Neighbor contacts that require a bounded difference in refinement depth.
+  enum class NeighborGrading { faces, edges, vertices } ;
+
   /// Original topology and a subdivision built through validated local split operations.
   struct CellPartition {
     CellTopology topology ;
@@ -80,6 +83,48 @@ namespace FVMAdapt {
     std::vector<CellFace> faces ;
     std::vector<LeafBoundary> leaves ;
   } ;
+
+  /// A leaf's interval on one original edge, including point-only contacts.
+  struct CellEdgeContact {
+    unsigned edge, leaf ;
+    Fraction lower, upper ;
+  } ;
+
+  /// Local neighbor groups and original-boundary contacts in history().leafIds() order.
+  struct CellConnections {
+    std::vector<std::vector<unsigned>> neighbors ;
+    std::vector<CellEdgeContact> edges ;
+    std::vector<std::array<unsigned,2>> vertices ; ///< [original vertex, leaf].
+  } ;
+
+  /// Derive local grading and boundary contacts together from accepted split incidence.
+  CellConnections cellConnections(const CellTopology &, const AffineSubdivision &,
+                                  NeighborGrading, BoundaryLimits) ;
+
+  /// Original-edge intervals and optional original-vertex contacts; neighbors remains empty.
+  CellConnections cellBoundaryContacts(const CellTopology &, const AffineSubdivision &,
+                                       bool includeVertices, BoundaryLimits) ;
+
+  /// Incident leaf groups for local grading, indexed in history().leafIds() order.
+  /// Includes hanging contacts and checks the module's signed-int node coordinates.
+  std::vector<std::vector<unsigned>> cellContacts(const CellTopology &, const AffineSubdivision &,
+                                                NeighborGrading, BoundaryLimits) ;
+
+  /// Active leaf faces on an original boundary, in its shared orientation.
+  /// FaceUse::child indexes history().leafIds(), not retained tree-node IDs.
+  std::vector<BoundaryUse> boundaryCover(const CellTopology &, const AffineSubdivision &, unsigned boundary) ;
+
+  /// Match disjoint covers from accepted subdivisions, using their common face coordinates.
+  /// Identical pieces match directly; different divisions use exact reconciliation.
+  /// The caller supplies validated covers of the same region.
+  std::vector<BoundaryMatch> matchBoundaryCovers(Shape, const std::vector<BoundaryUse> &,
+      const std::vector<BoundaryUse> &, std::size_t maxPieces) ;
+
+  /// Interior faces, ordered by the accepted subdivision and outward from their first side.
+  /// Agreed boundary keys add hanging nodes without changing face numbers or loop starts.
+  /// Limits count interior faces, their emitted vertices, and distinct indexed points.
+  std::vector<CellFace> assembleInteriorFaces(const CellTopology &, const AffineSubdivision &,
+      const std::vector<VertexKey> &boundaryNodes, BoundaryLimits limits) ;
 
   /// Reconcile triangle, quad, tet, pyramid, prism and hex subdivisions, including all incident edge points.
   /// Shared entity IDs/connectivity and opposite face orientations must agree. Geometry compatibility

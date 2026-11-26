@@ -66,30 +66,6 @@ namespace FVMAdapt {
       return result ;
     }
 
-    /// Express leaf sides on an original face in the face's shared coordinates.
-    std::vector<BoundaryUse> faceCover(const CellTopology &topology, const AffineSubdivision &history, unsigned face) {
-      const Shape frame = referenceElement(topology.shape()).boundaries[face].shape ;
-      std::vector<BoundaryUse> result ; unsigned index = 0 ;
-      for(auto id: history.history().leafIds()) {
-        const auto &child = history.node(id).cell ; const auto &element = referenceElement(child.shape) ;
-        for(unsigned b = 0; b < element.boundaryCount; ++b) {
-          const auto &side = element.boundaries[b] ; std::vector<ReferencePoint> points ;
-          for(unsigned v = 0; v < side.vertexCount; ++v)
-            points.push_back(child.placement.apply(referenceVertex(child.shape,side.vertices[v]))) ;
-          if(!std::all_of(points.begin(),points.end(),[&](const ReferencePoint &q) { return onBoundary(topology.shape(),face,q) ; })) continue ;
-          for(auto &q: points) q = orientReferencePoint(frame,topology.faceOrientation(face),boundaryCoordinates(topology.shape(),face,q)) ;
-          Placement placement ; placement.origin = points.front() ;
-          for(unsigned d = 0; d < 3; ++d) {
-            placement.columns[0][d] = points[1][d]-points[0][d] ;
-            placement.columns[1][d] = points.back()[d]-points[0][d] ; placement.columns[2][d] = 0 ;
-          }
-          result.push_back({{index,b},side.shape,placement}) ;
-        }
-        ++index ;
-      }
-      return result ;
-    }
-
     /// Identify a shared-face point in the original cell topology.
     VertexKey faceKey(const CellTopology &topology, unsigned face, const ReferencePoint &canonical) {
       const Shape shape = referenceElement(topology.shape()).boundaries[face].shape ;
@@ -97,110 +73,204 @@ namespace FVMAdapt {
       return topology.vertexKey(boundaryReferencePoint(topology.shape(),face,local)) ;
     }
 
-    /// A leaf touching an original face at a vertex or along an edge.
-    struct LeafContact { int leaf ; std::vector<VertexKey> nodes ; } ;
+    /// Canonical identities and coordinates of points on one original face.
+    class FacePoints {
+      using Node = std::map<ReferencePoint,VertexKey>::value_type ;
+      const CellTopology &topology_ ;
+      unsigned face_ ;
+      Shape shape_ ;
+      unsigned orientation_ ;
+      std::map<ReferencePoint,VertexKey> points_ ;
 
-    /// Find leaves that exceed the allowed depth difference across the selected contacts.
-    std::vector<int> gradeFaces(const std::vector<ParametricFace> &faces, const std::vector<int> &depths,
-                                unsigned difference, NeighborGrading grading, const std::vector<LeafContact> &contacts = {}) {
-      std::set<int> required ;
-      const auto grade = [&](const std::set<int> &cells) {
-        int maximum = 0 ; for(int cell: cells) maximum = std::max(maximum,depths.at(cell)) ;
-        for(int cell: cells) if(unsigned(maximum-depths.at(cell)) > difference) required.insert(cell) ;
-      } ;
-      std::map<VertexKey,std::set<int>> vertices ;
-      std::map<std::pair<VertexKey,VertexKey>,std::set<int>> edges ;
-      for(const auto &face: faces) {
-        // Parallel node records require signed-int numerators and denominators.
-        for(const auto &vertex: face.vertices) for(const auto &coordinate: vertex.point) {
-          checkedExactInteger<int>(coordinate.numerator()) ;
-          checkedExactInteger<int>(coordinate.denominator()) ;
+    public:
+      FacePoints(const CellTopology &topology, unsigned face)
+        : topology_(topology), face_(face),
+          shape_(referenceElement(topology.shape()).boundaries[face].shape),
+          orientation_(topology.faceOrientation(face)) {}
+
+      /// Classify each reconciled point once in the shared face coordinates.
+      void add(const std::vector<ReferencePoint> &vertices) {
+        for(const auto &point : vertices)
+          if(points_.find(point) == points_.end())
+            points_.emplace(point,faceKey(topology_,face_,point)) ;
+      }
+
+      /// Validate supplied keys, including valid root points outside this face.
+      void addBoundaryNodes(const std::vector<VertexKey> &keys) {
+        const std::set<VertexKey> unique(keys.begin(),keys.end()) ;
+        for(const auto &key : unique) {
+          ReferencePoint point ;
+          if(!topology_.locateVertex(key,point))
+            throw std::invalid_argument("supplied boundary node is absent from parametric root") ;
+          if(onBoundary(topology_.shape(),face_,point)) {
+            const auto local = boundaryCoordinates(topology_.shape(),face_,point) ;
+            points_.emplace(orientReferencePoint(shape_,orientation_,local),key) ;
+          }
         }
-        std::set<int> cells{face.left} ; if(face.right >= 0) cells.insert(face.right) ; grade(cells) ;
-        for(std::size_t v = 0; v < face.vertices.size(); ++v) {
-          if(grading == NeighborGrading::vertices) vertices[face.vertices[v]].insert(cells.begin(),cells.end()) ;
-          if(grading == NeighborGrading::edges)
-            edges[std::minmax(face.vertices[v],face.vertices[(v+1)%face.vertices.size()])].insert(cells.begin(),cells.end()) ;
+      }
+
+      /// Insert points on polygon edges without changing its starting vertex or direction.
+      std::vector<VertexKey> completeLoop(const std::vector<ReferencePoint> &vertices, bool reversed) const {
+        const auto point = [&](std::size_t i) -> const ReferencePoint & {
+          return vertices[reversed ? vertices.size()-1-i : i] ;
+        } ;
+        std::vector<VertexKey> result ;
+        for(std::size_t edge = 0; edge < vertices.size(); ++edge) {
+          const auto &first = point(edge), &second = point((edge+1)%vertices.size()) ;
+          const unsigned axis = first[0] == second[0] ? 1 : 0 ;
+          if(first[axis] == second[axis])
+            throw std::logic_error("zero-length parametric polygon edge") ;
+          const detail::Exact dx = detail::exact(second[0])-detail::exact(first[0]) ;
+          const detail::Exact dy = detail::exact(second[1])-detail::exact(first[1]) ;
+          std::vector<const Node *> interior ;
+          for(const auto &node : points_) {
+            const auto &p = node.first ;
+            if(p == first || p == second ||
+               p[0] < std::min(first[0],second[0]) || p[0] > std::max(first[0],second[0]) ||
+               p[1] < std::min(first[1],second[1]) || p[1] > std::max(first[1],second[1])) continue ;
+            if(dx*(detail::exact(p[1])-detail::exact(first[1])) ==
+               dy*(detail::exact(p[0])-detail::exact(first[0]))) interior.push_back(&node) ;
+          }
+          const bool increasing = first[axis] < second[axis] ;
+          std::sort(interior.begin(),interior.end(),[&](const Node *a, const Node *b) {
+            return increasing ? a->first[axis] < b->first[axis] : b->first[axis] < a->first[axis] ;
+          }) ;
+          result.push_back(points_.at(first)) ;
+          for(const auto *node : interior) result.push_back(node->second) ;
+          if(result.size() > meshLimits.vertices)
+            throw std::length_error("parametric polygon vertex limit exceeded") ;
         }
+        return result ;
       }
-      for(const auto &contact: contacts) {
-        if(grading == NeighborGrading::vertices)
-          for(const auto &key: contact.nodes) vertices[key].insert(contact.leaf) ;
-        if(grading == NeighborGrading::edges && contact.nodes.size() > 1)
-          for(std::size_t v = 0; v < contact.nodes.size(); ++v)
-            edges[std::minmax(contact.nodes[v],contact.nodes[(v+1)%contact.nodes.size()])].insert(contact.leaf) ;
-      }
-      for(const auto &entry: vertices) grade(entry.second) ;
-      for(const auto &entry: edges) grade(entry.second) ;
-      return {required.begin(),required.end()} ;
-    }
+    } ;
 
-    /// Locate shared node keys in the original cell's reference coordinates.
-    std::map<ReferencePoint,VertexKey> referenceNodes(const CellTopology &topology, const std::vector<VertexKey> &nodes) {
-      std::map<ReferencePoint,VertexKey> points ;
-      for(const auto &key: nodes) {
-        ReferencePoint point ;
-        if(!topology.locateVertex(key,point)) throw std::invalid_argument("supplied boundary node is absent from parametric root") ;
-        points.emplace(point,key) ;
-      }
-      return points ;
-    }
+    /// A leaf touching the shared face only at a vertex or along an edge.
+    struct FaceContact { int leaf ; std::vector<ReferencePoint> points ; } ;
 
-    // A remote refinement point belongs on every emitted polygon edge that contains it.
-    void insertNodes(std::vector<VertexKey> &loop, const CellTopology &topology,
-                     const std::map<ReferencePoint,VertexKey> &points) {
-      if(points.empty()) return ;
-      std::vector<VertexKey> result ;
-      for(std::size_t e = 0; e < loop.size(); ++e) {
-        ReferencePoint first, second ;
-        if(!topology.locateVertex(loop[e],first) ||
-           !topology.locateVertex(loop[(e+1)%loop.size()],second))
-          throw std::logic_error("emitted vertex is absent from parametric root") ;
-        unsigned axis = 0 ; while(axis < 3 && first[axis] == second[axis]) ++axis ;
-        if(axis == 3) throw std::logic_error("zero-length parametric polygon edge") ;
-        std::map<detail::Exact,VertexKey> interior ;
-        for(const auto &entry : points) {
-          const auto &point = entry.first ;
-          bool outside = false ;
-          for(unsigned d = 0; d < 3; ++d)
-            if(point[d] < std::min(first[d],second[d]) || point[d] > std::max(first[d],second[d])) { outside = true ; break ; }
-          if(outside) continue ;
-          const detail::Exact t = (detail::exact(point[axis])-detail::exact(first[axis])) /
-                                  (detail::exact(second[axis])-detail::exact(first[axis])) ;
-          if(t <= 0 || t >= 1) continue ;
-          bool on = true ;
-          for(unsigned d = 0; d < 3; ++d)
-            if(detail::exact(point[d]) != detail::exact(first[d])+t*(detail::exact(second[d])-detail::exact(first[d]))) {
-              on = false ; break ;
-            }
-          if(on) interior.emplace(t,entry.second) ;
-        }
-        result.push_back(loop[e]) ;
-        for(const auto &entry : interior) result.push_back(entry.second) ;
-        if(result.size() > meshLimits.vertices) throw std::length_error("parametric polygon vertex limit exceeded") ;
-      }
-      loop.swap(result) ;
-    }
+    /// Collect contacts not represented by positive-area faces, in shared face coordinates.
+    std::vector<FaceContact> faceContacts(const CellTopology &topology, const AffineSubdivision &history,
+        unsigned boundary, const std::vector<BoundaryUse> &cover, int offset) {
+      // Native tensor children touching an original face always have a face on it.
+      if(topology.shape() == Shape::hex) return {} ;
 
-    /// Collect leaf vertices and edges touching an original face.
-    std::vector<LeafContact> faceContacts(EntityId face, const CellTopology &topology,
-        const AffineSubdivision &history, int offset) {
-      std::vector<LeafContact> contacts ; const auto local = faceIndex(topology,face) ;
-      for(auto id: history.history().leafIds()) {
+      const auto leaves = history.history().leafIds() ; const auto numbers = leafNumbers(history) ;
+      std::set<TreeNodeId> covered ;
+      for(const auto &use : cover) covered.insert(leaves.at(use.face.child)) ;
+      const auto shape = referenceElement(topology.shape()).boundaries[boundary].shape ;
+      const auto orientation = topology.faceOrientation(boundary) ;
+      std::vector<FaceContact> contacts ; std::vector<TreeNodeId> pending{0} ;
+      while(!pending.empty()) {
+        const auto id = pending.back() ; pending.pop_back() ;
+        if(covered.count(id)) continue ;
         const auto &child = history.node(id).cell ; const auto &element = referenceElement(child.shape) ;
-        std::vector<VertexKey> keys ; std::vector<bool> onFace ;
+        std::vector<ReferencePoint> points(element.vertexCount) ; std::vector<bool> onFace(element.vertexCount) ;
+        bool touches = false ;
         for(unsigned v = 0; v < element.vertexCount; ++v) {
-          const auto point = child.placement.apply(referenceVertex(child.shape,v)) ;
-          keys.push_back(topology.vertexKey(point)) ; onFace.push_back(onBoundary(topology.shape(),local,point)) ;
-          if(onFace.back()) contacts.push_back({offset,{keys.back()}}) ;
+          points[v] = child.placement.apply(referenceVertex(child.shape,v)) ;
+          onFace[v] = onBoundary(topology.shape(),boundary,points[v]) ;
+          touches = touches || onFace[v] ;
+        }
+        if(!touches) continue ;
+        const auto children = history.history().children(id) ;
+        if(!children.empty()) {
+          for(auto next : children) pending.push_back(next) ;
+          continue ;
+        }
+        const int leaf = offset+numbers.at(id) ;
+        for(unsigned v = 0; v < element.vertexCount; ++v) if(onFace[v]) {
+          points[v] = orientReferencePoint(shape,orientation,boundaryCoordinates(topology.shape(),boundary,points[v])) ;
+          contacts.push_back({leaf,{points[v]}}) ;
         }
         for(unsigned e = 0; e < element.edgeCount; ++e) {
           const auto a = element.edges[e][0], b = element.edges[e][1] ;
-          if(onFace[a] && onFace[b]) contacts.push_back({offset,{keys[a],keys[b]}}) ;
+          if(onFace[a] && onFace[b]) contacts.push_back({leaf,{points[a],points[b]}}) ;
         }
-        ++offset ;
       }
       return contacts ;
+    }
+
+    /// Match neighboring accepted covers in their shared face coordinates.
+    std::vector<BoundaryMatch> sharedFaceMatches(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
+        const CellTopology &right, const AffineSubdivision &rh,
+        std::vector<BoundaryUse> &first, std::vector<BoundaryUse> &second) {
+      const auto lf = faceIndex(left,face), rf = faceIndex(right,face) ;
+      const auto &boundary = referenceElement(left.shape()).boundaries[lf] ;
+      if(faceVertices(left,lf) != faceVertices(right,rf) ||
+         (left.faceOrientation(lf) < boundary.vertexCount) == (right.faceOrientation(rf) < boundary.vertexCount))
+        throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
+      first = boundaryCover(left,lh,lf) ; second = boundaryCover(right,rh,rf) ;
+      return matchBoundaryCovers(boundary.shape,first,second,meshLimits.faces) ;
+    }
+
+    /// Require shared coordinates to fit the module's signed-int node records.
+    void checkFacePoint(const ReferencePoint &point) {
+      for(const auto &coordinate : point) {
+        checkedExactInteger<int>(coordinate.numerator()) ;
+        checkedExactInteger<int>(coordinate.denominator()) ;
+      }
+    }
+
+    /// Grade matched face, edge and vertex contacts without constructing output polygons.
+    std::vector<int> gradeFaceContacts(const std::vector<BoundaryMatch> &matches,
+        const std::vector<FaceContact> &contacts, const std::vector<int> &depths,
+        int offset, unsigned difference, NeighborGrading grading) {
+      std::set<int> required ;
+      const auto grade = [&](const std::set<int> &cells) {
+        int maximum = 0 ; for(int cell : cells) maximum = std::max(maximum,depths.at(cell)) ;
+        for(int cell : cells) if(unsigned(maximum-depths.at(cell)) > difference) required.insert(cell) ;
+      } ;
+      using Cells = std::set<int> ;
+      using Segment = std::pair<ReferencePoint,ReferencePoint> ;
+      std::map<ReferencePoint,Cells> points ; std::map<Segment,Cells> segments ;
+      const auto addPoint = [&](const ReferencePoint &point, const Cells &cells) {
+        auto inserted = points.emplace(point,Cells{}) ;
+        if(inserted.second) checkFacePoint(point) ;
+        inserted.first->second.insert(cells.begin(),cells.end()) ;
+      } ;
+      const auto addSegment = [&](const ReferencePoint &first, const ReferencePoint &second, const Cells &cells) {
+        auto &owners = segments[std::minmax(first,second)] ; owners.insert(cells.begin(),cells.end()) ;
+      } ;
+      for(const auto &match : matches) {
+        const Cells cells{int(match.first.face.child),offset+int(match.second.face.child)} ; grade(cells) ;
+        for(unsigned v = 0; v < match.vertices.size(); ++v) {
+          const auto &point = match.vertices[v] ;
+          if(grading == NeighborGrading::faces) checkFacePoint(point) ;
+          else {
+            addPoint(point,cells) ;
+            addSegment(point,match.vertices[(v+1)%match.vertices.size()],cells) ;
+          }
+        }
+      }
+      if(grading == NeighborGrading::faces) return {required.begin(),required.end()} ;
+      for(const auto &contact : contacts) {
+        const Cells cells{contact.leaf} ;
+        for(const auto &point : contact.points) addPoint(point,cells) ;
+        if(contact.points.size() == 2) addSegment(contact.points[0],contact.points[1],cells) ;
+      }
+
+      // Split contact segments at observed points; polygon loops and global node keys are unnecessary.
+      std::map<Segment,Cells> edges ;
+      for(const auto &segment : segments) {
+        const auto &first = segment.first.first, &last = segment.first.second ;
+        const auto dx = detail::exact(last[0])-detail::exact(first[0]) ;
+        const auto dy = detail::exact(last[1])-detail::exact(first[1]) ;
+        const ReferencePoint *previous = nullptr ;
+        for(auto point = points.lower_bound(first); point != points.end() && point->first[0] <= last[0]; ++point) {
+          const auto &p = point->first ;
+          if(p[1] < std::min(first[1],last[1]) || p[1] > std::max(first[1],last[1])) continue ;
+          if(dx != 0 && dy != 0 && dx*(detail::exact(p[1])-detail::exact(first[1])) !=
+                                  dy*(detail::exact(p[0])-detail::exact(first[0]))) continue ;
+          if(grading == NeighborGrading::vertices)
+            point->second.insert(segment.second.begin(),segment.second.end()) ;
+          else if(previous) {
+            auto &owners = edges[{*previous,p}] ; owners.insert(segment.second.begin(),segment.second.end()) ;
+          }
+          previous = &p ;
+        }
+      }
+      if(grading == NeighborGrading::vertices) for(const auto &point : points) grade(point.second) ;
+      else for(const auto &edge : edges) grade(edge.second) ;
+      return {required.begin(),required.end()} ;
     }
 
     // Express a root-coordinate face piece in the leaf face's own coordinates.
@@ -249,6 +319,34 @@ namespace FVMAdapt {
         const auto axes=directions && !p.second.directions ? 7:p.second.directions ;
         out.push_back({int(root),p.first.first,p.first.second,axes}) ;
       }
+      return out ;
+    }
+
+    /// Reuse matched shared-face pieces to identify divided leaf faces and axes.
+    std::vector<FaceBalanceRequest> dividedFaceRequests(const CellTopology &left, const AffineSubdivision &lh,
+        const CellTopology &right, const AffineSubdivision &rh, const std::vector<BoundaryMatch> &matches, bool directions) {
+      DividedFaces a,b ;
+      for(const auto &m : matches) {
+        ++a[{m.first.face.child,m.first.face.boundary}].count ;
+        ++b[{m.second.face.child,m.second.face.boundary}].count ;
+      }
+      if(directions) {
+        const auto ll = lh.history().leafIds(), rl = rh.history().leafIds() ;
+        const auto collect = [&](DividedFaces &parts, const BoundaryUse &side, Shape shape,
+                                 const std::vector<ReferencePoint> &points) {
+          auto &part = parts.at({side.face.child,side.face.boundary}) ;
+          if(part.count <= 1 || (shape != Shape::hex && shape != Shape::prism)) return ;
+          std::vector<ReferencePoint> local ; for(const auto &p : points) local.push_back(side.coordinates(p)) ;
+          part.directions |= faceDirections(shape,side.face.boundary,local) ;
+        } ;
+        for(const auto &m : matches) {
+          collect(a,m.first,lh.node(ll.at(m.first.face.child)).cell.shape,m.vertices) ;
+          collect(b,m.second,rh.node(rl.at(m.second.face.child)).cell.shape,m.vertices) ;
+        }
+      }
+      auto out = dividedFaceRequests(left.id(),a,directions) ;
+      const auto other = dividedFaceRequests(right.id(),b,directions) ;
+      out.insert(out.end(),other.begin(),other.end()) ;
       return out ;
     }
   }
@@ -424,15 +522,40 @@ namespace FVMAdapt {
     return CellTopology(shape,EntityId(record[2]),{v,e},{e,f},{f,record.end()}) ;
   }
 
+  /// One accepted-connectivity traversal supplies all local grading inputs.
+  LocalCellQueries parametricLocalQueries(const CellTopology &topology, const AffineSubdivision &history,
+                                          unsigned difference, NeighborGrading grading) {
+    const auto contacts = cellConnections(topology,history,grading,meshLimits) ;
+    const auto depths = leafDepths(history) ;
+    LocalCellQueries result ; std::set<int> required ;
+    for(const auto &leaves : contacts.neighbors) {
+      int maximum = 0 ;
+      for(auto leaf : leaves) maximum = std::max(maximum,depths.at(leaf)) ;
+      for(auto leaf : leaves)
+        if(unsigned(maximum-depths.at(leaf)) > difference) required.insert(int(leaf)) ;
+    }
+    result.requests.assign(required.begin(),required.end()) ;
+    for(const auto &edge : contacts.edges)
+      result.edges.push_back({int(topology.edgeId(edge.edge)),int(topology.id()),int(edge.leaf),depths.at(edge.leaf),
+        checkedExactInteger<int>(edge.lower.numerator()),checkedExactInteger<int>(edge.lower.denominator()),
+        checkedExactInteger<int>(edge.upper.numerator()),checkedExactInteger<int>(edge.upper.denominator())}) ;
+    for(const auto &vertex : contacts.vertices)
+      result.vertices.push_back({{int(topology.vertexId(vertex[0])),int(vertex[1]),depths.at(vertex[1])}}) ;
+    return result ;
+  }
+
   /// Indices in history().leafIds() requiring a split within one original cell.
   std::vector<int> parametricLocalRequests(const CellTopology &topology, const AffineSubdivision &history,
       unsigned difference, NeighborGrading grading) {
-    const auto boundary = assembleBoundaries(topology,history,meshLimits) ;
-    const auto numbers = leafNumbers(history) ; std::vector<ParametricFace> faces ;
-    for(const auto &face: boundary.faces)
-      faces.push_back({face.vertices,numbers.at(face.sides[0].cell.leaf),
-        face.sides.size() == 2 ? numbers.at(face.sides[1].cell.leaf) : -1}) ;
-    return gradeFaces(faces,leafDepths(history),difference,grading) ;
+    const auto contacts = cellContacts(topology,history,grading,meshLimits) ;
+    const auto depths = leafDepths(history) ; std::set<int> required ;
+    for(const auto &leaves : contacts) {
+      int maximum = 0 ;
+      for(unsigned leaf : leaves) maximum = std::max(maximum,depths.at(leaf)) ;
+      for(unsigned leaf : leaves)
+        if(unsigned(maximum-depths.at(leaf)) > difference) required.insert(int(leaf)) ;
+    }
+    return {required.begin(),required.end()} ;
   }
 
   /// Active leaf faces covered by multiple neighboring pieces, locally or across an original face.
@@ -453,75 +576,46 @@ namespace FVMAdapt {
   /// Active leaf faces covered by multiple neighboring pieces, locally or across an original face.
   std::vector<FaceBalanceRequest> parametricDividedFaces(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
       const CellTopology &right, const AffineSubdivision &rh,bool directions) {
-    const auto lf=faceIndex(left,face), rf=faceIndex(right,face) ;
-    const auto matches=reconcileBoundary(referenceElement(left.shape()).boundaries[lf].shape,
-      faceCover(left,lh,lf),faceCover(right,rh,rf),meshLimits.faces) ;
-    DividedFaces a,b ;
-    for(const auto &m:matches) { ++a[{m.first.face.child,m.first.face.boundary}].count ; ++b[{m.second.face.child,m.second.face.boundary}].count ; }
-    if(directions) {
-      const auto ll=lh.leafIdsInCreationOrder(), rl=rh.leafIdsInCreationOrder() ;
-      const auto collect=[&](DividedFaces &parts,const BoundaryUse &side,Shape shape,const std::vector<ReferencePoint> &points) {
-        auto &part=parts.at({side.face.child,side.face.boundary}) ;
-        if(part.count<=1 || (shape!=Shape::hex && shape!=Shape::prism)) return ;
-        std::vector<ReferencePoint> local ; for(const auto &p:points) local.push_back(side.coordinates(p)) ;
-        part.directions|=faceDirections(shape,side.face.boundary,local) ;
-      } ;
-      for(const auto &m:matches) {
-        collect(a,m.first,lh.node(ll.at(m.first.face.child)).cell.shape,m.vertices) ;
-        collect(b,m.second,rh.node(rl.at(m.second.face.child)).cell.shape,m.vertices) ;
-      }
-    }
-    auto out=dividedFaceRequests(left.id(),a,directions) ; const auto other=dividedFaceRequests(right.id(),b,directions) ;
-    out.insert(out.end(),other.begin(),other.end()) ;
-    return out ;
+    std::vector<BoundaryUse> first,second ;
+    const auto matches = sharedFaceMatches(face,left,lh,right,rh,first,second) ;
+    return dividedFaceRequests(left,lh,right,rh,matches,directions) ;
   }
 
-  /// Leaf refinement requests (face == -1) for unequal levels across a shared face.
+  /// Grade accepted shared-face contacts and optionally report divided leaf faces.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
-      const CellTopology &right, const AffineSubdivision &rh, unsigned difference, NeighborGrading grading) {
-    auto faces = parametricFacePieces(face,left,lh,{},&right,&rh) ; auto depths = leafDepths(lh) ;
-    const auto other = leafDepths(rh) ; const int offset = depths.size() ; depths.insert(depths.end(),other.begin(),other.end()) ;
-    for(auto &piece: faces) piece.right += offset ;
-    std::vector<LeafContact> contacts ;
+      const CellTopology &right, const AffineSubdivision &rh, unsigned difference, NeighborGrading grading,
+      bool divisions, bool directions) {
+    std::vector<BoundaryUse> first,second ;
+    const auto matches = sharedFaceMatches(face,left,lh,right,rh,first,second) ;
+    auto depths = leafDepths(lh) ; const auto other = leafDepths(rh) ;
+    const auto maximum = std::size_t(std::numeric_limits<int>::max()) ;
+    if(other.size() > maximum || depths.size() > maximum-other.size())
+      throw std::length_error("too many shared-face leaves") ;
+    const int offset = depths.size() ; depths.insert(depths.end(),other.begin(),other.end()) ;
+    std::vector<FaceContact> contacts ;
     if(grading != NeighborGrading::faces) {
-      contacts = faceContacts(face,left,lh,0) ; const auto otherContacts = faceContacts(face,right,rh,offset) ;
+      contacts = faceContacts(left,lh,faceIndex(left,face),first,0) ;
+      const auto otherContacts = faceContacts(right,rh,faceIndex(right,face),second,offset) ;
       contacts.insert(contacts.end(),otherContacts.begin(),otherContacts.end()) ;
-      std::vector<VertexKey> points ;
-      for(const auto &piece: faces) points.insert(points.end(),piece.vertices.begin(),piece.vertices.end()) ;
-      for(const auto &contact: contacts) points.insert(points.end(),contact.nodes.begin(),contact.nodes.end()) ;
-      const auto coordinates = referenceNodes(left,points) ;
-      for(auto &piece: faces) insertNodes(piece.vertices,left,coordinates) ;
-      for(auto &contact: contacts) if(contact.nodes.size() == 2) insertNodes(contact.nodes,left,coordinates) ;
     }
     std::vector<FaceBalanceRequest> result ;
-    for(int leaf: gradeFaces(faces,depths,difference,grading,contacts))
+    for(int leaf : gradeFaceContacts(matches,contacts,depths,offset,difference,grading))
       result.push_back({int(leaf < offset ? left.id() : right.id()),leaf < offset ? leaf : leaf-offset,-1}) ;
+    if(divisions || directions) {
+      const auto divided = dividedFaceRequests(left,lh,right,rh,matches,directions) ;
+      result.insert(result.end(),divided.begin(),divided.end()) ;
+    }
     return result ;
   }
 
-  /// Rows [edge ID, cell ID, leaf index, depth, lower numerator/denominator, upper numerator/denominator].
+  /// Original-edge rows in leaf order, with canonical directed coordinates.
   ParametricTrace parametricEdgeTrace(const CellTopology &topology, const AffineSubdivision &history) {
-    const auto &element = referenceElement(topology.shape()) ; ParametricTrace result ; int index = 0 ;
-    for(auto id: history.history().leafIds()) {
-      const auto &child = history.node(id).cell ; std::vector<VertexKey> keys ;
-      for(unsigned v = 0; v < referenceElement(child.shape).vertexCount; ++v)
-        keys.push_back(topology.vertexKey(child.placement.apply(referenceVertex(child.shape,v)))) ;
-      for(unsigned edge = 0; edge < element.edgeCount; ++edge) {
-        const auto a = topology.vertexId(element.edges[edge][0]), b = topology.vertexId(element.edges[edge][1]) ;
-        const auto ends = std::minmax(a,b) ;
-        std::vector<Fraction> points ;
-        for(const auto &key: keys) {
-          if(key.kind == EntityKind::edge && key.entity == topology.edgeId(edge)) points.push_back(key.point[0]) ;
-          if(key.kind == EntityKind::vertex && (key.entity == ends.first || key.entity == ends.second)) points.push_back(key.entity == ends.first ? 0 : 1) ;
-        }
-        if(points.empty()) continue ;
-        const auto range = std::minmax_element(points.begin(),points.end()) ;
-        result.push_back({int(topology.edgeId(edge)),int(topology.id()),index,int(history.history().path(id).size()),
-          checkedExactInteger<int>(range.first->numerator()),checkedExactInteger<int>(range.first->denominator()),
-          checkedExactInteger<int>(range.second->numerator()),checkedExactInteger<int>(range.second->denominator())}) ;
-      }
-      ++index ;
-    }
+    const auto contacts = cellBoundaryContacts(topology,history,false,meshLimits) ;
+    const auto depths = leafDepths(history) ; ParametricTrace result ;
+    for(const auto &edge : contacts.edges)
+      result.push_back({int(topology.edgeId(edge.edge)),int(topology.id()),int(edge.leaf),depths.at(edge.leaf),
+        checkedExactInteger<int>(edge.lower.numerator()),checkedExactInteger<int>(edge.lower.denominator()),
+        checkedExactInteger<int>(edge.upper.numerator()),checkedExactInteger<int>(edge.upper.denominator())}) ;
     return result ;
   }
 
@@ -548,30 +642,22 @@ namespace FVMAdapt {
 
   /// Maximum touching leaf depth at each original vertex, in native vertex order.
   std::vector<int> parametricVertexDepths(const CellTopology &topology, const AffineSubdivision &history) {
-    std::vector<int> result(referenceElement(topology.shape()).vertexCount,0) ;
-    for(auto id: history.history().leafIds()) {
-      const auto &child = history.node(id).cell ; const int depth = history.history().path(id).size() ;
-      for(unsigned v = 0; v < referenceElement(child.shape).vertexCount; ++v) {
-        const auto key = topology.vertexKey(child.placement.apply(referenceVertex(child.shape,v))) ;
-        if(key.kind == EntityKind::vertex) for(unsigned i = 0; i < result.size(); ++i)
-          if(topology.vertexId(i) == key.entity) result[i] = std::max(result[i],depth) ;
-      }
-    }
+    const auto contacts = cellBoundaryContacts(topology,history,true,meshLimits) ;
+    const auto depths = leafDepths(history) ;
+    std::vector<int> result(topology.vertexCount(),0) ;
+    for(const auto &vertex : contacts.vertices)
+      result[vertex[0]] = std::max(result[vertex[0]],depths.at(vertex[1])) ;
     return result ;
   }
 
   /// Find leaves too coarse for the shared depths at original vertices.
   std::vector<int> parametricVertexRequests(const CellTopology &topology, const AffineSubdivision &history,
       const std::map<EntityId,int> &depths, unsigned difference) {
-    std::set<int> result ; int index = 0 ;
-    for(auto id: history.history().leafIds()) {
-      const auto &child = history.node(id).cell ; const int depth = history.history().path(id).size() ;
-      for(unsigned v = 0; v < referenceElement(child.shape).vertexCount; ++v) {
-        const auto key = topology.vertexKey(child.placement.apply(referenceVertex(child.shape,v))) ;
-        if(key.kind == EntityKind::vertex && depths.at(key.entity) > depth && unsigned(depths.at(key.entity)-depth) > difference)
-          result.insert(index) ;
-      }
-      ++index ;
+    const auto contacts = cellBoundaryContacts(topology,history,true,meshLimits) ;
+    const auto own = leafDepths(history) ; std::set<int> result ;
+    for(const auto &vertex : contacts.vertices) {
+      const int other = depths.at(topology.vertexId(vertex[0])), depth = own.at(vertex[1]) ;
+      if(other > depth && unsigned(other-depth) > difference) result.insert(int(vertex[1])) ;
     }
     return {result.begin(),result.end()} ;
   }
@@ -596,14 +682,11 @@ namespace FVMAdapt {
   /// Interior polygons; supply agreed original face and edge nodes.
   std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,
       const AffineSubdivision &history, const std::vector<VertexKey> &boundaryNodes) {
-    const auto assembled = assembleBoundaries(topology,history,meshLimits) ; const auto numbers = leafNumbers(history) ;
-    std::vector<ParametricFace> result ; const auto points = referenceNodes(topology,boundaryNodes) ;
-    for(const auto &face: assembled.faces) {
-      if(face.sides.size() != 2) continue ;
-      ParametricFace output{face.vertices,numbers.at(face.sides[0].cell.leaf),numbers.at(face.sides[1].cell.leaf)} ;
-      if(face.sides[0].reversed) std::reverse(output.vertices.begin(),output.vertices.end()) ;
-      insertNodes(output.vertices,topology,points) ; result.push_back(std::move(output)) ;
-    }
+    const auto faces = assembleInteriorFaces(topology,history,boundaryNodes,meshLimits) ;
+    const auto numbers = leafNumbers(history) ;
+    std::vector<ParametricFace> result ; result.reserve(faces.size()) ;
+    for(const auto &face : faces)
+      result.push_back({face.vertices,numbers.at(face.sides[0].cell.leaf),numbers.at(face.sides[1].cell.leaf)}) ;
     return result ;
   }
 
@@ -613,25 +696,23 @@ namespace FVMAdapt {
       const CellTopology *right, const AffineSubdivision *rh) {
     if((right == nullptr) != (rh == nullptr)) throw std::invalid_argument("parametric neighbor needs topology and history") ;
     const unsigned original = faceIndex(left,face) ; const auto &boundary = referenceElement(left.shape()).boundaries[original] ;
-    const auto first = faceCover(left,lh,original) ; std::vector<BoundaryUse> second ;
+    const auto first = boundaryCover(left,lh,original) ; std::vector<BoundaryUse> second ;
     if(right) {
       const unsigned other = faceIndex(*right,face) ;
       if(faceVertices(left,original) != faceVertices(*right,other) ||
          (left.faceOrientation(original) < boundary.vertexCount) == (right->faceOrientation(other) < boundary.vertexCount))
         throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
-      second = faceCover(*right,*rh,other) ;
+      second = boundaryCover(*right,*rh,other) ;
     }
-    const auto matches = reconcileBoundary(boundary.shape,first,right ? second : first,meshLimits.faces) ;
-    std::vector<ParametricFace> result ; auto points = edgeNodes ;
-    for(const auto &match: matches) {
-      ParametricFace output{{},int(match.first.face.child),right ? int(match.second.face.child) : -1} ;
-      for(const auto &point: match.vertices) output.vertices.push_back(faceKey(left,original,point)) ;
-      if(left.faceOrientation(original) >= boundary.vertexCount) std::reverse(output.vertices.begin(),output.vertices.end()) ;
-      points.insert(points.end(),output.vertices.begin(),output.vertices.end()) ; result.push_back(std::move(output)) ;
-    }
-    std::sort(points.begin(),points.end()) ; points.erase(std::unique(points.begin(),points.end()),points.end()) ;
-    const auto coordinates = referenceNodes(left,points) ;
-    for(auto &piece: result) insertNodes(piece.vertices,left,coordinates) ;
+    const auto matches = matchBoundaryCovers(boundary.shape,first,right ? second : first,meshLimits.faces) ;
+    FacePoints points(left,original) ;
+    for(const auto &match : matches) points.add(match.vertices) ;
+    points.addBoundaryNodes(edgeNodes) ;
+    const bool reversed = left.faceOrientation(original) >= boundary.vertexCount ;
+    std::vector<ParametricFace> result ; result.reserve(matches.size()) ;
+    for(const auto &match : matches)
+      result.push_back({points.completeLoop(match.vertices,reversed),
+                        int(match.first.face.child),right ? int(match.second.face.child) : -1}) ;
     std::sort(result.begin(),result.end(),[](const ParametricFace &a, const ParametricFace &b) { return a.vertices < b.vertices ; }) ;
     return result ;
   }

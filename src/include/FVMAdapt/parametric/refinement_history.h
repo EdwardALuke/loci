@@ -108,8 +108,24 @@ namespace FVMAdapt {
 
     const CellNode &node(TreeNodeId id) const { return nodes_.at(id) ; }
 
+    /// Reference shape from the accepted construction, without evaluating geometry.
+    Shape cellShape(TreeNodeId id) const ;
+
+    /// Shared physical map of a retained cell; remains valid after this history is destroyed.
+    std::shared_ptr<const GeometryMap> cellMap(TreeNodeId id) const {
+      return geometry_.map(node(id).map) ;
+    }
+
     /// Accepted affine placement; mapped children throw invalid_argument. The root is the identity.
     const Child &localCell(TreeNodeId id) const ;
+
+    /// Local face and edge indices of the selected native split.
+    /// includeIncidence also returns distinct points, edges and their child uses.
+    /// Empty for a leaf; mapped and planar splits throw invalid_argument.
+    SplitConnectivity connectivity(TreeNodeId parent, bool includeIncidence = false) const ;
+
+    /// Map a child face from connectivity(parent) into its parent boundary coordinates.
+    Placement boundaryPlacement(TreeNodeId parent, const ParentFace &face) const ;
 
     /// Selected children; empty when this node has no selected split.
     NodeRange children(TreeNodeId id) const ;

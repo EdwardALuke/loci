@@ -958,6 +958,13 @@ namespace FVMAdapt {
     return result ;
   }
 
+  /// Populate native patches without reconstructing face connectivity.
+  void parametricNativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
+      const AffineSubdivision &cell,const EntityId *originalFace) {
+    for(auto &face:faces) face.patch=FacePatch{} ;
+    nativeFacePatches(faces,topology,cell,originalFace) ;
+  }
+
   /// Sorted interior nodes of an original edge from its accepted intervals.
   std::vector<ParametricNodeKey> parametricEdgeNodes(EntityId edge,const ParametricTrace &trace) {
     std::set<Fraction> coordinates ;
@@ -1330,21 +1337,30 @@ namespace FVMAdapt {
     return {result.begin(),result.end()} ;
   }
 
-  /// Find neighbor-depth requests across an original shared face.
+  /// Find depth and optional divided-face requests across an original shared face.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face,const CellTopology &leftTopology,const ParametricCell &leftCell,
-      const CellTopology &rightTopology,const ParametricCell &rightCell,unsigned difference,NeighborGrading grading) {
+      const CellTopology &rightTopology,const ParametricCell &rightCell,unsigned difference,NeighborGrading grading,
+      bool divisions,bool directions) {
     if(leftCell.source() && rightCell.source()) return {} ;
     if(leftCell.source() || rightCell.source()) {
       auto left=leftCell,right=rightCell ;
       left.expand() ;
       right.expand() ;
-      return parametricFaceRequests(face,leftTopology,left,rightTopology,right,difference,grading) ;
+      return parametricFaceRequests(face,leftTopology,left,rightTopology,right,difference,grading,divisions,directions) ;
     }
-    if(mixedFace(leftCell,&rightCell))
-      return mixedFaceRequests(face,leftTopology,leftCell,rightTopology,rightCell,difference,grading) ;
+    const auto appendDivisions = [&](std::vector<FaceBalanceRequest> &requests) {
+      if(!divisions && !directions) return ;
+      const auto divided=parametricDividedFaces(face,leftTopology,leftCell,rightTopology,rightCell,directions) ;
+      requests.insert(requests.end(),divided.begin(),divided.end()) ;
+    } ;
+    if(mixedFace(leftCell,&rightCell)) {
+      auto result=mixedFaceRequests(face,leftTopology,leftCell,rightTopology,rightCell,difference,grading) ;
+      appendDivisions(result) ;
+      return result ;
+    }
     if(const auto *native=leftCell.native()) {
       require(rightCell.native(),"mixed native and center-based boundaries are unsupported") ;
-      return parametricFaceRequests(face,leftTopology,*native,rightTopology,*rightCell.native(),difference,grading) ;
+      return parametricFaceRequests(face,leftTopology,*native,rightTopology,*rightCell.native(),difference,grading,divisions,directions) ;
     }
     if(leftCell.hasCornerGeometry()) {
       require(rightCell.hasCornerGeometry(),"mixed corner and other split families are unsupported") ;
@@ -1363,6 +1379,7 @@ namespace FVMAdapt {
       std::vector<FaceBalanceRequest> result ;
       for(int leaf:leavesToRefine)
         result.push_back({int(leaf<rightOffset ? leftTopology.id():rightTopology.id()),leaf<rightOffset ? leaf:leaf-rightOffset,-1}) ;
+      appendDivisions(result) ;
       return result ;
     }
     require(rightCell.extruded(),"mixed native and center-based boundaries are unsupported") ;
@@ -1385,6 +1402,7 @@ namespace FVMAdapt {
     std::vector<FaceBalanceRequest> result ;
     for(int leaf:leavesToRefine)
       result.push_back({int(leaf<rightOffset ? leftTopology.id():rightTopology.id()),leaf<rightOffset ? leaf:leaf-rightOffset,-1}) ;
+    appendDivisions(result) ;
     return result ;
   }
 

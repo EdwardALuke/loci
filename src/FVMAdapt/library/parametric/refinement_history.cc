@@ -172,6 +172,18 @@ namespace FVMAdapt {
       },operation) ;
     }
 
+    /// Tensor index connections apply when accepted children keep the parent's axes.
+    bool nativeTensorAxes(Shape shape, const std::vector<Child> &children) {
+      const unsigned dimension = referenceElement(shape).dimension ;
+      for(const auto &child : children)
+        for(unsigned axis = 0; axis < dimension; ++axis)
+          for(unsigned d = 0; d < 3; ++d) {
+            const auto &value = child.placement.columns[axis][d] ;
+            if(axis == d ? value <= 0 : value != 0) return false ;
+          }
+      return true ;
+    }
+
     /// Grow a retained array geometrically within its configured limit.
     template<class T> void reserveGrowth(std::vector<T> &values, std::size_t needed, std::size_t limit) {
       if(values.capacity() >= needed) return ;
@@ -299,6 +311,16 @@ namespace FVMAdapt {
     owners_.push_back(noTreeNode) ; firstSplit_.push_back(noTreeNode) ;
   }
 
+  /// Read a retained cell's shape from its accepted construction.
+  Shape RefinementHistory::cellShape(TreeNodeId id) const {
+    const CellNode &cell = node(id) ;
+    if(id == 0) return rootCell_.shape ;
+    const auto &construction = *splits_.at(owners_.at(id)).construction ;
+    if(construction.vertexVolume) return Shape::hex ;
+    if(construction.planar) return Shape::quad ;
+    return construction.children.at(cell.ordinal).shape ;
+  }
+
   /// Return the accepted affine placement of a node within its parent.
   const Child &RefinementHistory::localCell(TreeNodeId id) const {
     const CellNode &cell = node(id) ;
@@ -306,6 +328,32 @@ namespace FVMAdapt {
                    splits_.at(owners_.at(id)).construction->planar))
       throw std::invalid_argument("mapped cell has no affine placement") ;
     return id == 0 ? rootCell_ : splits_.at(owners_.at(id)).construction->children.at(cell.ordinal) ;
+  }
+
+  /// Derive one native split's connections without copying its accepted placements.
+  SplitConnectivity RefinementHistory::connectivity(TreeNodeId parent, bool includeIncidence) const {
+    const CellNode &cell = node(parent) ;
+    if(cell.isLeaf()) return {} ;
+    const auto &split = splits_.at(cell.activeSplit) ;
+    if(!split.operation) throw std::invalid_argument("mapped split has no native connectivity") ;
+    const auto &construction = *split.construction ;
+    if(const auto *tensor = std::get_if<TensorSplit>(&*split.operation))
+      if(nativeTensorAxes(construction.parentShape,construction.children))
+        return detail::tensorConnectivity(construction.parentShape,*tensor,includeIncidence) ;
+
+    SplitConnectivity result ;
+    detail::completeSubdivision(construction.parentShape,construction.children,result,includeIncidence) ;
+    return result ;
+  }
+
+  /// Derive only the requested face map from accepted child geometry.
+  Placement RefinementHistory::boundaryPlacement(TreeNodeId parent, const ParentFace &face) const {
+    const auto &cell = node(parent) ;
+    if(cell.isLeaf() || !splits_.at(cell.activeSplit).operation)
+      throw std::invalid_argument("cell has no native split") ;
+    const auto &construction = *splits_[cell.activeSplit].construction ;
+    return detail::boundaryPlacement(construction.parentShape,construction.children.at(face.face.child),
+                                     face.face.boundary,face.boundary) ;
   }
 
   /// Find a retained construction belonging to the supplied parent.
@@ -588,7 +636,7 @@ namespace FVMAdapt {
   std::size_t HistoryEdit::preflight(TreeNodeId parent, const SplitOperation &request) const {
     checkFamily(parent) ;
     ExactBudget budget(history_.limits_.exact) ;
-    const auto count = requestCount(history_.geometry_.map(history_.node(parent).map)->shape(),request,budget) ;
+    const auto count = requestCount(history_.cellShape(parent),request,budget) ;
     if(count == 1) return count ;
     if(history_.path(parent).size() >= history_.limits_.maxDepth)
       throw std::length_error("refinement exceeds its depth limit") ;
@@ -603,7 +651,7 @@ namespace FVMAdapt {
   CellChange HistoryEdit::refine(TreeNodeId leaf, const SplitOperation &request) {
     if(!history_.node(leaf).isLeaf()) throw std::invalid_argument("refinement requires an active leaf") ;
     if(preflight(leaf,request) == 1) return change(leaf,nullptr) ;
-    return append(leaf,request,construct(history_.geometry_.map(history_.node(leaf).map)->shape(),request)) ;
+    return append(leaf,request,construct(history_.cellShape(leaf),request)) ;
   }
 
   /// Select a parent in place of its complete active leaf family.
@@ -616,7 +664,7 @@ namespace FVMAdapt {
   /// Replace a complete leaf family with a requested native construction.
   CellChange HistoryEdit::replace(TreeNodeId parent, const SplitOperation &request) {
     if(preflight(parent,request) == 1) throw std::invalid_argument("replacement requires a nonempty split") ;
-    return append(parent,request,construct(history_.geometry_.map(history_.node(parent).map)->shape(),request)) ;
+    return append(parent,request,construct(history_.cellShape(parent),request)) ;
   }
 
   /// Select an already retained construction of an active parent.
@@ -637,7 +685,7 @@ namespace FVMAdapt {
     const auto &parent = history_.node(parentId) ;
     if(children.size() == 1)
       return change(parentId,parent.isLeaf() ? nullptr : history_.splits_[parent.activeSplit].construction) ;
-    const Shape shape = history_.geometry_.map(history_.node(parentId).map)->shape() ;
+    const Shape shape = history_.cellShape(parentId) ;
     ExactBudget budget(history_.limits_.exact) ;
     if(requestCount(shape,request,budget) != children.size())
       throw std::invalid_argument("refinement child count differs from request") ;
@@ -655,7 +703,7 @@ namespace FVMAdapt {
   /// Validate and select a vertex-centered volume construction.
   CellChange HistoryEdit::replace(TreeNodeId parent, const VertexVolumeSplit &split, JacobianCheckLimits limits) {
     checkFamily(parent) ;
-    if(split.shape != history_.geometry_.map(history_.node(parent).map)->shape())
+    if(split.shape != history_.cellShape(parent))
       throw std::invalid_argument("mapped construction has the wrong parent shape") ;
     limits.maxDepth=std::min(limits.maxDepth,history_.limits_.jacobian.maxDepth) ;
     limits.maxBoxes=std::min(limits.maxBoxes,history_.limits_.jacobian.maxBoxes) ;
@@ -671,7 +719,7 @@ namespace FVMAdapt {
   /// Validate and select a planar construction against the parent geometry.
   CellChange HistoryEdit::replace(TreeNodeId parent, const PlanarSplit &split) {
     checkFamily(parent) ;
-    auto accepted=validatedPlanar(split,*history_.geometry_.map(history_.node(parent).map)) ;
+    auto accepted=validatedPlanar(split,*history_.cellMap(parent)) ;
     return publish(parent,std::nullopt,{split.shape,SplitFamily::planar,1,{},nullptr,std::move(accepted)}) ;
   }
 

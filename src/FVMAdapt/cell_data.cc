@@ -66,6 +66,43 @@ namespace FVMAdapt {
     return record ;
   }
 
+  /// Replace repeated face keys with indices into a sorted, distinct node table.
+  IndexedFaces indexOutputFaces(const std::vector<ParametricOutputFace> &faces) {
+    std::map<ParametricNodeKey,int> indices ;
+    for(const auto &face:faces)
+      for(const auto &key:face.vertices) indices.emplace(key,0) ;
+    if(indices.size()>std::size_t(std::numeric_limits<int>::max()))
+      throw std::length_error("too many indexed output nodes") ;
+
+    std::vector<ParametricNodeKey> keys ; keys.reserve(indices.size()) ;
+    for(auto &entry:indices) {
+      entry.second=int(keys.size()) ;
+      keys.push_back(entry.first) ;
+    }
+
+    IndexedFaces result ;
+    result.nodes=encodeParametricNodeKeys(keys) ;
+    result.faces.reserve(faces.size()) ;
+    for(const auto &face:faces) {
+      std::vector<int> row{face.left,face.right} ;
+      row.reserve(2+face.vertices.size()) ;
+      for(const auto &key:face.vertices) row.push_back(indices.at(key)) ;
+      result.faces.push_back(std::move(row)) ;
+    }
+    return result ;
+  }
+
+  /// Keep only node records owned by the requested original entity.
+  Loci::FineFaces ownedOutputNodes(const Loci::FineFaces &nodes,EntityKind kind,EntityId owner) {
+    Loci::FineFaces result ;
+    for(const auto &row:nodes) {
+      if(row.size()!=NodeRecordView::width)
+        throw std::invalid_argument("invalid indexed output node") ;
+      if(NodeRecordView(row.data()).hasOwner(kind,owner)) result.push_back(row) ;
+    }
+    return result ;
+  }
+
   namespace {
     /// Order node records by owner, exact coordinates, and local node ID.
     struct NodeRecordLess {
@@ -559,6 +596,54 @@ namespace FVMAdapt {
     return patches ;
   }
 
+  /// Inspect retained state without creating a temporary expanded cell.
+  bool ParametricCellData::nativeOutput() const {
+    if(!data_) throw std::invalid_argument("parametric cell is not initialized") ;
+    if(data_->hex()) return false ;
+    if(!data_->cell()) throw std::invalid_argument(data_->error()) ;
+    return data_->cell()->native()!=nullptr ;
+  }
+
+  /// Evaluate canonical face or cell points in their native root coordinates.
+  std::vector<Point> ParametricCellData::nativePositions(const std::vector<int> &topology,const Loci::FineFaces &nodes) const {
+    if(!nativeOutput()) throw std::invalid_argument("output positions require a native cell") ;
+    const auto source=decodeParametricTopology(topology) ;
+    const auto &history=data_->cell()->history() ;
+    const auto geometry=history.geometry().map(history.node(0).map) ;
+    const auto keys=decodeParametricNodeKeys(nodes) ;
+    std::vector<Point> positions ; positions.reserve(keys.size()) ;
+    for(const auto &key:keys) {
+      ReferencePoint point ;
+      if(key.local>=0 || !source.locateVertex(key.reference,point))
+        throw std::invalid_argument("native output point is outside its root") ;
+      positions.push_back(geometry->evaluate(approximate(point)).position) ;
+    }
+    return positions ;
+  }
+
+  /// Evaluate patches on already assembled polygons, preserving their order.
+  std::vector<FacePatch> ParametricCellData::nativePatches(const std::vector<int> &topology,const Loci::FineFaces &nodes,
+      const Loci::FineFaces &faces,const EntityId *originalFace) const {
+    if(!nativeOutput()) throw std::invalid_argument("output patches require a native cell") ;
+    const auto keys=decodeParametricNodeKeys(nodes) ;
+    std::vector<ParametricOutputFace> polygons ; polygons.reserve(faces.size()) ;
+    for(const auto &row:faces) {
+      if(row.size()<5) throw std::invalid_argument("invalid indexed output face") ;
+      ParametricOutputFace face{{},row[0],row[1]} ;
+      face.vertices.reserve(row.size()-2) ;
+      for(std::size_t i=2;i<row.size();++i) {
+        if(row[i]<0 || std::size_t(row[i])>=keys.size())
+          throw std::out_of_range("indexed output face node is absent") ;
+        face.vertices.push_back(keys[row[i]]) ;
+      }
+      polygons.push_back(std::move(face)) ;
+    }
+    parametricNativeFacePatches(polygons,decodeParametricTopology(topology),*data_->cell()->native(),originalFace) ;
+    std::vector<FacePatch> patches ; patches.reserve(polygons.size()) ;
+    for(auto &face:polygons) patches.push_back(std::move(face.patch)) ;
+    return patches ;
+  }
+
   /// Return a compact plan, an empty original-hex plan, or null for other cells.
   const HexPlan *ParametricCellData::hexPlan() const {
     if(data_ && data_->hex()) return &data_->hex()->plan ;
@@ -566,6 +651,41 @@ namespace FVMAdapt {
       static const HexPlan empty ; return &empty ;
     }
     return nullptr ;
+  }
+
+  /// Collect local grading and shared-edge contacts, retaining vertex membership when requested.
+  LocalCellQueries ParametricCellData::localQueries(const CellTopology &topology, unsigned difference,
+      NeighborGrading grading, int axis) const {
+    LocalCellQueries result ;
+    if(compactHex()) {
+      if(axis >= 0) throw std::invalid_argument("corner splitting requires full 3D refinement") ;
+      result.requests=data_->hex()->localRequests(difference,grading) ;
+      result.edges=data_->hex()->edgeTrace() ;
+    } else {
+      const auto cell=workingCell() ;
+      cell->validate(axis) ;
+      if(const auto *native=cell->native()) return parametricLocalQueries(topology,*native,difference,grading) ;
+      result.requests=parametricLocalRequests(topology,*cell,difference,grading) ;
+      result.edges=parametricEdgeTrace(topology,*cell) ;
+    }
+
+    // An interval ending at zero or one also identifies an original-vertex contact.
+    if(grading==NeighborGrading::vertices) {
+      std::map<int,std::array<int,2>> endpoints ;
+      for(unsigned edge=0;edge<topology.edgeCount();++edge) {
+        const auto vertices=topology.edgeVertices(edge) ;
+        const int first=topology.vertexId(vertices[0]),second=topology.vertexId(vertices[1]) ;
+        endpoints[int(topology.edgeId(edge))]={{std::min(first,second),std::max(first,second)}} ;
+      }
+      for(const auto &row:result.edges) {
+        const auto &vertices=endpoints.at(row[0]) ;
+        if(row[4]==0) result.vertices.push_back({{vertices[0],row[2],row[3]}}) ;
+        if(row[6]==row[7]) result.vertices.push_back({{vertices[1],row[2],row[3]}}) ;
+      }
+      std::sort(result.vertices.begin(),result.vertices.end()) ;
+      result.vertices.erase(std::unique(result.vertices.begin(),result.vertices.end()),result.vertices.end()) ;
+    }
+    return result ;
   }
 
   /// Find leaves needing refinement to satisfy the selected local neighbor grading.
@@ -594,17 +714,23 @@ namespace FVMAdapt {
     return compactHex() ? data_->hex()->vertexRequests(depth,difference) : parametricVertexRequests(topology,*workingCell(),depth,difference) ;
   }
 
-  /// Find refinement requests across a shared original face.
+  /// Find depth and optional divided-face requests across a shared original face.
   std::vector<FaceBalanceRequest> ParametricCellData::faceRequests(EntityId face, const CellTopology &left,
-      const ParametricCellData &rightData, const CellTopology &right, unsigned difference, NeighborGrading grading) const {
+      const ParametricCellData &rightData, const CellTopology &right, unsigned difference, NeighborGrading grading,
+      bool divisions,bool directions) const {
     const auto a = hexPlan(), b = rightData.hexPlan() ;
     if(a && b) {
       const auto leftPlan=facePlan(face),rightPlan=rightData.facePlan(face) ;
       if(leftPlan!=rightPlan) mergeFacePlans(leftPlan,rightPlan) ;
-      return hexFaceRequests(face,left,*a,right,*b,difference,grading) ;
+      auto result=hexFaceRequests(face,left,*a,right,*b,difference,grading) ;
+      if(divisions || directions) {
+        const auto divided=dividedFaces(face,left,rightData,right,directions) ;
+        result.insert(result.end(),divided.begin(),divided.end()) ;
+      }
+      return result ;
     }
     const auto l = workingCell(), r = rightData.workingCell() ;
-    return parametricFaceRequests(face,left,*l,right,*r,difference,grading) ;
+    return parametricFaceRequests(face,left,*l,right,*r,difference,grading,divisions,directions) ;
   }
 
   /// Identify leaf faces divided by the opposing cell's active leaves.
