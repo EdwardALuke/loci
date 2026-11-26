@@ -73,14 +73,46 @@ namespace FVMAdapt {
       return topology.vertexKey(boundaryReferencePoint(topology.shape(),face,local)) ;
     }
 
-    /// Canonical identities and coordinates of points on one original face.
+    /// Shared-face points and completed segments, indexed once for all emitted loops.
     class FacePoints {
-      using Node = std::map<ReferencePoint,VertexKey>::value_type ;
+      struct Node { VertexKey key ; unsigned index = 0 ; } ;
+      using Entry = std::map<ReferencePoint,Node>::value_type ;
       const CellTopology &topology_ ;
       unsigned face_ ;
       Shape shape_ ;
       unsigned orientation_ ;
-      std::map<ReferencePoint,VertexKey> points_ ;
+      std::map<ReferencePoint,Node> points_ ;
+      std::vector<const Entry *> nodes_ ;
+      std::map<std::pair<unsigned,unsigned>,std::vector<unsigned>> segments_ ;
+
+      /// Complete one undirected segment in increasing point-index order, including both ends.
+      const std::vector<unsigned> &segment(unsigned first, unsigned second) {
+        const auto ends = std::minmax(first,second) ;
+        auto found = segments_.find(ends) ;
+        if(found != segments_.end()) return found->second ;
+        const auto &a = nodes_[ends.first]->first, &b = nodes_[ends.second]->first ;
+        const unsigned axis = a[0] == b[0] ? 1 : 0 ;
+        if(a[axis] == b[axis]) throw std::logic_error("zero-length parametric polygon edge") ;
+        const detail::Exact dx = detail::exact(b[0])-detail::exact(a[0]) ;
+        const detail::Exact dy = detail::exact(b[1])-detail::exact(a[1]) ;
+        std::vector<unsigned> interior ;
+        for(const auto *node : nodes_) {
+          const auto &p = node->first ;
+          if(p == a || p == b ||
+             p[0] < std::min(a[0],b[0]) || p[0] > std::max(a[0],b[0]) ||
+             p[1] < std::min(a[1],b[1]) || p[1] > std::max(a[1],b[1])) continue ;
+          if(dx*(detail::exact(p[1])-detail::exact(a[1])) ==
+             dy*(detail::exact(p[0])-detail::exact(a[0]))) interior.push_back(node->second.index) ;
+        }
+        const bool increasing = a[axis] < b[axis] ;
+        std::sort(interior.begin(),interior.end(),[&](unsigned x, unsigned y) {
+          return increasing ? nodes_[x]->first[axis] < nodes_[y]->first[axis]
+                            : nodes_[y]->first[axis] < nodes_[x]->first[axis] ;
+        }) ;
+        std::vector<unsigned> points{ends.first} ;
+        points.insert(points.end(),interior.begin(),interior.end()) ; points.push_back(ends.second) ;
+        return segments_.emplace(ends,std::move(points)).first->second ;
+      }
 
     public:
       FacePoints(const CellTopology &topology, unsigned face)
@@ -92,7 +124,7 @@ namespace FVMAdapt {
       void add(const std::vector<ReferencePoint> &vertices) {
         for(const auto &point : vertices)
           if(points_.find(point) == points_.end())
-            points_.emplace(point,faceKey(topology_,face_,point)) ;
+            points_.emplace(point,Node{faceKey(topology_,face_,point)}) ;
       }
 
       /// Validate supplied keys, including valid root points outside this face.
@@ -104,45 +136,71 @@ namespace FVMAdapt {
             throw std::invalid_argument("supplied boundary node is absent from parametric root") ;
           if(onBoundary(topology_.shape(),face_,point)) {
             const auto local = boundaryCoordinates(topology_.shape(),face_,point) ;
-            points_.emplace(orientReferencePoint(shape_,orientation_,local),key) ;
+            points_.emplace(orientReferencePoint(shape_,orientation_,local),Node{key}) ;
           }
         }
       }
 
-      /// Insert points on polygon edges without changing its starting vertex or direction.
-      std::vector<VertexKey> completeLoop(const std::vector<ReferencePoint> &vertices, bool reversed) const {
-        const auto point = [&](std::size_t i) -> const ReferencePoint & {
-          return vertices[reversed ? vertices.size()-1-i : i] ;
+      /// Finish point insertion before building segment and polygon indices.
+      void index() {
+        if(points_.size() > std::size_t(std::numeric_limits<int>::max()))
+          throw std::length_error("too many indexed output nodes") ;
+        nodes_.reserve(points_.size()) ;
+        for(auto &node : points_) {
+          node.second.index = nodes_.size() ; nodes_.push_back(&node) ;
+        }
+      }
+
+      /// Insert agreed edge points without changing the polygon's start or direction.
+      std::vector<int> completeLoop(const std::vector<ReferencePoint> &vertices, bool reversed) {
+        const auto point = [&](std::size_t i) {
+          return points_.at(vertices[reversed ? vertices.size()-1-i : i]).index ;
         } ;
-        std::vector<VertexKey> result ;
+        std::vector<int> result ;
         for(std::size_t edge = 0; edge < vertices.size(); ++edge) {
-          const auto &first = point(edge), &second = point((edge+1)%vertices.size()) ;
-          const unsigned axis = first[0] == second[0] ? 1 : 0 ;
-          if(first[axis] == second[axis])
-            throw std::logic_error("zero-length parametric polygon edge") ;
-          const detail::Exact dx = detail::exact(second[0])-detail::exact(first[0]) ;
-          const detail::Exact dy = detail::exact(second[1])-detail::exact(first[1]) ;
-          std::vector<const Node *> interior ;
-          for(const auto &node : points_) {
-            const auto &p = node.first ;
-            if(p == first || p == second ||
-               p[0] < std::min(first[0],second[0]) || p[0] > std::max(first[0],second[0]) ||
-               p[1] < std::min(first[1],second[1]) || p[1] > std::max(first[1],second[1])) continue ;
-            if(dx*(detail::exact(p[1])-detail::exact(first[1])) ==
-               dy*(detail::exact(p[0])-detail::exact(first[0]))) interior.push_back(&node) ;
-          }
-          const bool increasing = first[axis] < second[axis] ;
-          std::sort(interior.begin(),interior.end(),[&](const Node *a, const Node *b) {
-            return increasing ? a->first[axis] < b->first[axis] : b->first[axis] < a->first[axis] ;
-          }) ;
-          result.push_back(points_.at(first)) ;
-          for(const auto *node : interior) result.push_back(node->second) ;
+          const auto first = point(edge), second = point((edge+1)%vertices.size()) ;
+          const auto &points = segment(first,second) ;
+          if(first < second) result.insert(result.end(),points.begin(),points.end()-1) ;
+          else result.insert(result.end(),points.rbegin(),points.rend()-1) ;
           if(result.size() > meshLimits.vertices)
             throw std::length_error("parametric polygon vertex limit exceeded") ;
         }
         return result ;
       }
+
+      /// Keep used points in key order and translate loops without repeating key searches.
+      IndexedMeshFaces finish(std::vector<std::vector<int>> faces) const {
+        std::vector<bool> used(nodes_.size(),false) ;
+        for(const auto &face : faces)
+          for(std::size_t i = 2; i < face.size(); ++i) used[face[i]] = true ;
+        std::vector<const Entry *> nodes ;
+        for(unsigned i = 0; i < nodes_.size(); ++i) if(used[i]) nodes.push_back(nodes_[i]) ;
+        std::sort(nodes.begin(),nodes.end(),[](const Entry *a, const Entry *b) { return a->second.key < b->second.key ; }) ;
+        IndexedMeshFaces result ; result.nodes.reserve(nodes.size()) ;
+        std::vector<int> numbers(nodes_.size(),-1) ;
+        for(const auto *node : nodes) {
+          numbers[node->second.index] = result.nodes.size() ; result.nodes.push_back(node->second.key) ;
+        }
+        for(auto &face : faces)
+          for(std::size_t i = 2; i < face.size(); ++i) face[i] = numbers[face[i]] ;
+        std::sort(faces.begin(),faces.end(),[](const auto &a, const auto &b) {
+          return std::lexicographical_compare(a.begin()+2,a.end(),b.begin()+2,b.end()) ;
+        }) ;
+        result.faces = std::move(faces) ;
+        return result ;
+      }
     } ;
+
+    /// Expand an indexed result only for callers needing repeated vertex keys.
+    std::vector<ParametricFace> expandFaces(const IndexedMeshFaces &indexed) {
+      std::vector<ParametricFace> faces ; faces.reserve(indexed.faces.size()) ;
+      for(const auto &row : indexed.faces) {
+        ParametricFace face{{},row[0],row[1]} ; face.vertices.reserve(row.size()-2) ;
+        for(std::size_t i = 2; i < row.size(); ++i) face.vertices.push_back(indexed.nodes[row[i]]) ;
+        faces.push_back(std::move(face)) ;
+      }
+      return faces ;
+    }
 
     /// A leaf touching the shared face only at a vertex or along an edge.
     struct FaceContact { int leaf ; std::vector<ReferencePoint> points ; } ;
@@ -679,19 +737,30 @@ namespace FVMAdapt {
     return {result.begin(),result.end()} ;
   }
 
-  /// Interior polygons; supply agreed original face and edge nodes.
-  std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,
-      const AffineSubdivision &history, const std::vector<VertexKey> &boundaryNodes) {
-    const auto faces = assembleInteriorFaces(topology,history,boundaryNodes,meshLimits) ;
+  /// Indexed interior polygons in output leaf order.
+  IndexedMeshFaces indexedCellFaces(const CellTopology &topology, const AffineSubdivision &history,
+                                    const std::vector<VertexKey> &boundaryNodes) {
+    auto indexed = indexedInteriorFaces(topology,history,boundaryNodes,meshLimits) ;
     const auto numbers = leafNumbers(history) ;
-    std::vector<ParametricFace> result ; result.reserve(faces.size()) ;
-    for(const auto &face : faces)
-      result.push_back({face.vertices,numbers.at(face.sides[0].cell.leaf),numbers.at(face.sides[1].cell.leaf)}) ;
+    IndexedMeshFaces result ; result.nodes = std::move(indexed.nodes) ;
+    result.faces.reserve(indexed.faces.size()) ;
+    for(const auto &face : indexed.faces) {
+      std::vector<int> row{numbers.at(face.sides[0].leaf),numbers.at(face.sides[1].leaf)} ;
+      row.reserve(2+face.vertices.size()) ;
+      row.insert(row.end(),face.vertices.begin(),face.vertices.end()) ;
+      result.faces.push_back(std::move(row)) ;
+    }
     return result ;
   }
 
-  /// Common original-face polygons; supply agreed original edge nodes.
-  std::vector<ParametricFace> parametricFacePieces(EntityId face, const CellTopology &left,
+  /// Interior polygons; supply agreed original face and edge nodes.
+  std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,
+      const AffineSubdivision &history, const std::vector<VertexKey> &boundaryNodes) {
+    return expandFaces(indexedCellFaces(topology,history,boundaryNodes)) ;
+  }
+
+  /// Indexed common original-face polygons; supply agreed original edge nodes.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left,
       const AffineSubdivision &lh, const std::vector<VertexKey> &edgeNodes,
       const CellTopology *right, const AffineSubdivision *rh) {
     if((right == nullptr) != (rh == nullptr)) throw std::invalid_argument("parametric neighbor needs topology and history") ;
@@ -707,14 +776,23 @@ namespace FVMAdapt {
     const auto matches = matchBoundaryCovers(boundary.shape,first,right ? second : first,meshLimits.faces) ;
     FacePoints points(left,original) ;
     for(const auto &match : matches) points.add(match.vertices) ;
-    points.addBoundaryNodes(edgeNodes) ;
+    points.addBoundaryNodes(edgeNodes) ; points.index() ;
     const bool reversed = left.faceOrientation(original) >= boundary.vertexCount ;
-    std::vector<ParametricFace> result ; result.reserve(matches.size()) ;
-    for(const auto &match : matches)
-      result.push_back({points.completeLoop(match.vertices,reversed),
-                        int(match.first.face.child),right ? int(match.second.face.child) : -1}) ;
-    std::sort(result.begin(),result.end(),[](const ParametricFace &a, const ParametricFace &b) { return a.vertices < b.vertices ; }) ;
-    return result ;
+    std::vector<std::vector<int>> faces ; faces.reserve(matches.size()) ;
+    for(const auto &match : matches) {
+      const auto loop = points.completeLoop(match.vertices,reversed) ;
+      std::vector<int> row{int(match.first.face.child),right ? int(match.second.face.child) : -1} ;
+      row.reserve(2+loop.size()) ; row.insert(row.end(),loop.begin(),loop.end()) ;
+      faces.push_back(std::move(row)) ;
+    }
+    return points.finish(std::move(faces)) ;
+  }
+
+  /// Expanded original-face polygons from the same indexed construction.
+  std::vector<ParametricFace> parametricFacePieces(EntityId face, const CellTopology &left,
+      const AffineSubdivision &lh, const std::vector<VertexKey> &edgeNodes,
+      const CellTopology *right, const AffineSubdivision *rh) {
+    return expandFaces(indexedFacePieces(face,left,lh,edgeNodes,right,rh)) ;
   }
 }
 }

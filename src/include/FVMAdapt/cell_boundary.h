@@ -120,6 +120,24 @@ namespace FVMAdapt {
   std::vector<BoundaryMatch> matchBoundaryCovers(Shape, const std::vector<BoundaryUse> &,
       const std::vector<BoundaryUse> &, std::size_t maxPieces) ;
 
+  /// Interior face loop, outward from its first side; vertices index IndexedCellFaces::nodes.
+  struct IndexedCellFace {
+    std::array<LeafUse,2> sides ;
+    std::vector<unsigned> vertices ;
+  } ;
+
+  /// Sorted, distinct used nodes and their original-cell coordinates, shared by all face loops.
+  struct IndexedCellFaces {
+    std::vector<VertexKey> nodes ;
+    std::vector<ReferencePoint> coordinates ;
+    std::vector<IndexedCellFace> faces ;
+  } ;
+
+  /// Construct ordered interior faces directly from accepted connections and agreed boundary nodes.
+  /// Limits count faces, emitted loop vertices, and distinct observed or supplied points.
+  IndexedCellFaces indexedInteriorFaces(const CellTopology &, const AffineSubdivision &,
+      const std::vector<VertexKey> &boundaryNodes, BoundaryLimits limits) ;
+
   /// Interior faces, ordered by the accepted subdivision and outward from their first side.
   /// Agreed boundary keys add hanging nodes without changing face numbers or loop starts.
   /// Limits count interior faces, their emitted vertices, and distinct indexed points.

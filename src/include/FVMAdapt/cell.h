@@ -291,6 +291,11 @@ namespace FVMAdapt {
       const std::vector<ParametricNodeKey> &edgeNodes, const CellTopology *right = nullptr, const ParametricCell *rightCell = nullptr,
       bool patches = false) ;
 
+  /// Native patches in face-row order, locating each distinct source point once.
+  std::vector<FacePatch> parametricNativeFacePatches(const std::vector<VertexKey> &nodes,
+      const std::vector<std::vector<int>> &faces,const CellTopology &topology,
+      const AffineSubdivision &cell,const EntityId *originalFace = nullptr) ;
+
   /// Populate retained-surface identity and area on existing native face polygons.
   void parametricNativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
       const AffineSubdivision &cell,const EntityId *originalFace = nullptr) ;

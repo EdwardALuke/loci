@@ -66,6 +66,25 @@ namespace FVMAdapt {
     return record ;
   }
 
+  namespace {
+    /// Native cells identify nodes by exact source coordinates, without retained local IDs.
+    std::vector<VertexKey> nativeNodeKeys(const std::vector<ParametricNodeKey> &keys) {
+      std::vector<VertexKey> result ; result.reserve(keys.size()) ;
+      for(const auto &key:keys) {
+        if(key.local>=0) throw std::invalid_argument("native output received a center-based node") ;
+        result.push_back(key.reference) ;
+      }
+      return result ;
+    }
+
+    /// Encode the unique point table and retain the producer's face indices.
+    IndexedFaces encodeIndexedFaces(IndexedMeshFaces mesh) {
+      std::vector<ParametricNodeKey> keys ; keys.reserve(mesh.nodes.size()) ;
+      for(auto &key:mesh.nodes) keys.push_back({std::move(key),-1}) ;
+      return {encodeParametricNodeKeys(keys),std::move(mesh.faces)} ;
+    }
+  }
+
   /// Replace repeated face keys with indices into a sorted, distinct node table.
   IndexedFaces indexOutputFaces(const std::vector<ParametricOutputFace> &faces) {
     std::map<ParametricNodeKey,int> indices ;
@@ -604,6 +623,26 @@ namespace FVMAdapt {
     return data_->cell()->native()!=nullptr ;
   }
 
+  /// Retain the native producer's indices through the Loci node-record encoding.
+  IndexedFaces ParametricCellData::indexedCellFaces(const std::vector<int> &topology,
+      const std::vector<ParametricNodeKey> &required) const {
+    if(!nativeOutput()) throw std::invalid_argument("indexed output requires a native cell") ;
+    return encodeIndexedFaces(FVMAdapt::indexedCellFaces(
+      decodeParametricTopology(topology),*data_->cell()->native(),nativeNodeKeys(required))) ;
+  }
+
+  /// Reconcile native neighbors directly into indexed shared-face output.
+  IndexedFaces ParametricCellData::indexedFacePieces(EntityId face,const std::vector<int> &topology,
+      const std::vector<ParametricNodeKey> &required,const ParametricCellData *right,const std::vector<int> *rightTopology) const {
+    if(bool(right)!=bool(rightTopology)) throw std::invalid_argument("shared face requires both neighbor state and topology") ;
+    if(!nativeOutput() || (right && !right->nativeOutput()))
+      throw std::invalid_argument("indexed output requires native cells") ;
+    const auto left=decodeParametricTopology(topology) ;
+    const auto other=right ? std::make_optional(decodeParametricTopology(*rightTopology)) : std::nullopt ;
+    return encodeIndexedFaces(FVMAdapt::indexedFacePieces(face,left,*data_->cell()->native(),nativeNodeKeys(required),
+      other ? &*other:nullptr,right ? right->data_->cell()->native():nullptr)) ;
+  }
+
   /// Evaluate canonical face or cell points in their native root coordinates.
   std::vector<Point> ParametricCellData::nativePositions(const std::vector<int> &topology,const Loci::FineFaces &nodes) const {
     if(!nativeOutput()) throw std::invalid_argument("output positions require a native cell") ;
@@ -625,23 +664,8 @@ namespace FVMAdapt {
   std::vector<FacePatch> ParametricCellData::nativePatches(const std::vector<int> &topology,const Loci::FineFaces &nodes,
       const Loci::FineFaces &faces,const EntityId *originalFace) const {
     if(!nativeOutput()) throw std::invalid_argument("output patches require a native cell") ;
-    const auto keys=decodeParametricNodeKeys(nodes) ;
-    std::vector<ParametricOutputFace> polygons ; polygons.reserve(faces.size()) ;
-    for(const auto &row:faces) {
-      if(row.size()<5) throw std::invalid_argument("invalid indexed output face") ;
-      ParametricOutputFace face{{},row[0],row[1]} ;
-      face.vertices.reserve(row.size()-2) ;
-      for(std::size_t i=2;i<row.size();++i) {
-        if(row[i]<0 || std::size_t(row[i])>=keys.size())
-          throw std::out_of_range("indexed output face node is absent") ;
-        face.vertices.push_back(keys[row[i]]) ;
-      }
-      polygons.push_back(std::move(face)) ;
-    }
-    parametricNativeFacePatches(polygons,decodeParametricTopology(topology),*data_->cell()->native(),originalFace) ;
-    std::vector<FacePatch> patches ; patches.reserve(polygons.size()) ;
-    for(auto &face:polygons) patches.push_back(std::move(face.patch)) ;
-    return patches ;
+    return parametricNativeFacePatches(nativeNodeKeys(decodeParametricNodeKeys(nodes)),faces,
+      decodeParametricTopology(topology),*data_->cell()->native(),originalFace) ;
   }
 
   /// Return a compact plan, an empty original-hex plan, or null for other cells.

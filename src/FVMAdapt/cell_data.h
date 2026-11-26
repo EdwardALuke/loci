@@ -205,6 +205,13 @@ namespace FVMAdapt {
     /// True for retained native subdivisions, without expanding other cell forms.
     bool nativeOutput() const ;
 
+    /// Native interior output with each node encoded once.
+    IndexedFaces indexedCellFaces(const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes) const ;
+
+    /// Native shared-face output with each node encoded once.
+    IndexedFaces indexedFacePieces(EntityId face,const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes,
+        const ParametricCellData *right = nullptr,const std::vector<int> *rightTopology = nullptr) const ;
+
     /// Evaluate supplied canonical node records on the native root map.
     std::vector<Point> nativePositions(const std::vector<int> &topology,const Loci::FineFaces &nodes) const ;
 

@@ -161,6 +161,13 @@ namespace FVMAdapt {
     int left, right ;
   } ;
 
+  /// Sorted distinct node keys and face rows [left leaf, right leaf, node indices...].
+  /// Only points used by the emitted faces are retained.
+  struct IndexedMeshFaces {
+    std::vector<VertexKey> nodes ;
+    std::vector<std::vector<int>> faces ;
+  } ;
+
   /// Recover a standard element or a closed polygon shell from outward face loops.
   CellTopology parametricCellTopology(EntityId cell, const std::vector<EntityId> &faces,
       const std::vector<std::vector<EntityId>> &outwardFaces,
@@ -209,6 +216,15 @@ namespace FVMAdapt {
   std::vector<VertexKey> parametricFaceNodes(EntityId face, const CellTopology &left,
       const AffineSubdivision &leftHistory, const CellTopology *right = nullptr,
       const AffineSubdivision *rightHistory = nullptr) ;
+
+  /// Indexed interior polygons in the same order as parametricCellFaces().
+  IndexedMeshFaces indexedCellFaces(const CellTopology &, const AffineSubdivision &,
+                                   const std::vector<VertexKey> &boundaryNodes) ;
+
+  /// Indexed common original-face polygons, including agreed original-edge points.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left,
+      const AffineSubdivision &leftHistory, const std::vector<VertexKey> &edgeNodes,
+      const CellTopology *right = nullptr, const AffineSubdivision *rightHistory = nullptr) ;
 
   /// Interior polygons; supply agreed original face and edge nodes.
   std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,

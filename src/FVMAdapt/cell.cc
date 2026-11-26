@@ -637,67 +637,6 @@ namespace FVMAdapt {
       return surface ;
     }
 
-    // Native cuts lie in exact reference planes, even when their physical surfaces curve.
-    void nativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
-                           const AffineSubdivision &cell,const EntityId *original = nullptr) {
-      const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ;
-      unsigned boundary=0 ;
-      if(original) {
-        while(boundary<topology.faceCount() && topology.faceId(boundary)!=*original) ++boundary ;
-        require(boundary<topology.faceCount(),"face is absent from native root") ;
-      }
-      for(auto &face:faces) {
-        std::vector<ReferencePoint> points ;
-        for(const auto &key:face.vertices) {
-          ReferencePoint point ; require(topology.locateVertex(key.reference,point),"native face point is outside its root") ;
-          points.push_back(point) ;
-        }
-        ReferencePoint normal{} ;
-        for(unsigned i=1;i+1<points.size();++i) for(unsigned d=0;d<3;++d) {
-          const unsigned a=(d+1)%3,b=(d+2)%3 ;
-          normal[d]=normal[d]+(points[i][a]-points[0][a])*(points[i+1][b]-points[0][b])-
-                     (points[i][b]-points[0][b])*(points[i+1][a]-points[0][a]) ;
-        }
-        unsigned axis=0 ; while(axis<3 && normal[axis]==0) ++axis ;
-        require(axis<3,"native face has zero reference area") ;
-        auto &patch=face.patch ;
-        std::vector<ReferencePoint> chart ;
-        if(original) {
-          patch.surface=detail::originalFaceSurface(*original) ;
-          for(const auto &point:points) chart.push_back(orientReferencePoint(topology.faceShape(boundary),topology.faceOrientation(boundary),
-            boundaryCoordinates(topology.shape(),boundary,point))) ;
-        } else {
-          const auto scale=normal[axis] ; Fraction offset ;
-          for(unsigned d=0;d<3;++d) { normal[d]=normal[d]/scale ; offset=offset+normal[d]*points[0][d] ; }
-          patch.surface=nativePlaneSurface(topology.id(),normal,offset) ;
-          for(const auto &point:points) chart.push_back({{point[(axis+1)%3],point[(axis+2)%3],0}}) ;
-        }
-        Fraction area ;
-        for(unsigned i=0;i<chart.size();++i) {
-          const auto &a=chart[i],&b=chart[(i+1)%chart.size()] ; area=area+a[0]*b[1]-a[1]*b[0] ;
-          patch.polygon.push_back({{a[0].value(),a[1].value()}}) ;
-        }
-        require(area!=0,"native face has zero chart area") ;
-        patch.orientation=area>0 ? 1:-1 ;
-        if(area<0) std::reverse(patch.polygon.begin(),patch.polygon.end()) ;
-        constexpr long long extent=1LL<<30 ; patch.bounds={{extent,extent,0,0}} ;
-        for(const auto &p:patch.polygon) for(unsigned d=0;d<2;++d) {
-          patch.bounds[d]=std::min(patch.bounds[d],static_cast<long long>(std::floor(p[d]*extent))) ;
-          patch.bounds[d+2]=std::max(patch.bounds[d+2],static_cast<long long>(std::ceil(p[d]*extent))) ;
-        }
-        // Integrate the saved root map over a triangle fan; edge-only vertices contribute no area.
-        patch.mappedArea=true ;
-        for(unsigned i=1;i+1<points.size();++i) {
-          const auto &a=chart[0],&b=chart[i],&c=chart[i+1] ;
-          if((b[0]-a[0])*(c[1]-a[1])==(b[1]-a[1])*(c[0]-a[0])) continue ;
-          auto placement=std::make_shared<CornerMap>(Shape::triangle,
-            std::vector<Point>{approximate(points[0]),approximate(points[i]),approximate(points[i+1])}) ;
-          const auto measure=geometryMeasure(RestrictedMap(geometry,placement)) ;
-          require(measure.converged && measure.measure>0,"native face area integration did not converge") ;
-          patch.area+=measure.measure ;
-        }
-      }
-    }
     struct EdgeUse { int leaf, depth ; PlanarEdgeUse use ; } ;
     struct PlanarEdgeLess { bool operator()(const PlanarEdgeKey &a,const PlanarEdgeKey &b) const { return a<b ; } } ;
     constexpr long long faceExtent=1LL<<30 ;
@@ -958,11 +897,102 @@ namespace FVMAdapt {
     return result ;
   }
 
-  /// Populate native patches without reconstructing face connectivity.
+  /// Native cuts are exact reference planes, even when their physical surfaces curve.
+  std::vector<FacePatch> parametricNativeFacePatches(const std::vector<VertexKey> &nodes,
+      const std::vector<std::vector<int>> &faces,const CellTopology &topology,
+      const AffineSubdivision &cell,const EntityId *originalFace) {
+    const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ;
+    unsigned boundary=0 ;
+    if(originalFace) {
+      while(boundary<topology.faceCount() && topology.faceId(boundary)!=*originalFace) ++boundary ;
+      require(boundary<topology.faceCount(),"face is absent from native root") ;
+    }
+
+    // All incident polygons reuse the same source and original-face coordinates.
+    std::vector<ReferencePoint> points,facePoints ; points.reserve(nodes.size()) ;
+    if(originalFace) facePoints.reserve(nodes.size()) ;
+    for(const auto &key:nodes) {
+      ReferencePoint point ; require(topology.locateVertex(key,point),"native face point is outside its root") ;
+      points.push_back(point) ;
+      if(originalFace) facePoints.push_back(orientReferencePoint(topology.faceShape(boundary),topology.faceOrientation(boundary),
+        boundaryCoordinates(topology.shape(),boundary,point))) ;
+    }
+
+    std::vector<FacePatch> patches ; patches.reserve(faces.size()) ;
+    for(const auto &row:faces) {
+      if(row.size()<5) throw std::invalid_argument("invalid indexed output face") ;
+      for(std::size_t i=2;i<row.size();++i)
+        if(row[i]<0 || std::size_t(row[i])>=points.size()) throw std::out_of_range("indexed output face node is absent") ;
+      const unsigned count=row.size()-2 ;
+      const auto point=[&](unsigned i) -> const ReferencePoint & { return points[row[i+2]] ; } ;
+      ReferencePoint normal{} ;
+      for(unsigned i=1;i+1<count;++i) for(unsigned d=0;d<3;++d) {
+        const unsigned a=(d+1)%3,b=(d+2)%3 ;
+        normal[d]=normal[d]+(point(i)[a]-point(0)[a])*(point(i+1)[b]-point(0)[b])-
+                   (point(i)[b]-point(0)[b])*(point(i+1)[a]-point(0)[a]) ;
+      }
+      unsigned axis=0 ; while(axis<3 && normal[axis]==0) ++axis ;
+      require(axis<3,"native face has zero reference area") ;
+      FacePatch patch ; std::vector<ReferencePoint> chart ; chart.reserve(count) ;
+      if(originalFace) {
+        patch.surface=detail::originalFaceSurface(*originalFace) ;
+        for(unsigned i=0;i<count;++i) chart.push_back(facePoints[row[i+2]]) ;
+      } else {
+        const auto scale=normal[axis] ; Fraction offset ;
+        for(unsigned d=0;d<3;++d) { normal[d]=normal[d]/scale ; offset=offset+normal[d]*point(0)[d] ; }
+        patch.surface=nativePlaneSurface(topology.id(),normal,offset) ;
+        for(unsigned i=0;i<count;++i) chart.push_back({{point(i)[(axis+1)%3],point(i)[(axis+2)%3],0}}) ;
+      }
+      Fraction area ;
+      for(unsigned i=0;i<chart.size();++i) {
+        const auto &a=chart[i],&b=chart[(i+1)%chart.size()] ; area=area+a[0]*b[1]-a[1]*b[0] ;
+        patch.polygon.push_back({{a[0].value(),a[1].value()}}) ;
+      }
+      require(area!=0,"native face has zero chart area") ;
+      patch.orientation=area>0 ? 1:-1 ;
+      if(area<0) std::reverse(patch.polygon.begin(),patch.polygon.end()) ;
+      constexpr long long extent=1LL<<30 ; patch.bounds={{extent,extent,0,0}} ;
+      for(const auto &p:patch.polygon) for(unsigned d=0;d<2;++d) {
+        patch.bounds[d]=std::min(patch.bounds[d],static_cast<long long>(std::floor(p[d]*extent))) ;
+        patch.bounds[d+2]=std::max(patch.bounds[d+2],static_cast<long long>(std::ceil(p[d]*extent))) ;
+      }
+      // Integrate the saved root map over a triangle fan; edge-only vertices contribute no area.
+      patch.mappedArea=true ;
+      for(unsigned i=1;i+1<count;++i) {
+        const auto &a=chart[0],&b=chart[i],&c=chart[i+1] ;
+        if((b[0]-a[0])*(c[1]-a[1])==(b[1]-a[1])*(c[0]-a[0])) continue ;
+        auto placement=std::make_shared<CornerMap>(Shape::triangle,
+          std::vector<Point>{approximate(point(0)),approximate(point(i)),approximate(point(i+1))}) ;
+        const auto measure=geometryMeasure(RestrictedMap(geometry,placement)) ;
+        require(measure.converged && measure.measure>0,"native face area integration did not converge") ;
+        patch.area+=measure.measure ;
+      }
+      patches.push_back(std::move(patch)) ;
+    }
+    return patches ;
+  }
+
+  /// Adapt expanded polygons to the same unique-point patch construction.
   void parametricNativeFacePatches(std::vector<ParametricOutputFace> &faces,const CellTopology &topology,
       const AffineSubdivision &cell,const EntityId *originalFace) {
-    for(auto &face:faces) face.patch=FacePatch{} ;
-    nativeFacePatches(faces,topology,cell,originalFace) ;
+    std::map<VertexKey,int> indices ;
+    std::vector<VertexKey> nodes ; std::vector<std::vector<int>> rows ;
+    rows.reserve(faces.size()) ;
+    for(const auto &face:faces) {
+      std::vector<int> row{face.left,face.right} ; row.reserve(2+face.vertices.size()) ;
+      for(const auto &key:face.vertices) {
+        const auto entry=indices.emplace(key.reference,0) ;
+        if(entry.second) {
+          if(nodes.size()>=std::size_t(std::numeric_limits<int>::max()))
+            throw std::length_error("too many indexed output nodes") ;
+          entry.first->second=int(nodes.size()) ; nodes.push_back(key.reference) ;
+        }
+        row.push_back(entry.first->second) ;
+      }
+      rows.push_back(std::move(row)) ;
+    }
+    auto patches=parametricNativeFacePatches(nodes,rows,topology,cell,originalFace) ;
+    for(std::size_t i=0;i<faces.size();++i) faces[i].patch=std::move(patches[i]) ;
   }
 
   /// Sorted interior nodes of an original edge from its accepted intervals.
@@ -1039,7 +1069,7 @@ namespace FVMAdapt {
     if(c.source()) return {} ;
     if(const auto *p=c.native()) {
       auto faces=outputFaces(parametricCellFaces(t,*p,referenceKeys(points))) ;
-      if(patches) nativeFacePatches(faces,t,*p) ;
+      if(patches) parametricNativeFacePatches(faces,t,*p) ;
       return faces ;
     }
     if(c.hasCornerGeometry()) {
@@ -1071,7 +1101,7 @@ namespace FVMAdapt {
     if(const auto *p=c.native()) {
       require(!rc || rc->native(),"mixed native and center-based boundaries are unsupported") ;
       auto faces=outputFaces(parametricFacePieces(face,t,*p,referenceKeys(points),r,rc ? rc->native():nullptr)) ;
-      if(patches) nativeFacePatches(faces,t,*p,&face) ;
+      if(patches) parametricNativeFacePatches(faces,t,*p,&face) ;
       return faces ;
     }
     if(c.hasCornerGeometry()) {

@@ -252,6 +252,7 @@ namespace FVMAdapt {
           for(auto child : children) pending.push_back(child) ;
         }
       }
+
       /// Materialize coordinates only for callers constructing face polygons.
       template<class Visit> void interfaces(std::size_t limit, Visit visit) {
         interfaces(limit,visit,[](TreeNodeId,TreeNodeId,const InternalFace &) { return false ; }) ;
@@ -326,6 +327,7 @@ namespace FVMAdapt {
       const CellTopology &topology_ ;
       const AffineSubdivision &subdivision_ ;
       std::size_t limit_ ;
+      bool checkTransport_ ;
       std::map<ReferencePoint,unsigned> indices_ ;
       std::vector<PointData> points_ ;
       std::map<TreeNodeId,std::array<unsigned,8>> corners_ ;
@@ -335,7 +337,7 @@ namespace FVMAdapt {
         auto found = indices_.emplace(std::move(point),points_.size()) ;
         if(found.second) {
           if(points_.size() == limit_) throw std::length_error("assembled face vertex limit exceeded") ;
-          for(const auto &coordinate : key.point) {
+          if(checkTransport_) for(const auto &coordinate : key.point) {
             checkedExactInteger<int>(coordinate.numerator()) ;
             checkedExactInteger<int>(coordinate.denominator()) ;
           }
@@ -364,8 +366,8 @@ namespace FVMAdapt {
 
     public:
       CellPoints(const CellTopology &topology, const AffineSubdivision &subdivision,
-                 BoundaryTraversal &traversal, std::size_t limit)
-        : topology_(topology), subdivision_(subdivision), limit_(limit) {
+                 BoundaryTraversal &traversal, std::size_t limit, bool checkTransport = true)
+        : topology_(topology), subdivision_(subdivision), limit_(limit), checkTransport_(checkTransport) {
         const auto &root = referenceElement(topology.shape()) ;
         auto &corners = corners_[0] ;
         for(unsigned v = 0; v < root.vertexCount; ++v) {
@@ -609,8 +611,55 @@ namespace FVMAdapt {
       }
     } ;
 
+    /// Complete each distinct face segment once, then reuse it in either direction.
+    class SegmentPoints {
+      const CellPoints &points_ ;
+      std::array<std::vector<unsigned>,3> order_ ;
+      std::map<std::pair<unsigned,unsigned>,std::vector<unsigned>> segments_ ;
+
+    public:
+      SegmentPoints(const CellPoints &points, const std::vector<unsigned> &candidates) : points_(points) {
+        for(unsigned d = 0; d < 3; ++d) {
+          order_[d] = candidates ;
+          std::sort(order_[d].begin(),order_[d].end(),[&](unsigned a,unsigned b) {
+            return points_.point(a)[d] < points_.point(b)[d] ;
+          }) ;
+        }
+      }
+
+      /// Inclusive point indices, directed from the smaller endpoint index to the larger.
+      const std::vector<unsigned> &segment(unsigned a, unsigned b) {
+        const auto ends = std::minmax(a,b) ;
+        auto found = segments_.find(ends) ;
+        if(found != segments_.end()) return found->second ;
+        const auto &first = points_.point(ends.first), &second = points_.point(ends.second) ;
+        unsigned axis = 0 ; while(axis < 3 && first[axis] == second[axis]) ++axis ;
+        if(axis == 3) throw std::logic_error("zero-length assembled face edge") ;
+        std::vector<unsigned> nodes{ends.first,ends.second} ;
+        if(!order_[0].empty()) {
+          auto begin = order_[0].begin(), end = order_[0].end() ;
+          for(unsigned d = 0; d < 3; ++d) {
+            const auto lower = std::lower_bound(order_[d].begin(),order_[d].end(),std::min(first[d],second[d]),
+                [&](unsigned node,const Fraction &value) { return points_.point(node)[d] < value ; }) ;
+            const auto upper = std::upper_bound(lower,order_[d].end(),std::max(first[d],second[d]),
+                [&](const Fraction &value,unsigned node) { return value < points_.point(node)[d] ; }) ;
+            if(upper-lower < end-begin) { begin = lower ; end = upper ; }
+          }
+          for(auto node = begin; node != end; ++node)
+            if(*node != ends.first && *node != ends.second && onSegment(points_.point(*node),first,second,axis))
+              nodes.push_back(*node) ;
+          std::sort(nodes.begin(),nodes.end(),[&](unsigned i,unsigned j) {
+            return first[axis] < second[axis] ? points_.point(i)[axis] < points_.point(j)[axis]
+                                            : points_.point(j)[axis] < points_.point(i)[axis] ;
+          }) ;
+        }
+        return segments_.emplace(ends,std::move(nodes)).first->second ;
+      }
+    } ;
+
     /// Starting vertex and direction of a canonical polygon loop.
-    std::pair<std::size_t,bool> loopOrder(const std::vector<VertexKey> &vertices, unsigned dimension) {
+    template<class Key>
+    std::pair<std::size_t,bool> loopOrder(const std::vector<Key> &vertices, unsigned dimension) {
       const std::size_t count = vertices.size() ;
       std::size_t start = 0 ; bool reverse = false ;
       if(dimension == 2) {
@@ -901,92 +950,144 @@ namespace FVMAdapt {
     return cellConnections(topology,subdivision,grading,limits).neighbors ;
   }
 
-  /// Assemble only sibling interfaces, retaining output order before shared-node insertion.
-  std::vector<CellFace> assembleInteriorFaces(const CellTopology &topology,
+  /// Build indexed interior loops; accepted points alone determine their ordering.
+  IndexedCellFaces indexedInteriorFaces(const CellTopology &topology,
       const AffineSubdivision &subdivision, const std::vector<VertexKey> &boundaryNodes,
       BoundaryLimits limits) {
     checkTopology({{topology,subdivision}}) ;
     const auto ids = subdivision.leafIdsInCreationOrder() ;
     if(ids.size() > std::numeric_limits<unsigned>::max())
       throw std::length_error("too many leaves for boundary assembly") ;
-    std::vector<LeafUse> leaves ; leaves.reserve(ids.size()) ;
-    for(auto id : ids) leaves.push_back({0,id,0}) ;
-    BoundaryTraversal traversal(subdivision,ids) ;
-    CellBoundaries result ; std::size_t vertexCount = 0 ;
-    traversal.interfaces(limits.faces,[&](const BoundaryMatch &match,
-        const Placement &toRoot, bool swapSides) {
-      appendFace(leaves,match,toRoot,&toRoot,swapSides,result,vertexCount,limits) ;
+    const unsigned dimension = referenceElement(topology.shape()).dimension ;
+    // A connected partition has at least leaves-1 interfaces, each with at least dimension vertices.
+    if(ids.size()-1 > limits.faces || ids.size()-1 > limits.vertices/dimension)
+      throw std::length_error("assembled boundary limit exceeded") ;
+    BoundaryTraversal traversal(subdivision,ids,0,true) ;
+    // Output limits apply to observed or supplied points, not exterior corners in this scratch table.
+    CellPoints points(topology,subdivision,traversal,std::numeric_limits<std::size_t>::max(),false) ;
+    struct FaceLoop {
+      IndexedCellFace face ;
+      bool reversed ;
+    } ;
+    std::vector<FaceLoop> faces ; std::vector<bool> observed ;
+    std::size_t vertexCount = 0 ; bool conforming = true ;
+    const auto append = [&](std::vector<unsigned> vertices, std::array<LeafUse,2> sides, bool reversed) {
+      if(faces.size() == limits.faces || vertices.size() > limits.vertices-vertexCount)
+        throw std::length_error("assembled boundary limit exceeded") ;
+      vertexCount += vertices.size() ; observed.resize(points.size(),false) ;
+      for(auto node : vertices) observed[node] = true ;
+      faces.push_back({{sides,std::move(vertices)},reversed}) ;
+    } ;
+    traversal.interfaces(limits.faces,[&](const BoundaryMatch &match, const Placement &toRoot, bool swapSides) {
+      const bool firstReversed = reverses(match.first.shape,match.first.placement) ;
+      const bool secondReversed = reverses(match.second.shape,match.second.placement) ;
+      if(firstReversed == secondReversed)
+        throw std::invalid_argument("shared boundaries require opposite outward orientations") ;
+      std::vector<unsigned> vertices ;
+      for(const auto &point : match.vertices) vertices.push_back(points.intersection(toRoot.apply(point))) ;
+      auto sorted = vertices ; std::sort(sorted.begin(),sorted.end()) ;
+      for(const auto &side : {match.first.face,match.second.face}) {
+        auto own = points.face(ids[side.child],side.boundary) ; std::sort(own.begin(),own.end()) ;
+        if(own != sorted) conforming = false ;
+      }
+      std::array<LeafUse,2> sides{{{0,ids[match.first.face.child],match.first.face.boundary},
+                                 {0,ids[match.second.face.child],match.second.face.boundary}}} ;
+      if(swapSides) std::swap(sides[0],sides[1]) ;
+      append(std::move(vertices),sides,swapSides ? secondReversed : firstReversed) ;
+    },[&](TreeNodeId first, TreeNodeId second, const InternalFace &connection) {
+      auto vertices = points.face(first,connection.first.boundary) ;
+      std::vector<ReferencePoint> coordinates ;
+      for(auto node : vertices) coordinates.push_back(points.point(node)) ;
+      const bool swapSides = projectedReversed(facePlacement(coordinates),dimension) ;
+      std::array<LeafUse,2> sides{{{0,first,connection.first.boundary},{0,second,connection.second.boundary}}} ;
+      if(swapSides) std::swap(sides[0],sides[1]) ;
+      append(std::move(vertices),sides,swapSides) ;
+      return true ;
     }) ;
 
-    // Internal interfaces contain every active subdivision point they can meet.
-    std::set<ReferencePoint> observed ;
-    for(const auto &face : result.faces)
-      observed.insert(face.sides[0].points.begin(),face.sides[0].points.end()) ;
-    PointIndex points ;
-    while(!observed.empty()) {
-      auto point = observed.extract(observed.begin()) ;
-      auto key = topology.vertexKey(point.value()) ;
-      points.nodes.emplace(std::move(key),std::move(point.value())) ;
-    }
-
-    // Validate agreed points even when this cell has no interior faces.
-    std::set<const PointIndex::Node *> added ;
+    std::map<VertexKey,unsigned> selected ;
+    for(unsigned node = 0; node < observed.size(); ++node)
+      if(observed[node]) selected.emplace(points.key(node),node) ;
     for(const auto &key : boundaryNodes) {
-      if(points.nodes.find(key) != points.nodes.end()) continue ;
+      if(selected.find(key) != selected.end()) continue ;
       ReferencePoint point ;
       if(!topology.locateVertex(key,point))
         throw std::invalid_argument("supplied boundary node is absent from parametric root") ;
-      if(points.nodes.size() == limits.vertices)
+      if(selected.size() == limits.vertices)
         throw std::length_error("assembled face vertex limit exceeded") ;
-      added.insert(&*points.nodes.emplace(key,std::move(point)).first) ;
+      selected.emplace(key,points.intersection(std::move(point))) ;
     }
-    points.buildIndex() ;
+    observed.resize(points.size(),false) ;
 
-    const unsigned dimension = referenceElement(topology.shape()).dimension ;
-    std::vector<std::pair<std::vector<VertexKey>,CellFace>> ordered ;
-    ordered.reserve(result.faces.size()) ;
-    vertexCount = 0 ;
-    for(auto &face : result.faces) {
-      const auto &old = face.sides[0].points ;
-      const bool reverse = face.sides[0].reversed ;
-      std::vector<VertexKey> loop, local ;
-      const auto append = [&](const PointIndex::Node *node) {
-        if(vertexCount == limits.vertices)
-          throw std::length_error("assembled face vertex limit exceeded") ;
-        ++vertexCount ; loop.push_back(node->first) ;
-        if(added.find(node) == added.end()) local.push_back(node->first) ;
+    // Canonical ranks allow integer loop comparisons without changing point or face ordering.
+    std::vector<unsigned> rank(points.size()), orderedNodes, candidates ;
+    for(const auto &entry : selected) {
+      rank[entry.second] = orderedNodes.size() ; orderedNodes.push_back(entry.second) ;
+      if(!conforming || !observed[entry.second]) candidates.push_back(entry.second) ;
+    }
+    SegmentPoints segments(points,candidates) ;
+    std::vector<std::pair<std::vector<unsigned>,IndexedCellFace>> ordered ;
+    ordered.reserve(faces.size()) ; vertexCount = 0 ;
+    std::vector<bool> used(orderedNodes.size(),false) ;
+    for(auto &entry : faces) {
+      auto &face = entry.face ; const auto &old = face.vertices ;
+      std::vector<unsigned> loop, local ;
+      const auto add = [&](unsigned node) {
+        if(vertexCount == limits.vertices) throw std::length_error("assembled face vertex limit exceeded") ;
+        ++vertexCount ; loop.push_back(rank[node]) ; used[rank[node]] = true ;
+        if(observed[node]) local.push_back(rank[node]) ;
       } ;
-      const std::size_t edges = dimension == 2 ? old.size()-1 : old.size() ;
+      const auto edges = dimension == 2 ? old.size()-1 : old.size() ;
       for(std::size_t e = 0; e < edges; ++e) {
-        const auto &first = old[e], &second = old[(e+1)%old.size()] ;
-        unsigned axis = 0 ;
-        while(axis < 3 && first[axis] == second[axis]) ++axis ;
-        if(axis == 3) throw std::logic_error("zero-length assembled face edge") ;
-        for(const auto *node : points.pointsOnEdge(first,second,axis)) append(node) ;
+        const auto first = old[e], second = old[(e+1)%old.size()] ;
+        const auto &nodes = segments.segment(first,second) ;
+        if(first < second)
+          for(std::size_t i = 0; i+1 < nodes.size(); ++i) add(nodes[i]) ;
+        else
+          for(std::size_t i = nodes.size()-1; i > 0; --i) add(nodes[i]) ;
       }
-      if(dimension == 2) append(&points.at(old.back())) ;
-
-      // Face numbers and loop starts depend only on this cell's accepted subdivision.
+      if(dimension == 2) add(old.back()) ;
       const auto orientation = loopOrder(local,dimension) ;
       std::rotate(local.begin(),local.begin()+orientation.first,local.end()) ;
       if(orientation.second) std::reverse(local.begin()+1,local.end()) ;
-      // Reversing the canonical loop makes its last local vertex the outward start.
-      const auto &start = reverse != orientation.second ? local.back() : local.front() ;
-      if(reverse) std::reverse(loop.begin(),loop.end()) ;
-      if(dimension == 3)
-        std::rotate(loop.begin(),std::find(loop.begin(),loop.end(),start),loop.end()) ;
-      face.vertices = std::move(loop) ;
-      for(std::size_t side = 0; side < face.sides.size(); ++side) {
-        face.sides[side].reversed = side != 0 ;
-        auto &coordinates = face.sides[side].points ; coordinates.clear() ;
-        for(const auto &key : face.vertices) coordinates.push_back(points.nodes.at(key)) ;
-      }
-      ordered.emplace_back(std::move(local),std::move(face)) ;
+      const auto start = entry.reversed != orientation.second ? local.back() : local.front() ;
+      if(entry.reversed) std::reverse(loop.begin(),loop.end()) ;
+      if(dimension == 3) std::rotate(loop.begin(),std::find(loop.begin(),loop.end(),start),loop.end()) ;
+      face.vertices = std::move(loop) ; ordered.emplace_back(std::move(local),std::move(face)) ;
     }
-    std::sort(ordered.begin(),ordered.end(),[](const auto &a, const auto &b) { return a.first < b.first ; }) ;
-    result.faces.clear() ;
-    for(auto &entry : ordered) result.faces.push_back(std::move(entry.second)) ;
-    return std::move(result.faces) ;
+    std::sort(ordered.begin(),ordered.end(),[](const auto &a,const auto &b) { return a.first < b.first ; }) ;
+
+    IndexedCellFaces result ; std::vector<unsigned> outputIndex(orderedNodes.size()) ;
+    for(unsigned i = 0; i < orderedNodes.size(); ++i) if(used[i]) {
+      outputIndex[i] = result.nodes.size() ;
+      result.nodes.push_back(points.key(orderedNodes[i])) ;
+      result.coordinates.push_back(points.point(orderedNodes[i])) ;
+    }
+    result.faces.reserve(ordered.size()) ;
+    for(auto &entry : ordered) {
+      for(auto &node : entry.second.vertices) node = outputIndex[node] ;
+      result.faces.push_back(std::move(entry.second)) ;
+    }
+    return result ;
+  }
+
+  /// Expand the indexed result for callers needing per-face coordinates.
+  std::vector<CellFace> assembleInteriorFaces(const CellTopology &topology,
+      const AffineSubdivision &subdivision, const std::vector<VertexKey> &boundaryNodes,
+      BoundaryLimits limits) {
+    const auto indexed = indexedInteriorFaces(topology,subdivision,boundaryNodes,limits) ;
+    std::vector<CellFace> result ; result.reserve(indexed.faces.size()) ;
+    for(const auto &face : indexed.faces) {
+      CellFace output ;
+      for(auto node : face.vertices) output.vertices.push_back(indexed.nodes[node]) ;
+      for(unsigned side = 0; side < 2; ++side) {
+        FaceSide use ; use.cell = face.sides[side] ; use.reversed = side != 0 ;
+        for(auto node : face.vertices) use.points.push_back(indexed.coordinates[node]) ;
+        output.sides.push_back(std::move(use)) ;
+      }
+      result.push_back(std::move(output)) ;
+    }
+    return result ;
   }
 
   /// Leaf-side coverage in the original boundary's shared orientation.
