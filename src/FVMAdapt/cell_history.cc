@@ -7,6 +7,7 @@
 #include "library/parametric/record_io.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace Loci {
@@ -612,16 +613,46 @@ namespace FVMAdapt {
             "cell correspondence requires the same original geometry") ;
     require(sameParametricSource(*oldHistory.geometry().map(oldHistory.node(0).map),*newHistory.geometry().map(newHistory.node(0).map)),
             "cell correspondence requires the same source geometry") ;
-    std::vector<CellKey> old ; for(auto id:oldHistory.leafIds()) old.push_back(oldHistory.key(id)) ; std::vector<std::vector<int>> result ;
-    for(auto id:newHistory.leafIds()) {
-      const auto next=newHistory.key(id) ; std::vector<int> donors ;
-      for(unsigned i=0;i<old.size();++i) {
-        const auto &a=old[i].lineage,&b=next.lineage ; const auto n=std::min(a.size(),b.size()) ;
-        if(std::equal(a.begin(),a.begin()+n,b.begin(),[](const CellStep &x,const CellStep &y) {
-          return x.child==y.child && *x.construction==*y.construction ;
-        })) donors.push_back(i) ;
+    // Visit only selected descendants, preserving output leaf order.
+    const auto visitLeaves = [](const RefinementHistory &history, TreeNodeId root, auto emit) {
+      std::vector<TreeNodeId> pending{root} ;
+      while(!pending.empty()) {
+        const auto id = pending.back() ; pending.pop_back() ;
+        const auto children = history.children(id) ;
+        if(children.empty()) emit() ;
+        else for(std::size_t i = children.size(); i > 0; --i) pending.push_back(children[i-1]) ;
       }
-      require(!donors.empty(),"new cell has no ancestral donors") ; result.push_back(std::move(donors)) ;
+    } ;
+
+    std::vector<std::vector<int>> result ;
+    std::size_t oldIndex = 0 ;
+    const auto nextOldIndex = [&]() {
+      if(oldIndex > std::size_t(std::numeric_limits<int>::max()))
+        throw std::length_error("too many donor leaves") ;
+      return int(oldIndex++) ;
+    } ;
+    std::vector<std::pair<TreeNodeId,TreeNodeId>> pending{{0,0}} ;
+    while(!pending.empty()) {
+      const auto ids = pending.back() ; pending.pop_back() ;
+      const auto &old = oldHistory.node(ids.first), &next = newHistory.node(ids.second) ;
+      if(next.isLeaf()) {
+        result.emplace_back() ;
+        // A merged leaf collects its old descendants in donor order.
+        const auto addDonor = [&]() { result.back().push_back(nextOldIndex()) ; } ;
+        if(old.isLeaf()) addDonor() ;
+        else visitLeaves(oldHistory,ids.first,addDonor) ;
+      } else if(old.isLeaf()) {
+        // Every refined descendant inherits the same old leaf.
+        const int donor = nextOldIndex() ;
+        visitLeaves(newHistory,ids.second,[&]() { result.push_back({donor}) ; }) ;
+      } else {
+        const auto &a = oldHistory.splits()[old.activeSplit].construction ;
+        const auto &b = newHistory.splits()[next.activeSplit].construction ;
+        require(a == b || *a == *b,"new cell has no ancestral donors") ;
+        const auto first = oldHistory.children(ids.first), second = newHistory.children(ids.second) ;
+        // Equal accepted constructions have the same ordered children.
+        for(std::size_t i = first.size(); i > 0; --i) pending.emplace_back(first[i-1],second[i-1]) ;
+      }
     }
     return result ;
   }
