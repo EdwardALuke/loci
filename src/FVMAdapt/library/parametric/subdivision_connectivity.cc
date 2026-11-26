@@ -292,29 +292,6 @@ namespace detail {
     if(includeIncidence) result.points = std::move(pointData) ;
   }
 
-  /// Place a child boundary using its origin and the active reference directions.
-  Placement boundaryPlacement(Shape parent, const Child &child,
-                              unsigned childBoundary, unsigned parentBoundary) {
-    const auto &element = referenceElement(child.shape) ;
-    if(childBoundary >= element.boundaryCount) throw std::out_of_range("child boundary index") ;
-    const auto &face = element.boundaries[childBoundary] ;
-    const auto point = [&](unsigned vertex) {
-      return boundaryCoordinates(parent,parentBoundary,
-          child.placement.apply(referenceVertex(child.shape,face.vertices[vertex]))) ;
-    } ;
-    Placement result ; result.origin = point(0) ;
-    result.columns = {{ {{0,0,0}}, {{0,0,0}}, {{0,0,0}} }} ;
-    if(face.vertexCount > 1) {
-      const auto first = point(1) ;
-      for(unsigned d = 0; d < 3; ++d) result.columns[0][d] = first[d]-result.origin[d] ;
-    }
-    if(face.vertexCount > 2) {
-      const auto last = point(face.vertexCount-1) ;
-      for(unsigned d = 0; d < 3; ++d) result.columns[1][d] = last[d]-result.origin[d] ;
-    }
-    return result ;
-  }
-
   /// Materialize boundary coordinates only for callers requesting the full subdivision.
   void completeSubdivision(SplitResult &result, SplitConnectivity connections) {
     const auto &parent = referenceElement(result.shape) ;

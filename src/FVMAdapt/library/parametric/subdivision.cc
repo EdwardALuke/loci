@@ -30,6 +30,19 @@
 
 namespace Loci {
 namespace FVMAdapt {
+  namespace {
+
+    /// Accumulate a matrix product without multiplying zero or unit coefficients.
+    void addProduct(detail::Exact &sum, const detail::Exact &first, const detail::Exact &second) {
+      if(first == 0 || second == 0) return ;
+      if(first == 1) sum += second ;
+      else if(first == -1) sum -= second ;
+      else if(second == 1) sum += first ;
+      else if(second == -1) sum -= first ;
+      else sum += first*second ;
+    }
+
+  }
 
   /// Choose the uniform split supported by a standard volume cell.
   SplitOperation isotropicSplit(Shape shape) {
@@ -106,7 +119,7 @@ namespace FVMAdapt {
     for(unsigned d = 0; d < 3; ++d) {
       detail::Exact value = detail::exact(origin[d]) ;
       for(unsigned i = 0; i < 3; ++i)
-        value += detail::exact(columns[i][d])*detail::exact(point[i]) ;
+        addProduct(value,detail::exact(columns[i][d]),detail::exact(point[i])) ;
       result[d] = Fraction(value) ;
     }
     return result ;
@@ -120,7 +133,7 @@ namespace FVMAdapt {
       for(unsigned d = 0; d < 3; ++d) {
         detail::Exact value = 0 ;
         for(unsigned j = 0; j < 3; ++j)
-          value += detail::exact(columns[j][d])*detail::exact(child.columns[i][j]) ;
+          addProduct(value,detail::exact(columns[j][d]),detail::exact(child.columns[i][j])) ;
         result.columns[i][d] = Fraction(value) ;
       }
     return result ;

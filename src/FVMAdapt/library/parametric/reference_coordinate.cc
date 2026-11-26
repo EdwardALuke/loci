@@ -21,6 +21,7 @@
 
 #include <FVMAdapt/parametric/reference_coordinate.h>
 #include "exact_geometry.h"
+#include "subdivision_internal.h"
 
 #include <stdexcept>
 #include <string>
@@ -58,6 +59,16 @@ namespace FVMAdapt {
       unsigned dimension = 0 ;
       int determinant = 1, planeOffset = 0 ;
 
+      /// Embed a local direction without adding the frame origin.
+      detail::ExactPoint embedVector(const detail::ExactPoint &point) const {
+        detail::ExactPoint result{} ;
+        for(unsigned d = 0; d < 3; ++d) {
+          addScaled(result[d],u[d],point[0]) ;
+          addScaled(result[d],v[d],point[1]) ;
+        }
+        return result ;
+      }
+
       /// Embed local coordinates using the fixed origin and two directions.
       ReferencePoint apply(const ReferencePoint &point) const {
         ReferencePoint result ;
@@ -77,7 +88,26 @@ namespace FVMAdapt {
         return residual == 0 ;
       }
 
-      /// Recover local coordinates using the preselected nonsingular axes.
+      /// Express a direction along the preselected nonsingular axes.
+      detail::ExactPoint projectVector(const detail::ExactPoint &point) const {
+        detail::ExactPoint result{} ;
+        if(dimension == 0) return result ;
+        const unsigned a = axes[0], b = axes[1] ;
+        if(dimension == 1) result[0] = point[a] ;
+        else {
+          addScaled(result[0],v[b],point[a]) ;
+          addScaled(result[0],-v[a],point[b]) ;
+          addScaled(result[1],-u[b],point[a]) ;
+          addScaled(result[1],u[a],point[b]) ;
+        }
+        for(unsigned d = 0; d < dimension; ++d) {
+          if(determinant == -1) result[d] = -result[d] ;
+          else if(determinant != 1) result[d] /= determinant ;
+        }
+        return result ;
+      }
+
+      /// Recover local coordinates after removing the fixed frame origin.
       ReferencePoint coordinates(const ReferencePoint &point) const {
         ReferencePoint result ;
         if(dimension == 0) return result ;
@@ -318,6 +348,52 @@ namespace FVMAdapt {
     if(!containsExact(shape,point))
       throw std::invalid_argument("point is outside the oriented reference shape") ;
     return referenceData(referenceElement(shape)).orientations[orientation].apply(point) ;
+  }
+
+  namespace detail {
+
+    /// Restrict an accepted child placement to the fixed parent-face frame.
+    Placement boundaryPlacement(Shape parent, const Child &child,
+                                unsigned childBoundary, unsigned parentBoundary) {
+      const auto &childElement = referenceElement(child.shape) ;
+      checkedBoundary(childElement,childBoundary) ;
+      const auto &parentElement = referenceElement(parent) ;
+      const auto &parentFace = checkedBoundary(parentElement,parentBoundary) ;
+      const auto &source = referenceData(childElement).boundaries[childBoundary] ;
+      const auto &target = referenceData(parentElement).boundaries[parentBoundary] ;
+
+      // Map the face origin and active directions without reconstructing its vertices.
+      Placement result ;
+      result.columns = {{ {{0,0,0}}, {{0,0,0}}, {{0,0,0}} }} ;
+      for(unsigned i = 0; i <= source.dimension; ++i) {
+        const auto &basis = i == 0 ? source.origin : i == 1 ? source.u : source.v ;
+        ExactPoint mapped{} ;
+        for(unsigned d = 0; d < 3; ++d) {
+          if(i == 0) mapped[d] = exact(child.placement.origin[d]) ;
+          for(unsigned j = 0; j < 3; ++j)
+            addScaled(mapped[d],basis[j],exact(child.placement.columns[j][d])) ;
+        }
+        auto offset = mapped ;
+        if(i == 0) for(unsigned d = 0; d < 3; ++d) offset[d] -= target.origin[d] ;
+        const auto local = target.projectVector(offset) ;
+
+        // Re-embedding rejects off-face associations, including unused coordinates.
+        auto restored = target.embedVector(local) ;
+        if(i == 0) for(unsigned d = 0; d < 3; ++d) restored[d] += target.origin[d] ;
+        if(restored != mapped)
+          throw std::invalid_argument("point is not on the chosen reference boundary") ;
+
+        auto &value = i == 0 ? result.origin : result.columns[i-1] ;
+        for(unsigned d = 0; d < 3; ++d) value[d] = Fraction(local[d]) ;
+        // The affine basis points must lie within the parent face, not only its plane.
+        ReferencePoint point = result.origin ;
+        if(i) for(unsigned d = 0; d < 3; ++d) point[d] = point[d]+value[d] ;
+        if(!containsExact(parentFace.shape,point))
+          throw std::invalid_argument("point is not on the chosen reference boundary") ;
+      }
+      return result ;
+    }
+
   }
 
 }
