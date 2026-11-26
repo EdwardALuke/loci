@@ -38,7 +38,7 @@ namespace FVMAdapt {
 
     struct Piece {
       Polygon vertices ;
-      BoundaryUse use ;
+      std::size_t input ; ///< Index in the corresponding input cover.
       Exact measure ; ///< Length in 1D; twice the positive polygon area in 2D.
       std::array<Exact,2> lower, upper ;
       bool rectangular = false ; ///< Its axis-aligned bounds describe the entire piece.
@@ -184,7 +184,7 @@ namespace FVMAdapt {
     }
 
     /// Express one child boundary in its original boundary coordinates.
-    Piece placedPiece(const BoundaryUse &use, Shape frame, unsigned dimension) {
+    Piece placedPiece(const BoundaryUse &use, std::size_t index, Shape frame, unsigned dimension) {
       if((dimension == 1 && use.shape != Shape::segment) ||
          (dimension == 2 && use.shape != Shape::triangle && use.shape != Shape::quad))
         throw std::invalid_argument("boundary piece shape has the wrong dimension") ;
@@ -202,7 +202,7 @@ namespace FVMAdapt {
       const Exact determinant = dimension == 1 ? a[0] : a[0]*b[1]-a[1]*b[0] ;
       if(determinant == 0)
         throw std::invalid_argument("boundary placement is degenerate") ;
-      Piece result ; result.use = use ;
+      Piece result ; result.input = index ;
       result.rectangular = frame == Shape::quad && use.shape == Shape::quad &&
         ((a[1] == 0 && b[0] == 0) || (a[0] == 0 && b[1] == 0)) ;
       if(result.rectangular) {
@@ -250,10 +250,11 @@ namespace FVMAdapt {
       std::vector<Piece> result ;
       result.reserve(cover.size()) ;
       std::set<std::pair<unsigned,unsigned>> faces ;
-      for(const BoundaryUse &use : cover) {
+      for(std::size_t i = 0; i < cover.size(); ++i) {
+        const auto &use = cover[i] ;
         if(!faces.insert({use.face.child,use.face.boundary}).second)
           throw std::invalid_argument("a boundary occurs more than once in a cover") ;
-        result.push_back(placedPiece(use,frame,dimension)) ;
+        result.push_back(placedPiece(use,i,frame,dimension)) ;
       }
       overlappingPieces(result,nullptr,dimension,[&](const Piece &a, const Piece &b) {
         if((a.rectangular && b.rectangular) || !intersect(a,b,dimension).empty())
@@ -305,7 +306,7 @@ namespace FVMAdapt {
       if(result.size() >= maxPieces || result.size() == result.max_size())
         throw std::length_error("boundary reconciliation exceeds the piece limit") ;
       BoundaryMatch match ;
-      match.first = left.use ; match.second = right.use ;
+      match.first = first[left.input] ; match.second = second[right.input] ;
       for(const ExactPoint &point : vertices)
         match.vertices.push_back({{Fraction(point[0]),Fraction(point[1]),Fraction(point[2])}}) ;
       result.push_back(std::move(match)) ;
@@ -345,8 +346,9 @@ namespace FVMAdapt {
     const auto prepareCover=[&](const std::vector<BoundaryPolygon> &input) {
       if(input.size()>maxPieces) throw std::length_error("boundary polygon limit exceeded") ;
       std::vector<Piece> result ;
-      for(const auto &polygon:input) {
-        Piece piece ; piece.use.face=polygon.face ;
+      for(std::size_t i=0;i<input.size();++i) {
+        const auto &polygon=input[i] ;
+        Piece piece ; piece.input=i ;
         for(const auto &vertex:polygon.vertices) {
           ExactPoint point{{exact(vertex[0]),exact(vertex[1]),exact(vertex[2])}} ;
           if(!inFrame(frame,point)) throw std::invalid_argument("boundary polygon is outside its frame") ;
@@ -382,7 +384,7 @@ namespace FVMAdapt {
       const auto polygon=intersect(left.vertices,right.vertices,2) ;
       if(polygon.empty()) return ;
       if(result.size()>=maxPieces) throw std::length_error("boundary polygon limit exceeded") ;
-      PolygonMatch match ; match.first=left.use.face ; match.second=right.use.face ;
+      PolygonMatch match ; match.first=first[left.input].face ; match.second=second[right.input].face ;
       for(const auto &point:polygon)
         match.vertices.push_back({{Fraction(point[0]),Fraction(point[1]),Fraction(point[2])}}) ;
       commonMeasure+=measure(polygon,2) ;

@@ -305,5 +305,91 @@ namespace FVMAdapt {
     return true ;
   }
 
+  /// Retain only the incident IDs needed to identify points in the shared face frame.
+  FaceTopology::FaceTopology(const CellTopology &cell, unsigned face)
+    : shape_(cell.faceShape(face)), id_(cell.faceId(face)) {
+    if(shape_ != Shape::triangle && shape_ != Shape::quad)
+      throw std::invalid_argument("face topology requires a triangle or quad") ;
+    const auto loop = cell.faceVertices(face) ;
+    const auto count = vertexCount(), orientation = cell.faceOrientation(face) ;
+    for(unsigned v = 0; v < count; ++v)
+      vertices_[orientedVertex(shape_,orientation,v)] = cell.vertexId(loop[v]) ;
+    for(unsigned e = 0; e < count; ++e) {
+      unsigned local = 0 ;
+      for(; local < cell.edgeCount(); ++local) {
+        const auto ends = cell.edgeVertices(local) ;
+        if(std::minmax(cell.vertexId(ends[0]),cell.vertexId(ends[1])) ==
+           std::minmax(vertices_[e],vertices_[(e+1)%count])) break ;
+      }
+      if(local == cell.edgeCount()) throw std::invalid_argument("source face edge is missing") ;
+      edges_[e] = cell.edgeId(local) ;
+    }
+  }
+
+  EntityId FaceTopology::vertexId(unsigned vertex) const {
+    if(vertex >= vertexCount()) throw std::out_of_range("face vertex index") ;
+    return vertices_[vertex] ;
+  }
+
+  EntityId FaceTopology::edgeId(unsigned edge) const {
+    if(edge >= vertexCount()) throw std::out_of_range("face edge index") ;
+    return edges_[edge] ;
+  }
+
+  /// Classify directly in the face frame, with lower-dimensional owners taking precedence.
+  VertexKey FaceTopology::vertexKey(const ReferencePoint &point) const {
+    if(!containsExact(shape_,point)) throw std::invalid_argument("vertex is outside the original reference face") ;
+    const auto count = vertexCount() ;
+    for(unsigned v = 0; v < count; ++v)
+      if(point == referenceVertex(shape_,v)) return {EntityKind::vertex,vertices_[v],{}} ;
+    for(unsigned e = 0; e < count; ++e) {
+      Fraction coordinate ;
+      if(edgeCoordinate(shape_,e,point,coordinate)) {
+        if(vertices_[e] > vertices_[(e+1)%count]) coordinate = 1-coordinate ;
+        return {EntityKind::edge,edges_[e],{{coordinate,0,0}}} ;
+      }
+    }
+    return {EntityKind::face,id_,point} ;
+  }
+
+  /// Validate a supplied identity without embedding it into an incident cell.
+  bool FaceTopology::locateVertex(const VertexKey &key, ReferencePoint &point) const {
+    ReferencePoint located ;
+    const auto count = vertexCount() ;
+    switch(key.kind) {
+    case EntityKind::vertex: {
+      unsigned v = 0 ; while(v < count && vertices_[v] != key.entity) ++v ;
+      if(v == count) return false ;
+      if(key.point != ReferencePoint{}) throw std::invalid_argument("vertex key is not canonical for its entity") ;
+      located = referenceVertex(shape_,v) ;
+      break ;
+    }
+    case EntityKind::edge: {
+      unsigned e = 0 ; while(e < count && edges_[e] != key.entity) ++e ;
+      if(e == count) return false ;
+      // Endpoints belong to vertices, and unused coordinates must be zero.
+      if(key.point[0] <= 0 || key.point[0] >= 1 || key.point[1] != 0 || key.point[2] != 0)
+        throw std::invalid_argument("vertex key is not canonical for its entity") ;
+      auto coordinate = key.point[0] ;
+      if(vertices_[e] > vertices_[(e+1)%count]) coordinate = 1-coordinate ;
+      const auto a = referenceVertex(shape_,e), b = referenceVertex(shape_,(e+1)%count) ;
+      for(unsigned d = 0; d < 3; ++d) located[d] = a[d]+coordinate*(b[d]-a[d]) ;
+      break ;
+    }
+    case EntityKind::face:
+      if(key.entity != id_) return false ;
+      // Only strict interior points belong to the face itself.
+      if(key.point[2] != 0 || key.point[0] <= 0 || key.point[1] <= 0 ||
+         (shape_ == Shape::triangle ? key.point[0]+key.point[1] >= 1 : key.point[0] >= 1 || key.point[1] >= 1))
+        throw std::invalid_argument("vertex key is not canonical for its entity") ;
+      located = key.point ;
+      break ;
+    case EntityKind::cell: return false ;
+    default: throw std::invalid_argument("unknown vertex entity kind") ;
+    }
+    point = located ;
+    return true ;
+  }
+
 }
 }

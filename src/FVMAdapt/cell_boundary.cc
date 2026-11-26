@@ -21,6 +21,7 @@
 
 #include <FVMAdapt/cell_boundary.h>
 #include "library/parametric/exact_geometry.h"
+#include "library/parametric/subdivision_internal.h"
 
 #include <algorithm>
 #include <iterator>
@@ -211,6 +212,33 @@ namespace FVMAdapt {
                                      std::size_t limit) {
         std::vector<BoundaryUse> uses ;
         descend(node,boundary,frame,uses,limit) ;
+        return uses ;
+      }
+
+      /// Follow original-face incidence, then restrict each retained leaf placement once.
+      std::vector<BoundaryUse> originalCover(unsigned boundary, const Placement &orientation,
+                                             std::size_t limit) const {
+        // An undivided root already uses the original-face frame.
+        if(subdivision_.isLeaf(0)) {
+          if(limit == 0) throw std::length_error("boundary cover limit exceeded") ;
+          return {leafFace(0,boundary,orientation)} ;
+        }
+        std::vector<BoundaryUse> uses ;
+        std::vector<std::pair<TreeNodeId,unsigned>> pending{{0,boundary}} ;
+        while(!pending.empty()) {
+          const auto side = pending.back() ; pending.pop_back() ;
+          const auto children = subdivision_.history().children(side.first) ;
+          if(children.empty()) {
+            if(uses.size() == limit) throw std::length_error("boundary cover limit exceeded") ;
+            const auto &cell = subdivision_.node(side.first).cell ;
+            const auto local = detail::boundaryPlacement(subdivision_.shape(),cell,side.second,boundary) ;
+            uses.push_back(leafFace(side.first,side.second,orientation.compose(local))) ;
+          } else {
+            const auto connectivity = subdivision_.history().connectivity(side.first) ;
+            for(auto it = connectivity.boundaryFaces.rbegin(); it != connectivity.boundaryFaces.rend(); ++it)
+              if(it->boundary == side.second) pending.emplace_back(children[it->face.child],it->face.boundary) ;
+          }
+        }
         return uses ;
       }
 
@@ -1102,7 +1130,7 @@ namespace FVMAdapt {
     const auto leaves = subdivision.history().leafIds() ;
     if(leaves.size() > std::numeric_limits<unsigned>::max()) throw std::length_error("too many boundary leaves") ;
     BoundaryTraversal traversal(subdivision,leaves) ;
-    return traversal.cover(0,boundary,orientationPlacement(shape,orientation),leaves.size()) ;
+    return traversal.originalCover(boundary,orientationPlacement(shape,orientation),leaves.size()) ;
   }
 
   /// Match identical accepted covers directly; reconcile genuinely different divisions.

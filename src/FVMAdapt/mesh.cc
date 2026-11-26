@@ -66,21 +66,12 @@ namespace FVMAdapt {
       return result ;
     }
 
-    /// Identify a shared-face point in the original cell topology.
-    VertexKey faceKey(const CellTopology &topology, unsigned face, const ReferencePoint &canonical) {
-      const Shape shape = referenceElement(topology.shape()).boundaries[face].shape ;
-      const auto local = orientReferencePoint(shape,inverseOrientation(shape,topology.faceOrientation(face)),canonical) ;
-      return topology.vertexKey(boundaryReferencePoint(topology.shape(),face,local)) ;
-    }
-
     /// Shared-face points and completed segments, indexed once for all emitted loops.
     class FacePoints {
       struct Node { VertexKey key ; unsigned index = 0 ; } ;
       using Entry = std::map<ReferencePoint,Node>::value_type ;
       const CellTopology &topology_ ;
-      unsigned face_ ;
-      Shape shape_ ;
-      unsigned orientation_ ;
+      FaceTopology face_ ;
       std::map<ReferencePoint,Node> points_ ;
       std::vector<const Entry *> nodes_ ;
       std::map<std::pair<unsigned,unsigned>,std::vector<unsigned>> segments_ ;
@@ -116,15 +107,13 @@ namespace FVMAdapt {
 
     public:
       FacePoints(const CellTopology &topology, unsigned face)
-        : topology_(topology), face_(face),
-          shape_(referenceElement(topology.shape()).boundaries[face].shape),
-          orientation_(topology.faceOrientation(face)) {}
+        : topology_(topology), face_(topology,face) {}
 
       /// Classify each reconciled point once in the shared face coordinates.
       void add(const std::vector<ReferencePoint> &vertices) {
         for(const auto &point : vertices)
           if(points_.find(point) == points_.end())
-            points_.emplace(point,Node{faceKey(topology_,face_,point)}) ;
+            points_.emplace(point,Node{face_.vertexKey(point)}) ;
       }
 
       /// Validate supplied keys, including valid root points outside this face.
@@ -132,12 +121,9 @@ namespace FVMAdapt {
         const std::set<VertexKey> unique(keys.begin(),keys.end()) ;
         for(const auto &key : unique) {
           ReferencePoint point ;
-          if(!topology_.locateVertex(key,point))
+          if(face_.locateVertex(key,point)) points_.emplace(point,Node{key}) ;
+          else if(!topology_.locateVertex(key,point))
             throw std::invalid_argument("supplied boundary node is absent from parametric root") ;
-          if(onBoundary(topology_.shape(),face_,point)) {
-            const auto local = boundaryCoordinates(topology_.shape(),face_,point) ;
-            points_.emplace(orientReferencePoint(shape_,orientation_,local),Node{key}) ;
-          }
         }
       }
 

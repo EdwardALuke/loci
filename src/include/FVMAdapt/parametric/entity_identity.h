@@ -124,6 +124,34 @@ namespace FVMAdapt {
     bool locateVertex(const VertexKey &key, ReferencePoint &point) const ;
   } ;
 
+  /// Original triangle/quad incidence in the shared face orientation, without geometry.
+  class FaceTopology {
+    Shape shape_ ;
+    EntityId id_ ;
+    std::array<EntityId,4> vertices_{}, edges_{} ;
+  public:
+    /// Select a cell-local face. Other polygon shapes throw invalid_argument.
+    FaceTopology(const CellTopology &cell, unsigned face) ;
+
+    Shape shape() const { return shape_ ; }
+
+    EntityId id() const { return id_ ; }
+
+    unsigned vertexCount() const { return shape_ == Shape::triangle ? 3 : 4 ; }
+
+    /// Original IDs in reference-face order. Invalid indices throw out_of_range.
+    EntityId vertexId(unsigned vertex) const ;
+
+    EntityId edgeId(unsigned edge) const ;
+
+    /// Select the smallest owner of a shared-face point. Outside points throw invalid_argument.
+    VertexKey vertexKey(const ReferencePoint &point) const ;
+
+    /// Recover shared-face coordinates. Nonincident keys return false unchanged;
+    /// invalid or noncanonical coordinates on incident entities throw invalid_argument.
+    bool locateVertex(const VertexKey &key, ReferencePoint &point) const ;
+  } ;
+
 }
 }
 

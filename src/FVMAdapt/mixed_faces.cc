@@ -17,67 +17,52 @@ namespace Loci { namespace FVMAdapt {
       for(unsigned d=0;d<3;++d) if(p[d]!=a[d]+t*(b[d]-a[d])) return false ;
       return true ;
     }
+
+    /// Find an original face in either standard or general-cell topology.
+    unsigned sourceFaceIndex(EntityId face, const CellTopology &topology) {
+      for(unsigned f = 0; f < topology.faceCount(); ++f)
+        if(topology.faceId(f) == face) return f ;
+      throw std::invalid_argument("mixed face is absent from its source cell") ;
+    }
+
     // Original-face geometry and node identities, independent of the incident cell type.
     struct SourceFace {
-      EntityId id ; Shape shape ; bool reversed ;
-      std::vector<EntityId> vertices,edges ; std::vector<Point> corners ;
+      FaceTopology topology ;
+      bool reversed ;
+      std::vector<Point> corners ;
       std::shared_ptr<const GeometryMap> geometry ;
 
-      /// Read original face geometry and topology in the shared face orientation.
-      SourceFace(EntityId face,const CellTopology &topology,const ParametricCell &cell) : id(face) {
-        unsigned f=0 ; while(f<topology.faceCount() && topology.faceId(f)!=face) ++f ;
-        require(f<topology.faceCount(),"mixed face is absent from its source cell") ;
-        const auto loop=topology.faceVertices(f) ; const unsigned n=loop.size(),orientation=topology.faceOrientation(f) ;
-        require(n==3 || n==4,"mixed faces require three or four source vertices") ;
-        shape=n==3 ? Shape::triangle:Shape::quad ; reversed=orientation>=n ; vertices.resize(n) ; corners.resize(n) ;
-        const auto volume=cell.native() ? cell.history().geometry().map(cell.history().node(0).map):nullptr ;
-        std::vector<Point> reference(volume ? n:0) ;
-        for(unsigned i=0;i<n;++i) {
-          const auto j=orientedVertex(n,orientation,i),v=loop[i] ; vertices[j]=topology.vertexId(v) ;
-          if(volume) reference[j]=referenceElement(topology.shape()).vertices[v] ;
-          corners[j]=cell.source() ? cell.source()->corners[v]:volume ? volume->position(reference[j]):
+      /// Read original face geometry in the shared face orientation.
+      SourceFace(const CellTopology &cellTopology, const ParametricCell &cell, unsigned f)
+        : topology(cellTopology,f) {
+        const auto loop = cellTopology.faceVertices(f) ;
+        const unsigned n = topology.vertexCount(), orientation = cellTopology.faceOrientation(f) ;
+        reversed = orientation >= n ; corners.resize(n) ;
+        const auto volume = cell.native() ? cell.history().geometry().map(cell.history().node(0).map) : nullptr ;
+        std::vector<Point> reference(volume ? n : 0) ;
+        for(unsigned i = 0; i < n; ++i) {
+          const auto j = orientedVertex(n,orientation,i), v = loop[i] ;
+          if(volume) reference[j] = referenceElement(cellTopology.shape()).vertices[v] ;
+          corners[j] = cell.source() ? cell.source()->corners[v] : volume ? volume->position(reference[j]) :
             cell.cornerPosition(cell.cornerCell(0).vertices[v]) ;
         }
-        if(volume) geometry=std::make_shared<RestrictedMap>(volume,std::make_shared<CornerMap>(shape,std::move(reference))) ;
-        else if(cell.source()) geometry=std::make_shared<CornerMap>(shape,corners) ;
-        else geometry=cell.cornerFaceGeometry(cell.cornerFaceId(face)) ;
-        for(unsigned i=0;i<n;++i) {
-          bool found=false ;
-          for(unsigned e=0;e<topology.edgeCount();++e) {
-            const auto ends=topology.edgeVertices(e) ;
-            if(std::minmax(topology.vertexId(ends[0]),topology.vertexId(ends[1]))==std::minmax(vertices[i],vertices[(i+1)%n])) {
-              edges.push_back(topology.edgeId(e)) ; found=true ; break ;
-            }
-          }
-          require(found,"mixed source face edge is missing") ;
-        }
+        if(volume) geometry = std::make_shared<RestrictedMap>(volume,std::make_shared<CornerMap>(topology.shape(),std::move(reference))) ;
+        else if(cell.source()) geometry = std::make_shared<CornerMap>(topology.shape(),corners) ;
+        else geometry = cell.cornerFaceGeometry(cell.cornerFaceId(topology.id())) ;
       }
+
+      /// Select the face by its persistent original ID.
+      SourceFace(EntityId face, const CellTopology &topology, const ParametricCell &cell)
+        : SourceFace(topology,cell,sourceFaceIndex(face,topology)) {}
 
       /// Identify a face point by its original vertex, edge, or face.
       ParametricNodeKey key(const ReferencePoint &p) const {
-        for(unsigned v=0;v<vertices.size();++v) if(p==referenceVertex(shape,v)) return {{EntityKind::vertex,vertices[v],{}},-1} ;
-        for(unsigned e=0;e<edges.size();++e) {
-          Fraction t ; if(segment(p,referenceVertex(shape,e),referenceVertex(shape,(e+1)%edges.size()),t)) {
-            if(vertices[e]>vertices[(e+1)%vertices.size()]) t=Fraction(1)-t ;
-            return {{EntityKind::edge,edges[e],{{t,0,0}}},-1} ;
-          }
-        }
-        return {{EntityKind::face,id,p},-1} ;
+        return {topology.vertexKey(p),-1} ;
       }
 
       /// Recover shared face coordinates from an original node key.
-      bool point(const ParametricNodeKey &key,ReferencePoint &p) const {
-        if(key.local>=0) return false ;
-        const auto &v=key.reference ;
-        if(v.kind==EntityKind::face && v.entity==id) { p=v.point ; return true ; }
-        for(unsigned i=0;i<vertices.size();++i) if(v.kind==EntityKind::vertex && v.entity==vertices[i]) { p=referenceVertex(shape,i) ; return true ; }
-        for(unsigned i=0;i<edges.size();++i) if(v.kind==EntityKind::edge && v.entity==edges[i]) {
-          auto t=v.point[0] ; if(vertices[i]>vertices[(i+1)%vertices.size()]) t=Fraction(1)-t ;
-          const auto a=referenceVertex(shape,i),b=referenceVertex(shape,(i+1)%edges.size()) ;
-          for(unsigned d=0;d<3;++d) p[d]=a[d]+t*(b[d]-a[d]) ;
-          return true ;
-        }
-        return false ;
+      bool point(const ParametricNodeKey &key, ReferencePoint &p) const {
+        return key.local < 0 && topology.locateVertex(key.reference,p) ;
       }
 
       /// Evaluate the physical position of a point in shared face coordinates.
@@ -100,8 +85,8 @@ namespace Loci { namespace FVMAdapt {
           }
         }
       } else {
-        const auto coordinates=cornerFaceCoordinates(face.id,cell) ;
-        std::map<int,unsigned> localFaces ; const auto &b=cell.cornerGeometry().boundaries ; const auto root=cell.cornerFaceId(face.id) ;
+        const auto coordinates=cornerFaceCoordinates(face.topology.id(),cell) ;
+        std::map<int,unsigned> localFaces ; const auto &b=cell.cornerGeometry().boundaries ; const auto root=cell.cornerFaceId(face.topology.id()) ;
         for(unsigned i=0;i<leaves.size();++i) {
           const auto &faces=cell.cornerCell(leaves[i]).faces ;
           for(unsigned f=0;f<faces.size();++f) {
@@ -109,7 +94,7 @@ namespace Loci { namespace FVMAdapt {
             if(id==root) { require(localFaces.emplace(i,f).second,"leaf uses a source face more than once") ; }
           }
         }
-        for(const auto &part:cornerFacePieces(face.id,cell,{})) {
+        for(const auto &part:cornerFacePieces(face.topology.id(),cell,{})) {
           BoundaryPolygon polygon{{unsigned(part.left),localFaces.at(part.left)},{}} ;
           for(const auto &key:part.vertices) polygon.vertices.push_back(coordinates.at(key)) ;
           cover.push_back(std::move(polygon)) ;
@@ -127,12 +112,14 @@ namespace Loci { namespace FVMAdapt {
                  const CellTopology &rightTopology,const ParametricCell &rightCell)
         : face(id,leftTopology,leftCell) {
         const SourceFace rightFace(id,rightTopology,rightCell) ;
-        require(face.vertices==rightFace.vertices && face.corners==rightFace.corners && face.reversed!=rightFace.reversed,
+        require(face.corners==rightFace.corners && face.reversed!=rightFace.reversed,
           "mixed source face geometry or orientation differs") ;
+        for(unsigned v = 0; v < face.topology.vertexCount(); ++v)
+          require(face.topology.vertexId(v) == rightFace.topology.vertexId(v),"mixed source face connectivity differs") ;
 
         left=faceCover(face,leftTopology,leftCell) ;
         right=faceCover(rightFace,rightTopology,rightCell) ;
-        pieces=reconcilePolygons(face.shape,left,right,1000000) ;
+        pieces=reconcilePolygons(face.topology.shape(),left,right,1000000) ;
       }
     } ;
 
@@ -152,7 +139,7 @@ namespace Loci { namespace FVMAdapt {
 
     /// Represent a matched polygon as a patch of the original face geometry.
     FacePatch patch(const SourceFace &face,const std::vector<ReferencePoint> &polygon) {
-      FacePatch out ; out.surface=detail::originalFaceSurface(face.id) ; out.orientation=face.reversed ? -1:1 ; out.mappedArea=true ;
+      FacePatch out ; out.surface=detail::originalFaceSurface(face.topology.id()) ; out.orientation=face.reversed ? -1:1 ; out.mappedArea=true ;
       constexpr long long extent=1LL<<30 ; out.bounds={{extent,extent,0,0}} ;
       for(const auto &p:polygon) {
         out.polygon.push_back({{p[0].value(),p[1].value()}}) ;
