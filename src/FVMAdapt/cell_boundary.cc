@@ -148,6 +148,54 @@ namespace FVMAdapt {
       return facePlacement(vertices) ;
     }
 
+    /// Cube-face axes and origin, in the requested face orientation.
+    struct HexFaceFrame {
+      std::array<unsigned,3> origin ;
+      std::array<unsigned,2> axes ;
+      unsigned normal ;
+    } ;
+
+    HexFaceFrame hexFaceFrame(unsigned boundary, unsigned orientation = 0) {
+      const auto &element = referenceElement(Shape::hex) ;
+      const auto &face = element.boundaries[boundary] ;
+      std::array<unsigned,4> vertices ;
+      for(unsigned v = 0; v < 4; ++v)
+        vertices[orientedVertex(Shape::quad,orientation,v)] = face.vertices[v] ;
+
+      HexFaceFrame frame ;
+      for(unsigned d = 0; d < 3; ++d) {
+        frame.origin[d] = element.vertices[vertices[0]][d] ;
+        if(element.vertices[vertices[1]][d] != frame.origin[d]) frame.axes[0] = d ;
+        if(element.vertices[vertices[3]][d] != frame.origin[d]) frame.axes[1] = d ;
+      }
+      frame.normal = 3-frame.axes[0]-frame.axes[1] ;
+      return frame ;
+    }
+
+    /// Restrict an axis-aligned hex placement by selecting and reversing its coordinates.
+    Placement hexBoundaryPlacement(const Placement &cell, const std::array<unsigned,3> &localAxes,
+                                   unsigned boundary, const HexFaceFrame &frame) {
+      const auto &element = referenceElement(Shape::hex) ;
+      const auto &face = element.boundaries[boundary] ;
+      Placement result ;
+      result.columns = {{ {{0,0,0}}, {{0,0,0}}, {{0,0,0}} }} ;
+      for(unsigned d = 0; d < 2; ++d) {
+        const unsigned axis = frame.axes[d], local = localAxes[axis] ;
+        const Fraction &scale = cell.columns[local][axis] ;
+        const int start = element.vertices[face.vertices[0]][local] ;
+        result.origin[d] = cell.origin[axis] ;
+        if(start) result.origin[d] = result.origin[d]+scale ;
+        if(frame.origin[axis]) result.origin[d] = Fraction(1)-result.origin[d] ;
+
+        for(unsigned column = 0; column < 2; ++column) {
+          const int direction = element.vertices[face.vertices[column == 0 ? 1 : 3]][local]-start ;
+          if(direction) result.columns[column][d] = direction > 0 ? scale : -scale ;
+          if(frame.origin[axis]) result.columns[column][d] = -result.columns[column][d] ;
+        }
+      }
+      return result ;
+    }
+
     /// Preserve side ordering in the root's dominant coordinate projection.
     bool projectedReversed(const Placement &placement, unsigned dimension) {
       const auto &a = placement.columns[0], &b = placement.columns[1] ;
@@ -170,6 +218,51 @@ namespace FVMAdapt {
       bool includeIncidence_ ;
       std::map<TreeNodeId,unsigned> numbers_ ;
       std::map<TreeNodeId,SplitConnectivity> connections_ ;
+
+      /// Follow active hex children and retain only leaves on the original face.
+      bool hexCover(unsigned boundary, unsigned orientation, std::size_t limit,
+                    std::vector<BoundaryUse> &uses) const {
+        static const std::array<HexFaceFrame,6> frames = {{hexFaceFrame(0),hexFaceFrame(1),
+          hexFaceFrame(2),hexFaceFrame(3),hexFaceFrame(4),hexFaceFrame(5)}} ;
+        const auto frame = hexFaceFrame(boundary,orientation) ;
+        const Fraction plane(frame.origin[frame.normal]) ;
+        std::vector<TreeNodeId> pending{0} ;
+        while(!pending.empty()) {
+          const auto node = pending.back() ; pending.pop_back() ;
+          const auto &cell = subdivision_.node(node).cell ;
+          if(cell.shape != Shape::hex) return false ;
+
+          // Map root directions to local axes. Other placements use the general traversal.
+          std::array<unsigned,3> localAxes{{3,3,3}} ;
+          for(unsigned local = 0; local < 3; ++local) {
+            unsigned count = 0 ;
+            for(unsigned axis = 0; axis < 3; ++axis)
+              if(cell.placement.columns[local][axis] != 0) {
+                if(localAxes[axis] != 3) return false ;
+                localAxes[axis] = local ; ++count ;
+              }
+            if(count != 1) return false ;
+          }
+
+          const unsigned normal = localAxes[frame.normal] ;
+          const Fraction &start = cell.placement.origin[frame.normal] ;
+          const Fraction end = start+cell.placement.columns[normal][frame.normal] ;
+          if(start != plane && end != plane) continue ;
+
+          const auto children = subdivision_.history().children(node) ;
+          if(!children.empty()) {
+            for(std::size_t i = children.size(); i > 0; --i) pending.push_back(children[i-1]) ;
+            continue ;
+          }
+
+          if(uses.size() == limit) throw std::length_error("boundary cover limit exceeded") ;
+          const unsigned side = start == plane ? 0 : 1 ;
+          unsigned localFace = 0 ;
+          while(frames[localFace].normal != normal || frames[localFace].origin[normal] != side) ++localFace ;
+          uses.push_back(leafFace(node,localFace,hexBoundaryPlacement(cell.placement,localAxes,localFace,frame))) ;
+        }
+        return true ;
+      }
 
       /// Compose boundary placements only along descendants touching this face.
       void descend(TreeNodeId node, unsigned boundary, const Placement &frame,
@@ -226,6 +319,10 @@ namespace FVMAdapt {
           return {leafFace(0,boundary,orientationPlacement(shape,orientation))} ;
         }
         std::vector<BoundaryUse> uses ;
+        if(subdivision_.shape() == Shape::hex) {
+          if(hexCover(boundary,orientation,limit,uses)) return uses ;
+          uses.clear() ;
+        }
         std::vector<std::pair<TreeNodeId,unsigned>> pending{{0,boundary}} ;
         while(!pending.empty()) {
           const auto side = pending.back() ; pending.pop_back() ;
