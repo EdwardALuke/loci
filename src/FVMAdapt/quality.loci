@@ -99,7 +99,7 @@ $type qualityCells store<std::vector<Q::CellMeasure> > ;
 $type qualityCellReport store<Q::MeshQualityReport> ;
 
 $rule pointwise(qualityEdgeKeys,qualityEdgePositions <- candidateParametricEdgeTrace,parametricSourceEdgeGeometry,parametricBalanced,
-  fileNumber(edge2node),edge2node->(pos,fileNumber(pos))),
+  fileNumber(edge2node),edge2node->(parametricGeometryPos,fileNumber(pos))),
   constraint(parametricQualityEnabled,edge2node->pos) {
   $qualityEdgeKeys.clear() ;
   $qualityEdgePositions.clear() ;
@@ -108,14 +108,14 @@ $rule pointwise(qualityEdgeKeys,qualityEdgePositions <- candidateParametricEdgeT
   $qualityEdgeKeys=Q::encodeParametricNodeKeys(keys) ;
   $qualityEdgePositions.clear() ;
   const bool reverse=$edge2node[1]->$fileNumber(pos)<$edge2node[0]->$fileNumber(pos) ;
-  const auto a=$edge2node[reverse?1:0]->$pos,b=$edge2node[reverse?0:1]->$pos ;
+  const auto a=$edge2node[reverse?1:0]->$parametricGeometryPos,b=$edge2node[reverse?0:1]->$parametricGeometryPos ;
   for(const auto &key:keys) {
     const auto p=$parametricSourceEdgeGeometry.position({a.x,a.y,a.z},{b.x,b.y,b.z},key.reference.point[0].value()) ;
     $qualityEdgePositions.push_back(vect3d(p[0],p[1],p[2])) ;
   }
 }
 
-$rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceError <- fileNumber(face2node),face2node->(pos,fileNumber(pos)),
+$rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceError <- fileNumber(face2node),face2node->(parametricGeometryPos,fileNumber(pos)),
   face2edge->(qualityEdgeKeys,qualityEdgePositions),(cl,cr)->(candidateParametricCell,parametricTopology),parametricQualityCentroid,parametricBalanced),
   constraint(parametricQualityEnabled,interior_faces) {
   $qualityFaceKeys.clear() ;
@@ -128,7 +128,7 @@ $rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceErr
     Positions points ;
     std::vector<Q::ParametricNodeKey> edgeKeys ;
     for(int node:$face2node) {
-      const auto p=$*pos[node] ;
+      const auto p=$*parametricGeometryPos[node] ;
       points[Q::ParametricNodeKey{ {Q::EntityKind::vertex,Q::EntityId($*fileNumber(pos)[node]),{ {0,0,0} } },-1}]={ {p.x,p.y,p.z} } ;
     }
     for(int edge:$face2edge) {
@@ -144,7 +144,7 @@ $rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceErr
   }
 }
 
-$rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceError <- fileNumber(face2node),face2node->(pos,fileNumber(pos)),
+$rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceError <- fileNumber(face2node),face2node->(parametricGeometryPos,fileNumber(pos)),
   face2edge->(qualityEdgeKeys,qualityEdgePositions),cl->(candidateParametricCell,parametricTopology),parametricQualityCentroid,parametricBalanced),
   constraint(parametricQualityEnabled,boundary_faces) {
   $qualityFaceKeys.clear() ;
@@ -157,7 +157,7 @@ $rule pointwise(qualityFaceKeys,qualityFacePositions,qualityFaces,qualityFaceErr
     Positions points ;
     std::vector<Q::ParametricNodeKey> edgeKeys ;
     for(int node:$face2node) {
-      const auto p=$*pos[node] ;
+      const auto p=$*parametricGeometryPos[node] ;
       points[Q::ParametricNodeKey{ {Q::EntityKind::vertex,Q::EntityId($*fileNumber(pos)[node]),{ {0,0,0} } },-1}]={ {p.x,p.y,p.z} } ;
     }
     for(int edge:$face2edge) {

@@ -322,7 +322,12 @@ namespace FVMAdapt {
     } else throw std::invalid_argument("unsupported parametric source geometry") ;
     if(!controls.empty()) {
       const auto accepted=parametricSourceEdgeControls(topology,geometry) ;
-      for(unsigned e=0;e<controls.size();++e) if(!controls[e].empty()) {
+      for(unsigned e=0;e<controls.size();++e) {
+        if(controls[e].empty()) {
+          if(!accepted[e].empty())
+            throw std::invalid_argument("supplied straight edge differs from saved source geometry") ;
+          continue ;
+        }
         const auto ends=canonicalEdge(topology,e) ; const auto linear=linearEdgeControls(corners[ends[0]],corners[ends[1]]) ;
         if(accepted[e].empty() ? controls[e][0]!=linear[0] || controls[e][1]!=linear[1] : controls[e]!=accepted[e])
           throw std::invalid_argument("supplied cubic controls differ from saved source geometry") ;

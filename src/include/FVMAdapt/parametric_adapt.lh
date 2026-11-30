@@ -6,9 +6,12 @@
 #include <FVMAdapt/gridInterface.h>
 #include <string>
 
-/// Optional distributed store<vector<CubicEdgeInput>> in original-node file order.
-/// Null uses saved geometry, or straight edges on first initialization.
-$type parametricCubicGeometryInput blackbox<Loci::storeRepP> ;
+/// Optional node offsets in original-node file order, in grid units.
+$type parametricNodeDisplacementsInput blackbox<Loci::storeRepP> ;
+/// Optional edge-control offsets in original-node file rows.
+$type parametricEdgeDisplacementsInput blackbox<Loci::storeRepP> ;
+/// Original positions plus accepted node offsets; original numbering is unchanged.
+$type parametricGeometryPos store<vect3d> ;
 /// Accepted history on each original cell; empty initializes from source geometry.
 /// Preserve the original geometry and file numbering across adaptations.
 $type parametricCellHistory store<Loci::FVMAdapt::ParametricRecord> ;

@@ -36,7 +36,8 @@ namespace FVMAdapt {
   /// Serialized accepted history or persistent refinement requests.
   typedef std::vector<unsigned char> ParametricRecord ;
 
-  /// Two interior cubic controls per source edge, ordered by increasing vertex ID; empty rows are unspecified.
+  /// Two cubic controls per edge, ordered by increasing vertex ID. Empty rows mean straight edges.
+  /// An empty table leaves saved source curves unchanged.
   using ParametricEdgeControls = std::vector<std::vector<Point>> ;
   /// Borrowed cubic source edges in reference-element order; the map owns their lifetime.
   struct CubicEdgeView {
@@ -56,7 +57,7 @@ namespace FVMAdapt {
   /// Accepted canonical controls; exactly linear edges have empty rows.
   ParametricEdgeControls parametricSourceEdgeControls(const CellTopology &topology,const GeometryMap &geometry) ;
 
-  /// Check original corners, supplied controls and source validity; omitted controls retain saved curves.
+  /// Check original corners, a complete control table when supplied, and source validity.
   void checkParametricSource(const CellTopology &topology,const std::vector<Point> &corners,const GeometryMap &geometry,
       const ParametricEdgeControls &controls = {},JacobianCheckLimits limits = {}) ;
 

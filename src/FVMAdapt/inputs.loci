@@ -20,6 +20,14 @@ namespace {
 $type preparedParametricCell store<P::ParametricCellData> ;
 $type preparedParametricHistory store<P::ParametricRecord> ;
 $type preparedParametricTopology store<std::vector<int> > ;
+/// Prepared positions supplied by an earlier initialization query.
+$type preparedParametricGeometryPos store<vect3d> ;
+/// Imported node offsets on original nodes.
+$type parametricNodeDisplacement store<vect3d> ;
+
+$rule pointwise(priority::prepared::parametricGeometryPos <- preparedParametricGeometryPos), constraint(pos) {
+  $parametricGeometryPos=$preparedParametricGeometryPos ;
+}
 
 $rule pointwise(priority::prepared::initialParametricCell,priority::prepared::initialParametricHistory,
   priority::prepared::parametricTopology,priority::prepared::parametricInitialError <-
@@ -122,97 +130,165 @@ $rule blackbox(parametricControls,parametricRegion,parametricSources,parametricI
 namespace Loci {
   void File2LocalOrder(storeRepP &,entitySet,storeRepP,int,fact_db::distribute_infoP,MPI_Comm) ;
 }
-$type parametricGeometryRows store<std::vector<Loci::CubicEdgeInput>> ;
+$type parametricGeometryRows store<std::vector<Loci::EdgeDisplacementInput>> ;
 $type parametricGeometryRowError store<std::string> ;
 $type parametricSuppliedGeometryPairs param<int64_t> ;
 $type parametricMatchedGeometryPairs param<int64_t> ;
 
-$rule default(parametricCubicGeometryInput) {
-  $*parametricCubicGeometryInput.set_entitySet(~EMPTY) ; $parametricCubicGeometryInput=0 ;
+$rule default(parametricNodeDisplacementsInput) {
+  $*parametricNodeDisplacementsInput.set_entitySet(~EMPTY) ; $parametricNodeDisplacementsInput=0 ;
 }
 
-/// Import file-order rows collectively, then redistribute them to local mesh nodes.
-$rule pointwise(parametricGeometryRows,parametricGeometryRowError <- parametricCubicGeometryInput,fileNumber(pos)),
+$rule default(parametricEdgeDisplacementsInput) {
+  $*parametricEdgeDisplacementsInput.set_entitySet(~EMPTY) ; $parametricEdgeDisplacementsInput=0 ;
+}
+
+namespace {
+  /// Physical coordinates and offsets must have three finite components.
+  bool finiteGeometryVector(const vect3d &value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) ;
+  }
+
+  /// File-order inputs cover all original nodes in contiguous rank-ordered ranges.
+  std::string geometryFileRange(const entitySet &domain,int lastNode,const char *name) {
+    int local[3]={0,-1,0} ;
+    std::string error ;
+    if(domain!=EMPTY) {
+      local[0]=domain.Min() ; local[1]=domain.Max() ; local[2]=domain.size() ;
+      if(local[0]<0 || static_cast<long long>(local[1])-local[0]+1!=local[2])
+        error=std::string(name)+" require a contiguous nonnegative file range" ;
+    }
+
+    std::vector<int> ranges(3*Loci::MPI_processes) ;
+    MPI_Allgather(local,3,MPI_INT,ranges.data(),3,MPI_INT,MPI_COMM_WORLD) ;
+    long long next=0 ;
+    for(int rank=0;rank<Loci::MPI_processes;++rank) if(ranges[3*rank+2]) {
+      if(ranges[3*rank]!=next)
+        error=std::string(name)+" file ranges must be contiguous in rank order" ;
+      next=static_cast<long long>(ranges[3*rank+1])+1 ;
+    }
+    if(next!=static_cast<long long>(lastNode)+1)
+      error=std::string(name)+" must cover all original file nodes" ;
+    return error ;
+  }
+}
+
+/// Import displacement rows collectively, then redistribute them to local nodes.
+$rule pointwise(parametricNodeDisplacement,parametricGeometryRows,parametricGeometryRowError <-
+  parametricNodeDisplacementsInput,parametricEdgeDisplacementsInput,fileNumber(pos)),
   constraint(pos), option(disable_threading), prelude {
   const entitySet nodes=entitySet(seq) ;
-  for(int node:nodes) { $parametricGeometryRows[node].clear() ; $parametricGeometryRowError[node].clear() ; }
-  const int supplied=(*$parametricCubicGeometryInput!=0) ; int minimum=0,maximum=0 ;
-  MPI_Allreduce(&supplied,&minimum,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD) ;
-  MPI_Allreduce(&supplied,&maximum,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+  for(int node:nodes) {
+    $parametricNodeDisplacement[node]=vect3d(0,0,0) ;
+    $parametricGeometryRows[node].clear() ; $parametricGeometryRowError[node].clear() ;
+  }
+  const int supplied[2]={*$parametricNodeDisplacementsInput!=0,*$parametricEdgeDisplacementsInput!=0} ;
+  int minimum[2]={0,0},maximum[2]={0,0} ;
+  MPI_Allreduce(supplied,minimum,2,MPI_INT,MPI_MIN,MPI_COMM_WORLD) ;
+  MPI_Allreduce(supplied,maximum,2,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
   std::string error ;
-  if(minimum!=maximum) error="cubic geometry input must be supplied on every rank" ;
-  else if(maximum) {
-    Loci::store<std::vector<Loci::CubicEdgeInput>> input ;
-    int bad=0,anyBad=0,localMaximum=-1,globalMaximum=-1 ;
-    std::string validationError ;
+  if(minimum[0]!=maximum[0] || minimum[1]!=maximum[1])
+    error="geometry displacement input must be supplied on every rank" ;
+  else if(maximum[0] || maximum[1]) {
+    Loci::store<vect3d> nodeInput ;
+    Loci::store<std::vector<Loci::EdgeDisplacementInput>> edgeInput ;
+    int localMaximum=-1,globalMaximum=-1 ;
     const auto invalid=[&](const std::string &reason) {
-      bad=1 ;
-      if(validationError.empty()) validationError=reason ;
+      if(error.empty()) error=reason ;
     } ;
     for(int node:nodes) localMaximum=std::max(localMaximum,$fileNumber(pos)[node]) ;
     MPI_Allreduce(&localMaximum,&globalMaximum,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
-    // Each rank contributes its first file node, last file node and node count.
-    int localFileRange[3]={0,-1,0} ;
-    try {
-      if(Loci::NPTR<Loci::storeRepI<std::vector<Loci::CubicEdgeInput>>>((*$parametricCubicGeometryInput)->getRep())==0)
-        throw std::invalid_argument("cubic geometry input has the wrong store type") ;
-      input=*$parametricCubicGeometryInput ; const auto domain=input.domain() ;
-      if(domain!=EMPTY) {
-        localFileRange[0]=domain.Min() ; localFileRange[1]=domain.Max() ; localFileRange[2]=domain.size() ;
-        if(localFileRange[0]<0 || static_cast<long long>(localFileRange[1])-localFileRange[0]+1!=localFileRange[2])
-          invalid("cubic geometry rows must use a contiguous nonnegative file range") ;
-      }
-      for(int node:domain) {
-        std::set<int> endpoints ;
-        for(const auto &edge:input[node]) {
-          if(edge.otherVertex<=node || edge.otherVertex>globalMaximum || !endpoints.insert(edge.otherVertex).second)
-            invalid("cubic geometry has an invalid or repeated higher endpoint") ;
-          for(const auto &p:{edge.firstControl,edge.secondControl})
-            if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
-              invalid("cubic geometry controls must be finite") ;
+
+    if(maximum[0]) {
+      try {
+        if(Loci::NPTR<Loci::storeRepI<vect3d>>((*$parametricNodeDisplacementsInput)->getRep())==0)
+          throw std::invalid_argument("node displacements have the wrong store type") ;
+        nodeInput=*$parametricNodeDisplacementsInput ;
+        for(int node:nodeInput.domain())
+          if(!finiteGeometryVector(nodeInput[node])) invalid("node displacements must be finite") ;
+      } catch(const std::exception &failure) { invalid(failure.what()) ; }
+      const auto rangeError=geometryFileRange(nodeInput.domain(),globalMaximum,"node displacements") ;
+      if(!rangeError.empty()) invalid(rangeError) ;
+    }
+
+    if(maximum[1]) {
+      try {
+        if(Loci::NPTR<Loci::storeRepI<std::vector<Loci::EdgeDisplacementInput>>>((*$parametricEdgeDisplacementsInput)->getRep())==0)
+          throw std::invalid_argument("edge displacements have the wrong store type") ;
+        edgeInput=*$parametricEdgeDisplacementsInput ;
+        for(int node:edgeInput.domain()) {
+          std::set<int> endpoints ;
+          for(const auto &edge:edgeInput[node]) {
+            if(edge.otherVertex<=node || edge.otherVertex>globalMaximum || !endpoints.insert(edge.otherVertex).second)
+              invalid("edge displacements have an invalid or repeated higher endpoint") ;
+            if(!finiteGeometryVector(edge.first) || !finiteGeometryVector(edge.second))
+              invalid("edge displacements must be finite") ;
+          }
+        }
+      } catch(const std::exception &failure) { invalid(failure.what()) ; }
+      const auto rangeError=geometryFileRange(edgeInput.domain(),globalMaximum,"edge displacements") ;
+      if(!rangeError.empty()) invalid(rangeError) ;
+    }
+
+    const int bad=!error.empty() ; int anyBad=0 ;
+    MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
+    if(anyBad) {
+      if(error.empty()) error="invalid geometry displacements on another rank" ;
+    } else {
+      const auto dist=Loci::exec_current_fact_db->get_distribute_info() ;
+      if(maximum[0]) {
+        if(dist==0) for(int node:nodes) $parametricNodeDisplacement[node]=nodeInput[$fileNumber(pos)[node]] ;
+        else {
+          auto rep=$parametricNodeDisplacement.Rep() ;
+          Loci::File2LocalOrder(rep,nodes,nodeInput.Rep(),0,dist,MPI_COMM_WORLD) ; $parametricNodeDisplacement=rep ;
         }
       }
-    } catch(const std::exception &error) {
-      invalid(error.what()) ;
-    }
-    std::vector<int> fileRanges(3*Loci::MPI_processes) ;
-    MPI_Allgather(localFileRange,3,MPI_INT,fileRanges.data(),3,MPI_INT,MPI_COMM_WORLD) ;
-    long long next=0 ;
-    for(int rank=0;rank<Loci::MPI_processes;++rank) if(fileRanges[3*rank+2]) {
-      if(fileRanges[3*rank]!=next)
-        invalid("cubic geometry file ranges must be contiguous in rank order") ;
-      next=static_cast<long long>(fileRanges[3*rank+1])+1 ;
-    }
-    if(next!=static_cast<long long>(globalMaximum)+1)
-      invalid("cubic geometry rows must cover all original file nodes") ;
-    MPI_Allreduce(&bad,&anyBad,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
-    if(anyBad) error=validationError.empty() ? "invalid cubic geometry input on another rank":validationError ;
-    else {
-      const auto dist=Loci::exec_current_fact_db->get_distribute_info() ;
-      if(dist==0) for(int node:nodes) $parametricGeometryRows[node]=input[$fileNumber(pos)[node]] ;
-      else {
-        auto rep=$parametricGeometryRows.Rep() ;
-        Loci::File2LocalOrder(rep,nodes,input.Rep(),0,dist,MPI_COMM_WORLD) ; $parametricGeometryRows=rep ;
+      if(maximum[1]) {
+        if(dist==0) for(int node:nodes) $parametricGeometryRows[node]=edgeInput[$fileNumber(pos)[node]] ;
+        else {
+          auto rep=$parametricGeometryRows.Rep() ;
+          Loci::File2LocalOrder(rep,nodes,edgeInput.Rep(),0,dist,MPI_COMM_WORLD) ; $parametricGeometryRows=rep ;
+        }
+        for(int node:nodes) std::sort($parametricGeometryRows[node].begin(),$parametricGeometryRows[node].end(),
+          [](const auto &a,const auto &b) { return a.otherVertex<b.otherVertex ; }) ;
       }
-      for(int node:nodes) std::sort($parametricGeometryRows[node].begin(),$parametricGeometryRows[node].end(),
-        [](const auto &a,const auto &b) { return a.otherVertex<b.otherVertex ; }) ;
     }
   }
   if(!error.empty()) for(int node:nodes) $parametricGeometryRowError[node]=error ;
 } ;
 
-$rule pointwise(parametricInputEdgeControls,parametricInputEdgeError <- edge2node->(fileNumber(pos),parametricGeometryRows,parametricGeometryRowError)),
+/// Offsets are applied to original positions, never to a preceding adapted mesh.
+$rule pointwise(parametricGeometryPos <- pos,parametricNodeDisplacement) {
+  $parametricGeometryPos=$pos+$parametricNodeDisplacement ;
+}
+
+$rule pointwise(parametricInputEdgeControls,parametricInputEdgeError <- edge2node->(fileNumber(pos),parametricGeometryRows,parametricGeometryPos,parametricGeometryRowError)),
   constraint(edge2node->pos) {
   $parametricInputEdgeControls.clear() ; $parametricInputEdgeError.clear() ;
   const bool reverse=$edge2node[1]->$fileNumber(pos)<$edge2node[0]->$fileNumber(pos) ;
-  for(unsigned i=0;i<2;++i) if(!$edge2node[i]->$parametricGeometryRowError.empty())
-    $parametricInputEdgeError=$edge2node[i]->$parametricGeometryRowError ;
+  for(unsigned i=0;i<2;++i) {
+    if(!$edge2node[i]->$parametricGeometryRowError.empty())
+      $parametricInputEdgeError=$edge2node[i]->$parametricGeometryRowError ;
+    if(!finiteGeometryVector($edge2node[i]->$parametricGeometryPos))
+      $parametricInputEdgeError="displaced node position must be finite" ;
+  }
   const auto &rows=$edge2node[reverse ? 1:0]->$parametricGeometryRows ;
   const int other=$edge2node[reverse ? 0:1]->$fileNumber(pos) ;
   const auto found=std::lower_bound(rows.begin(),rows.end(),other,
     [](const auto &row,int vertex) { return row.otherVertex<vertex ; }) ;
-  if(found!=rows.end() && found->otherVertex==other)
-    $parametricInputEdgeControls={found->firstControl,found->secondControl} ;
+  if(found!=rows.end() && found->otherVertex==other) {
+    const auto &a=$edge2node[reverse ? 1:0]->$parametricGeometryPos ;
+    const auto &b=$edge2node[reverse ? 0:1]->$parametricGeometryPos ;
+    vect3d first,second ;
+    for(unsigned d=0;d<3;++d) {
+      const long double delta=static_cast<long double>(b[d])-a[d] ;
+      first[d]=a[d]+delta/3 ; second[d]=a[d]+2*delta/3 ;
+    }
+    first+=found->first ; second+=found->second ;
+    $parametricInputEdgeControls={first,second} ;
+    if(!finiteGeometryVector(first) || !finiteGeometryVector(second))
+      $parametricInputEdgeError="displaced edge controls must be finite" ;
+  }
 }
 
 $rule unit(parametricSuppliedGeometryPairs), constraint(UNIVERSE) { $parametricSuppliedGeometryPairs=0 ; }
@@ -253,10 +329,10 @@ $rule pointwise(parametricCellHistory <- parametricHistoryInput), constraint(geo
 } ;
 
 $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCell,parametricInitialError <- parametricCellHistory,fileNumber(geom_cells),
-  (lower,upper,boundary_map)->fileNumber(face2node), (lower,upper,boundary_map)->face2node->(pos,fileNumber(pos)),
+  (lower,upper,boundary_map)->fileNumber(face2node), (lower,upper,boundary_map)->face2node->(parametricGeometryPos,parametricGeometryRowError,fileNumber(pos)),
   (lower,upper,boundary_map)->face2edge->(fileNumber(edge2node),parametricInputEdgeControls,parametricInputEdgeError),
   (lower,upper,boundary_map)->face2edge->edge2node->fileNumber(pos),parametricGeometryPairsValid,
-  parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis), constraint(geom_cells) {
+  parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis,parametricEdgeDisplacementsInput), constraint(geom_cells) {
   $initialParametricHistory = $parametricCellHistory ; $initialParametricCell = P::ParametricCellData() ; $parametricInitialError.clear() ; $parametricTopology.clear() ;
   try {
     if(!$parametricGeometryPairsValid) throw std::invalid_argument("cubic geometry names a pair that is not a source edge") ;
@@ -266,7 +342,9 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
     const auto addFace = [&](int face, bool reverse) {
       faceIds.push_back($*fileNumber(face2node)[face]) ; std::vector<P::EntityId> loop ;
       for(int node: $*face2node[face]) {
-        const auto id = $*fileNumber(pos)[node] ; const auto &p = $*pos[node] ;
+        if(!$*parametricGeometryRowError[node].empty()) throw std::invalid_argument($*parametricGeometryRowError[node]) ;
+        const auto id = $*fileNumber(pos)[node] ; const auto &p = $*parametricGeometryPos[node] ;
+        if(!finiteGeometryVector(p)) throw std::invalid_argument("displaced node position must be finite") ;
         loop.push_back(id) ; positions[id] = {{p.x,p.y,p.z} } ;
       }
       if(reverse) std::reverse(loop.begin(),loop.end()) ; loops.push_back(std::move(loop)) ;
@@ -288,7 +366,7 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
     $parametricTopology = P::encodeParametricTopology(topology) ; std::vector<P::Point> corners ;
     for(unsigned v = 0; v < topology.vertexCount(); ++v) corners.push_back(positions.at(topology.vertexId(v))) ;
     P::ParametricEdgeControls controls ;
-    if(!edgeControls.empty()) {
+    if($parametricEdgeDisplacementsInput!=0) {
       controls.resize(topology.edgeCount()) ;
       for(unsigned e=0;e<topology.edgeCount();++e) {
         const auto found=edgeControls.find(topology.edgeId(e)) ;

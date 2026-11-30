@@ -2109,9 +2109,7 @@ namespace Loci {
     Loci::Abort() ;
   }
 
-  //create a new store new_pos from pos and inner_nodes
-  //re_number the nodes in pos and inner_nodes,
-  //and then redistribute them across the processes
+  /// Number and distribute the supplied source positions and refinement nodes.
   void createVOGNode(store<vector3d<double> > &new_pos,
                      const store<Loci::FineNodes> &inner_nodes_cell,
                      const store<Loci::FineNodes> &inner_nodes_face,
@@ -2119,15 +2117,16 @@ namespace Loci {
                      
                      int& num_nodes,
                      fact_db & facts,//in global numbering
-                     vector<entitySet>& nodes_ptn
+                     vector<entitySet>& nodes_ptn,
+                     const store<vector3d<double> > &pos
                      ){
-    //get store pos
-    store<vector3d<double> > pos;
-    pos =  facts.get_variable("pos");
+
+    // Original ownership excludes cloned positions returned by a query.
+    const entitySet source_nodes = facts.get_variable("pos")->domain();
 
     if(MPI_processes == 1){
       //firsr write out numNodes
-      long  num_original_nodes  = pos.domain().size();
+      long  num_original_nodes  = source_nodes.size();
       long  num_inner_nodes  = 0;
       FORALL(inner_nodes_cell.domain(), cc){
         num_inner_nodes += inner_nodes_cell[cc].size();
@@ -2145,7 +2144,7 @@ namespace Loci {
       new_pos.allocate(new_domain);
     
       entitySet::const_iterator nei = new_domain.begin();
-      entitySet::const_iterator ei = pos.domain().begin();
+      entitySet::const_iterator ei = source_nodes.begin();
     
       for(long count = 0; count < num_original_nodes; count++, nei++, ei++){
         new_pos[*nei] = pos[*ei];
@@ -2195,7 +2194,7 @@ namespace Loci {
       entitySet local_edges = *my_edges;
       entitySet local_faces =  *my_faces;
       entitySet local_cells =   *my_geom_cells;
-      entitySet local_nodes =  pos.domain();
+      entitySet local_nodes = source_nodes;
 
       //before write out,create stores for pos and inner_nodes which
       //are ordered across processors in the file numbering, the domain of this container

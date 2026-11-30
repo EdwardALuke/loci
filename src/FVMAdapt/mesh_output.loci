@@ -222,10 +222,10 @@ $rule pointwise(fineCellDepth <- balancedParametricCell), conditional(parametric
 // Physical positions from retained root coordinates
 //-----------------------------------------------------------------------------
 
-$rule pointwise(inner_nodes_edge <- parametricEdgeNodeKeys,parametricSourceEdgeGeometry,edge2node->(pos,fileNumber(pos))), conditional(parametricAccepted), constraint(edge2node->pos) {
+$rule pointwise(inner_nodes_edge <- parametricEdgeNodeKeys,parametricSourceEdgeGeometry,edge2node->(parametricGeometryPos,fileNumber(pos))), conditional(parametricAccepted), constraint(edge2node->pos) {
   try {
     const bool reverse = $edge2node[1]->$fileNumber(pos) < $edge2node[0]->$fileNumber(pos) ;
-    const vect3d &first = $edge2node[reverse ? 1 : 0]->$pos, &second = $edge2node[reverse ? 0 : 1]->$pos ;
+    const vect3d &first = $edge2node[reverse ? 1 : 0]->$parametricGeometryPos, &second = $edge2node[reverse ? 0 : 1]->$parametricGeometryPos ;
     $inner_nodes_edge.clear() ;
     for(const auto &key : decodeParametricNodeKeys($parametricEdgeNodeKeys)) {
       const auto p=$parametricSourceEdgeGeometry.position({first.x,first.y,first.z},{second.x,second.y,second.z},key.reference.point[0].value()) ;

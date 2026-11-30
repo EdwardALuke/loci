@@ -49,6 +49,16 @@ Placing the controls one-third and two-thirds along the straight segment gives
 ordinary linear interpolation. Reversing an edge reverses all four points:
 `P3, P2, P1, P0`, with local coordinate `1-t`.
 
+Source geometry is supplied as displacements in the grid's XYZ coordinates.
+A node displacement is added to its original VOG position. The two edge
+displacements are added to the one-third and two-thirds points between the
+displaced endpoints. Zero edge displacements give a straight edge. Reversing
+an edge swaps its two displacement vectors without negating them.
+
+Accepted displacements are saved with the adaptation state. Refinement and
+coarsening reuse this geometry; loading a saved plan does not apply the
+displacements to an already displaced mesh.
+
 For a child retaining the interval `[a,b]`, its coordinate `s` evaluates the
 original curve at `t = a + (b-a)*s`. A split at `t = 1/2` need not divide the
 curve's physical length equally.

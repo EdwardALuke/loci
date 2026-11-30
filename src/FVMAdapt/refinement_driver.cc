@@ -66,14 +66,25 @@ namespace FVMAdapt {
       return failed ;
     }
 
+    /// Retain an accepted input independently of the caller's mutable store.
+    template<class T>
+    storeRepP copyGeometryInput(storeRepP input) {
+      const_store<T> values=input ;
+      store<T> copy ;
+      copy.allocate(values.domain()) ;
+      for(int entity:values.domain()) copy[entity]=values[entity] ;
+      return copy.Rep() ;
+    }
+
     /// Assemble accepted rule outputs into a grid with the requested cell fields and face patches.
     CPTR<refinedGridData> buildRefinedGrid(fact_db &facts,const std::string &mesh,const RefinementOptions &options) {
       CPTR<refinedGridData> grid=new refinedGridData ;
       readBCfromVOG(mesh,grid->boundary_ids) ;
       store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),
         faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
+      store<vector3d<double>> positions=facts.get_variable("parametricGeometryPos") ;
       int nodeCount=0,faceCount=0,cellCount=0 ;
-      createVOGNode(grid->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,grid->local_nodes) ;
+      createVOGNode(grid->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,grid->local_nodes,positions) ;
 
       store<FineFaces> cellFaces=facts.get_variable("fine_faces_cell"),faces=facts.get_variable("fine_faces") ;
       createVOGFace(nodeCount,cellFaces,faces,facts,faceCount,cellCount,grid->new_cl,grid->new_cr,
@@ -149,10 +160,17 @@ namespace FVMAdapt {
       *savedHistory=state.histories ;
       facts.create_fact("parametricHistoryInput",savedHistory) ;
 
-      blackbox<storeRepP> cubicInput ;
-      cubicInput.set_entitySet(~EMPTY) ;
-      *cubicInput=options.cubicEdges ;
-      facts.create_fact("parametricCubicGeometryInput",cubicInput) ;
+      const storeRepP nodeDisplacements=options.nodeDisplacements!=0
+        ? options.nodeDisplacements:state.nodeDisplacements ;
+      const storeRepP edgeDisplacements=options.edgeDisplacements!=0
+        ? options.edgeDisplacements:state.edgeDisplacements ;
+      blackbox<storeRepP> nodeInput,edgeInput ;
+      nodeInput.set_entitySet(~EMPTY) ;
+      edgeInput.set_entitySet(~EMPTY) ;
+      *nodeInput=nodeDisplacements ;
+      *edgeInput=edgeDisplacements ;
+      facts.create_fact("parametricNodeDisplacementsInput",nodeInput) ;
+      facts.create_fact("parametricEdgeDisplacementsInput",edgeInput) ;
 
       installRefinementOptions(facts,options) ;
       setInputParameter(facts,"parametricHistoryReplay",tags==0 && output.tagFile.empty() &&
@@ -167,7 +185,7 @@ namespace FVMAdapt {
         facts.create_fact("parametricParentHistoryInput",parent) ;
       }
 
-      const std::string initialResults="initialParametricCell,initialParametricHistory,parametricTopology,parametricInitialError" ;
+      const std::string initialResults="initialParametricCell,initialParametricHistory,parametricTopology,parametricInitialError,parametricGeometryPos" ;
       std::string initialQuery=initialResults ;
       const std::string inputName=options.tagLocation=="nodes" ? "inputTagsData":"inputCellTagsData" ;
       if(!output.tagFile.empty()) {
@@ -191,6 +209,7 @@ namespace FVMAdapt {
       facts.create_fact("preparedParametricCell",facts.get_variable("initialParametricCell")) ;
       facts.create_fact("preparedParametricHistory",facts.get_variable("initialParametricHistory")) ;
       facts.create_fact("preparedParametricTopology",facts.get_variable("parametricTopology")) ;
+      facts.create_fact("preparedParametricGeometryPos",facts.get_variable("parametricGeometryPos")) ;
       if(!output.tagFile.empty()) {
         blackbox<std::vector<char>> input=facts.get_variable(inputName) ;
         store<char> marking ;
@@ -269,7 +288,7 @@ namespace FVMAdapt {
           hdf5CloseFile(file) ;
         }
         facts.create_fact("volTagInput",volumeTags) ;
-        query+=",inner_nodes_cell,inner_nodes_face,inner_nodes_edge,fine_faces_cell,fine_faces,volTag_blackbox" ;
+        query+=",parametricGeometryPos,inner_nodes_cell,inner_nodes_face,inner_nodes_edge,fine_faces_cell,fine_faces,volTag_blackbox" ;
         if(output.transferData || options.faceHistory) query+=",cell2parentData" ;
         if(!output.cellParents.empty()) query+=",cell2parent_output" ;
         if(options.faceHistory)
@@ -301,7 +320,14 @@ namespace FVMAdapt {
       }
 
       blackbox<RefinementState> next=facts.get_variable("parametricOutputState") ;
+      const auto retainGeometry=[&]() {
+        next->nodeDisplacements=options.nodeDisplacements!=0
+          ? copyGeometryInput<vector3d<double>>(nodeDisplacements):state.nodeDisplacements ;
+        next->edgeDisplacements=options.edgeDisplacements!=0
+          ? copyGeometryInput<std::vector<EdgeDisplacementInput>>(edgeDisplacements):state.edgeDisplacements ;
+      } ;
       if(output.historyOnly) {
+        retainGeometry() ;
         state=*next ;
         state.source=mesh ;
         return true ;
@@ -332,10 +358,16 @@ namespace FVMAdapt {
         prepareParametricFaceState(*candidate,casename,state.faces,state.histories,next->histories,cellParents) ;
 
       // Publish the completed mesh and its transfer data.
+      retainGeometry() ;
       if(output.transferData) {
         DataXFER_DB.insertItem("c2p",cellParents) ;
         DataXFER_DB.insertItem("parametricHistory",next->histories) ;
         DataXFER_DB.insertItem("cellweights",next->weights) ;
+        for(const auto &entry:{std::make_pair("parametricNodeDisplacements",next->nodeDisplacements),
+                               std::make_pair("parametricEdgeDisplacements",next->edgeDisplacements)}) {
+          if(entry.second!=0) DataXFER_DB.insertItem(entry.first,entry.second) ;
+          else DataXFER_DB.deleteItem(entry.first) ;
+        }
       }
       state=*next ;
       state.source=mesh ;

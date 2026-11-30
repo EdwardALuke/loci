@@ -32,6 +32,7 @@
 
 $include "FVM.lh"
 $include "fvmadapt_internal.lh"
+$include "FVMAdapt/parametric_adapt.lh"
 
 using std::cerr ;
 using std::cout ;
@@ -65,14 +66,14 @@ vector<pair<string,entitySet> > getVOGTagFromLocal(const vector<pair<string,
                                                    int num_original_faces);
 
 $rule blackbox(node_output <- outfile_par, meshfile_par, inner_nodes_cell,
-inner_nodes_face, inner_nodes_edge), option(disable_threading) {
+inner_nodes_face, inner_nodes_edge, parametricGeometryPos), option(disable_threading) {
   hid_t file_id = Loci::writeVOGOpen($outfile_par) ;
   vector<pair<int,string> > boundary_ids ;
 
   // process 0 read in boundary_ids and broadcast it to all prcesses
   Loci::readBCfromVOG($meshfile_par, boundary_ids) ;
   Loci::writeVOGSurf(file_id,boundary_ids) ;
-  Loci::storeRepP pos = Loci::exec_current_fact_db->get_variable("pos") ;
+  Loci::storeRepP pos = $*parametricGeometryPos.Rep() ;
   writeVOGNode(file_id, pos, $*inner_nodes_cell, $*inner_nodes_face,
                $*inner_nodes_edge) ;
   Loci::writeVOGClose(file_id) ;

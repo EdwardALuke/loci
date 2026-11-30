@@ -37,42 +37,46 @@ namespace Loci {
     CELL_CHANGE_UNKNOWN = 3
   } ;
 
-  /// Two cubic controls directed from this row's zero-based original vertex file ID to otherVertex.
-  /// Control positions use the original grid's coordinates and units.
-  struct CubicEdgeInput {
+  /// XYZ offsets from the chord thirds between displaced endpoints, in grid units.
+  /// The edge runs from this row's original vertex file ID to otherVertex.
+  struct EdgeDisplacementInput {
     int otherVertex = -1 ; ///< Higher original vertex file ID.
-    vector3d<double> firstControl, secondControl ;
+    vector3d<double> first{0,0,0}, second{0,0,0} ;
   } ;
 
-  /// Write the other endpoint and the two cubic controls as text.
-  inline std::ostream &operator<<(std::ostream &out,const CubicEdgeInput &edge) {
-    return out<<edge.otherVertex<<' '<<edge.firstControl<<' '<<edge.secondControl ;
+  /// Write the other endpoint and its two control offsets.
+  inline std::ostream &operator<<(std::ostream &out,const EdgeDisplacementInput &edge) {
+    return out<<edge.otherVertex<<' '<<edge.first<<' '<<edge.second ;
   }
 
-  /// Read the other endpoint and the two cubic controls from text.
-  inline std::istream &operator>>(std::istream &in,CubicEdgeInput &edge) {
-    return in>>edge.otherVertex>>edge.firstControl>>edge.secondControl ;
+  /// Read the other endpoint and its two control offsets.
+  inline std::istream &operator>>(std::istream &in,EdgeDisplacementInput &edge) {
+    return in>>edge.otherVertex>>edge.first>>edge.second ;
   }
 
-  /// Describe cubic edge controls for Loci containers.
-  template<> struct data_schema_traits<CubicEdgeInput> {
+  /// Describe edge offsets for Loci containers.
+  template<> struct data_schema_traits<EdgeDisplacementInput> {
     typedef IDENTITY_CONVERTER Schema_Converter ;
     static DatatypeP get_type() {
-      CompoundDatatypeP type=CompoundFactory(CubicEdgeInput()) ;
-      LOCI_INSERT_TYPE(type,CubicEdgeInput,otherVertex) ;
-      LOCI_INSERT_TYPE(type,CubicEdgeInput,firstControl) ;
-      LOCI_INSERT_TYPE(type,CubicEdgeInput,secondControl) ;
+      CompoundDatatypeP type=CompoundFactory(EdgeDisplacementInput()) ;
+      LOCI_INSERT_TYPE(type,EdgeDisplacementInput,otherVertex) ;
+      LOCI_INSERT_TYPE(type,EdgeDisplacementInput,first) ;
+      LOCI_INSERT_TYPE(type,EdgeDisplacementInput,second) ;
       return DatatypeP(type) ;
     }
   } ;
 
   /// Input, geometry and balancing controls for online adaptation.
   struct RefinementOptions {
-    /// Optional store<vector<CubicEdgeInput>>, partitioned in original-node file order.
+    /// Optional store<vector3d<double>> of offsets from original node positions.
+    /// File rows cover all original nodes; zero entries leave nodes unchanged.
+    /// Null retains saved offsets, or means zero on first initialization.
+    storeRepP nodeDisplacements = 0 ;
+    /// Optional store<vector<EdgeDisplacementInput>>, partitioned in original-node file order.
     /// Rank-ordered contiguous ranges cover all original nodes; empty rows are allowed.
-    /// Null preserves saved geometry, or uses straight edges for a new source.
-    /// Supplied curves must match saved geometry on replay.
-    storeRepP cubicEdges = 0 ;
+    /// Null retains saved offsets, or means straight edges on first initialization.
+    /// Supplied geometry must match saved geometry on replay.
+    storeRepP edgeDisplacements = 0 ;
     FVMAdapt::MeshQualityOptions quality ; ///< Optional physical-mesh quality acceptance.
     std::string sourceFile ; ///< Optional spacing source file; choose this or regionFile.
     std::string regionFile ; ///< Optional XML region, recursively refined using minEdgeLength.
@@ -105,6 +109,8 @@ namespace Loci {
     storeRepP histories ; ///< store<vector<unsigned char>>: accepted records for original cells.
     storeRepP weights ; ///< store<int>: partition weights for the original cells.
     std::string source ; ///< Original VOG path.
+    storeRepP nodeDisplacements = 0 ; ///< Accepted original-node offsets in file order.
+    storeRepP edgeDisplacements = 0 ; ///< Accepted original-edge offsets in node file rows.
     /// Installed face state of the accepted mesh, when requested.
     /// Refresh from getFaceState(newFacts) after installing each accepted mesh.
     FaceStateP faces ;
@@ -116,7 +122,8 @@ namespace Loci {
                      const store<Loci::FineNodes> &inner_nodes_edge,
                      int& num_nodes,
                      fact_db & facts,//in global numbering
-                     vector<entitySet>& nodes_ptn) ;
+                     vector<entitySet>& nodes_ptn,
+                     const store<vector3d<double> > &pos) ;
 
   void createVOGFace(int numNodes,
                      const store<Loci::FineFaces> &fine_faces_cell,

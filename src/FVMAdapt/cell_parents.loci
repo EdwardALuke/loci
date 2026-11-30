@@ -103,7 +103,7 @@ $rule pointwise(parametricParentHistory <- parametricParentHistoryInput), constr
 } ;
 
 $rule pointwise(priority::plan::parametricDonorCell,priority::plan::parametricParentError <- parametricParentHistory,parametricTopology,initialParametricCell,
-  (lower,upper,boundary_map)->face2node->(pos,fileNumber(pos)),parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis),
+  (lower,upper,boundary_map)->face2node->(parametricGeometryPos,fileNumber(pos)),parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis),
   constraint(geom_cells) {
   $parametricParentError.clear() ;
   try {
@@ -112,7 +112,7 @@ $rule pointwise(priority::plan::parametricDonorCell,priority::plan::parametricPa
     std::map<P::EntityId,P::Point> positions ;
     const auto addFace=[&](int face) {
       for(int node:$*face2node[face]) {
-        const auto &p=$*pos[node] ; positions[$*fileNumber(pos)[node]]=P::Point{p.x,p.y,p.z} ;
+        const auto &p=$*parametricGeometryPos[node] ; positions[$*fileNumber(pos)[node]]=P::Point{p.x,p.y,p.z} ;
       }
     } ;
     for(int face:$lower) addFace(face) ; for(int face:$upper) addFace(face) ; for(int face:$boundary_map) addFace(face) ;

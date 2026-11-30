@@ -320,7 +320,7 @@ namespace FVMAdapt {
       const auto &hex=*result.data_->hex() ;
       if(!selection.corner() || axis>=0 || hex.topology!=topology || hex.corners!=corners)
         throw std::invalid_argument("saved compact hex source or split family differs") ;
-      if(!unspecified) checkParametricSource(topology,corners,*hex.sourceMap(),controls,limits.jacobian) ;
+      if(!controls.empty()) checkParametricSource(topology,corners,*hex.sourceMap(),controls,limits.jacobian) ;
       return result ;
     }
     if(record.empty() && selection.corner() && unspecified) {
