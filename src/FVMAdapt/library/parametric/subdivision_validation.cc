@@ -94,6 +94,53 @@ namespace detail {
         throw std::invalid_argument("accepted refinement vertices differ from request") ;
     }
 
+    /// An affine box matches the requested intervals through a positive signed axis permutation.
+    void tensorChildMatches(const Child &child, Shape shape,
+                           const std::array<std::array<Fraction,2>,3> &intervals, ExactBudget &budget) {
+      if(child.shape != shape)
+        throw std::invalid_argument("accepted refinement child has the wrong shape") ;
+      const auto &element = referenceElement(shape) ;
+      budget.operations(32+24*element.vertexCount) ;
+      const auto &placement = child.placement ;
+      for(const auto &value : placement.origin) budget.check(value) ;
+      for(const auto &column : placement.columns) for(const auto &value : column) budget.check(value) ;
+
+      std::array<unsigned,3> axes{} ;
+      bool reversed = false ;
+      for(unsigned local = 0; local < element.dimension; ++local) {
+        unsigned axis = element.dimension ;
+        for(unsigned d = 0; d < 3; ++d) {
+          if(placement.columns[local][d] == 0) continue ;
+          if(d >= element.dimension || axis != element.dimension)
+            throw std::invalid_argument("accepted refinement vertices differ from request") ;
+          axis = d ;
+        }
+        if(axis == element.dimension)
+          throw std::invalid_argument("accepted refinement child has nonpositive orientation") ;
+        for(unsigned previous = 0; previous < local; ++previous) {
+          if(axes[previous] == axis)
+            throw std::invalid_argument("accepted refinement child has nonpositive orientation") ;
+          if(axes[previous] > axis) reversed = !reversed ;
+        }
+        axes[local] = axis ;
+        if(placement.columns[local][axis] < 0) reversed = !reversed ;
+      }
+      if(reversed)
+        throw std::invalid_argument("accepted refinement child has nonpositive orientation") ;
+
+      for(unsigned local = 0; local < element.dimension; ++local) {
+        const unsigned axis = axes[local] ;
+        const auto &start = placement.origin[axis] ;
+        const Fraction end = start+placement.columns[local][axis] ;
+        budget.check(end) ;
+        if(std::min(start,end) != intervals[axis][0] || std::max(start,end) != intervals[axis][1])
+          throw std::invalid_argument("accepted refinement vertices differ from request") ;
+      }
+      for(unsigned d = element.dimension; d < 3; ++d)
+        if(placement.origin[d] != 0)
+          throw std::invalid_argument("accepted refinement vertices differ from request") ;
+    }
+
     /// List exact child vertex sets for a triangle request.
     Pattern triangles(const TriangleSplit &request, ExactBudget &budget) {
       const ReferencePoint a = {{0,0,0}}, b = {{1,0,0}}, c = {{0,1,0}} ;
@@ -182,14 +229,7 @@ namespace detail {
         for(unsigned d = 0; d < 3; ++d) {
           intervals[d] = interval(request.cuts[d],index%counts[d]) ; index /= counts[d] ;
         }
-        Vertices vertices ;
-        for(unsigned v = 0; v < element.vertexCount; ++v) {
-          ReferencePoint point = {{0,0,0}} ;
-          for(unsigned d = 0; d < element.dimension; ++d)
-            point[d] = intervals[d][element.vertices[v][d] == 0 ? 0 : 1] ;
-          vertices.push_back(std::move(point)) ;
-        }
-        childMatches(children[ordinal],parent,std::move(vertices),budget) ;
+        tensorChildMatches(children[ordinal],parent,intervals,budget) ;
       }
     }
   }
