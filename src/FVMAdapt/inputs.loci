@@ -25,13 +25,26 @@ $type preparedParametricGeometryPos store<vect3d> ;
 /// Imported node offsets on original nodes.
 $type parametricNodeDisplacement store<vect3d> ;
 
-$rule pointwise(priority::prepared::parametricGeometryPos <- preparedParametricGeometryPos), constraint(pos) {
+/// Later queries use prepared source facts without importing geometry again.
+$type parametricSourcePrepared param<bool> ;
+$type parametricReadSource Constraint ;
+$type parametricUsePreparedSource Constraint ;
+
+$rule default(parametricSourcePrepared) { $parametricSourcePrepared=false ; }
+
+$rule constraint(parametricReadSource,parametricUsePreparedSource <- parametricSourcePrepared) {
+  $parametricReadSource=EMPTY ;
+  $parametricUsePreparedSource=EMPTY ;
+  if($parametricSourcePrepared) $parametricUsePreparedSource=~EMPTY ;
+  else $parametricReadSource=~EMPTY ;
+}
+
+$rule pointwise(parametricGeometryPos <- preparedParametricGeometryPos), constraint(pos,parametricUsePreparedSource) {
   $parametricGeometryPos=$preparedParametricGeometryPos ;
 }
 
-$rule pointwise(priority::prepared::initialParametricCell,priority::prepared::initialParametricHistory,
-  priority::prepared::parametricTopology,priority::prepared::parametricInitialError <-
-  preparedParametricCell,preparedParametricHistory,preparedParametricTopology), constraint(geom_cells) {
+$rule pointwise(initialParametricCell,initialParametricHistory,parametricTopology,parametricInitialError <-
+  preparedParametricCell,preparedParametricHistory,preparedParametricTopology), constraint(geom_cells,parametricUsePreparedSource) {
   $initialParametricCell=$preparedParametricCell ;
   $initialParametricHistory=$preparedParametricHistory ;
   $parametricTopology=$preparedParametricTopology ;
@@ -258,7 +271,7 @@ $rule pointwise(parametricNodeDisplacement,parametricGeometryRows,parametricGeom
 } ;
 
 /// Offsets are applied to original positions, never to a preceding adapted mesh.
-$rule pointwise(parametricGeometryPos <- pos,parametricNodeDisplacement) {
+$rule pointwise(parametricGeometryPos <- pos,parametricNodeDisplacement), constraint(pos,parametricReadSource) {
   $parametricGeometryPos=$pos+$parametricNodeDisplacement ;
 }
 
@@ -332,7 +345,8 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
   (lower,upper,boundary_map)->fileNumber(face2node), (lower,upper,boundary_map)->face2node->(parametricGeometryPos,parametricGeometryRowError,fileNumber(pos)),
   (lower,upper,boundary_map)->face2edge->(fileNumber(edge2node),parametricInputEdgeControls,parametricInputEdgeError),
   (lower,upper,boundary_map)->face2edge->edge2node->fileNumber(pos),parametricGeometryPairsValid,
-  parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis,parametricEdgeDisplacementsInput), constraint(geom_cells) {
+  parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis,parametricEdgeDisplacementsInput),
+  constraint(geom_cells,parametricReadSource) {
   $initialParametricHistory = $parametricCellHistory ; $initialParametricCell = P::ParametricCellData() ; $parametricInitialError.clear() ; $parametricTopology.clear() ;
   try {
     if(!$parametricGeometryPairsValid) throw std::invalid_argument("cubic geometry names a pair that is not a source edge") ;

@@ -82,7 +82,7 @@ namespace FVMAdapt {
       readBCfromVOG(mesh,grid->boundary_ids) ;
       store<FineNodes> cellNodes=facts.get_variable("inner_nodes_cell"),
         faceNodes=facts.get_variable("inner_nodes_face"),edgeNodes=facts.get_variable("inner_nodes_edge") ;
-      store<vector3d<double>> positions=facts.get_variable("parametricGeometryPos") ;
+      store<vector3d<double>> positions=facts.get_variable("preparedParametricGeometryPos") ;
       int nodeCount=0,faceCount=0,cellCount=0 ;
       createVOGNode(grid->new_pos,cellNodes,faceNodes,edgeNodes,nodeCount,facts,grid->local_nodes,positions) ;
 
@@ -210,6 +210,8 @@ namespace FVMAdapt {
       facts.create_fact("preparedParametricHistory",facts.get_variable("initialParametricHistory")) ;
       facts.create_fact("preparedParametricTopology",facts.get_variable("parametricTopology")) ;
       facts.create_fact("preparedParametricGeometryPos",facts.get_variable("parametricGeometryPos")) ;
+      param<bool> sourcePrepared=facts.get_variable("parametricSourcePrepared") ;
+      *sourcePrepared=true ;
       if(!output.tagFile.empty()) {
         blackbox<std::vector<char>> input=facts.get_variable(inputName) ;
         store<char> marking ;
@@ -288,7 +290,7 @@ namespace FVMAdapt {
           hdf5CloseFile(file) ;
         }
         facts.create_fact("volTagInput",volumeTags) ;
-        query+=",parametricGeometryPos,inner_nodes_cell,inner_nodes_face,inner_nodes_edge,fine_faces_cell,fine_faces,volTag_blackbox" ;
+        query+=",inner_nodes_cell,inner_nodes_face,inner_nodes_edge,fine_faces_cell,fine_faces,volTag_blackbox" ;
         if(output.transferData || options.faceHistory) query+=",cell2parentData" ;
         if(!output.cellParents.empty()) query+=",cell2parent_output" ;
         if(options.faceHistory)
