@@ -35,9 +35,8 @@ namespace {
   using detail::RecordWriter ;
   // Little-endian headers: "FVAG" for geometry and "FVAR" for refinement.
   constexpr std::uint32_t geometryMagic=0x47415646, historyMagic=0x52415646 ;
-  constexpr std::uint32_t geometryVersion=1, historyVersion=7 ;
+  constexpr std::uint32_t geometryVersion=1, historyVersion=8 ;
   constexpr std::size_t minFractionBytes=19 ; // Zero numerator and unit denominator.
-  constexpr std::size_t minChildBytes=1+12*minFractionBytes ;
   constexpr std::size_t minNodeBytes=28, minSplitBytes=30 ;
   constexpr std::uint64_t absent=std::numeric_limits<std::uint64_t>::max() ;
 
@@ -87,6 +86,28 @@ namespace {
     for(auto &column:result.columns)
       for(auto &value:column) value=in.fraction() ;
     return result ;
+  }
+
+  /// Recover the accepted native placement from its retained geometry.
+  Child nativeChild(const GeometryStore &geometry, MapId parent, MapId child, ExactBudget &retained) {
+    const auto *composed=std::get_if<ComposeRecord>(&geometry.record(child)) ;
+    if(!composed || composed->parent!=parent)
+      throw std::invalid_argument("snapshot child does not retain parent geometry") ;
+    const auto *affine=std::get_if<AffineRecord>(&geometry.record(composed->placement)) ;
+    if(!affine) throw std::invalid_argument("snapshot native child has no affine placement") ;
+
+    // Shared geometry references can expand into many copies of exact coordinates.
+    const auto retainInteger = [&](Fraction::Integer value) {
+      if(value<0) value=-value ;
+      retained.retain(value==0 ? 1 : boost::multiprecision::msb(value)/8+1) ;
+    } ;
+    const auto retainCoordinate = [&](const Fraction &value) {
+      retainInteger(value.numerator()) ; retainInteger(value.denominator()) ;
+    } ;
+    const auto &placement=affine->placement() ;
+    for(const auto &value:placement.origin) retainCoordinate(value) ;
+    for(const auto &column:placement.columns) for(const auto &value:column) retainCoordinate(value) ;
+    return {affine->shape,placement} ;
   }
 
   /// Write a counted array of physical or reference-space points.
@@ -603,9 +624,8 @@ namespace {
         }
         writePoints(out,planar.points) ;
         for(const auto &child:planar.children) for(unsigned vertex:child) out.u32(vertex) ;
-      } else for(const auto &child:split.construction->children) {
-        out.byte(shapeTag(child.shape)) ; writePlacement(out,child.placement) ;
       }
+      // Native children already reference their exact placements in the geometry table.
     }
     encodedIds=order.nodeIds ;
     return out.take() ;
@@ -660,7 +680,7 @@ namespace {
       const auto first=readIndex(in,nodeCount) ;
       const bool mapped=construction->family == SplitFamily::vertexVolume ;
       const bool planar=construction->family == SplitFamily::planar ;
-      const auto count=in.count(nodeCount-first,mapped ? 32 : (planar ? 16 : minChildBytes)) ;
+      const auto count=in.count(nodeCount-first,mapped ? 32 : (planar ? 16 : 0)) ;
       if(count==0 || first<=parent) throw std::invalid_argument("invalid snapshot child range") ;
       for(std::size_t child=first; child<first+count; ++child) {
         if(claimed[child] || nodes[child].parent!=parent || nodes[child].ordinal!=child-first)
@@ -702,10 +722,8 @@ namespace {
           throw std::length_error("snapshot construction storage limit exceeded") ;
         retained.retain(count*sizeof(Child)) ;
         construction->children.reserve(count) ;
-        for(std::size_t ordinal=0; ordinal<count; ++ordinal) {
-          const auto shape=readShape(in) ;
-          construction->children.push_back({shape,readPlacement(in)}) ;
-        }
+        for(std::size_t child=first; child<first+count; ++child)
+          construction->children.push_back(nativeChild(geometry,nodes[parent].map,nodes[child].map,retained)) ;
       }
       splits.push_back({parent,NodeRange(first,count),std::move(operation),std::move(construction)}) ;
     }
