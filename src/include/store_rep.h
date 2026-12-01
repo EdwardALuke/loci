@@ -35,6 +35,8 @@
 #include <ostream>
 #include <type_traits>
 #include <cstring>
+#include <memory>
+#include <algorithm>
 
 #include <data_traits.h>
 #include <mpi.h>
@@ -674,6 +676,48 @@ namespace Loci {
     position += sizeof(T)*num ;
     WARN(position>incount) ;
   }
+
+  /** ************************************************************************
+   *
+   * @brief scratchBuffer is a contiguous array of T used for temporary
+   * storage when container data is passed to memcpy, MPI, or HDF5.
+   * std::vector<bool> is a packed bit container that cannot provide a
+   * contiguous bool array, so container data must not be staged in a
+   * std::vector<T>.  scratchBuffer provides the subset of the std::vector
+   * interface used by the container I/O routines.
+   *
+   ** ************************************************************************/
+  template <class T> class scratchBuffer {
+    std::unique_ptr<T[]> buf ;
+    size_t sz ;
+  public:
+    typedef T value_type ;
+    scratchBuffer() : sz(0) {}
+    explicit scratchBuffer(size_t n) : buf(n>0?new T[n]():nullptr), sz(n) {}
+    scratchBuffer(scratchBuffer &&) = default ;
+    scratchBuffer &operator=(scratchBuffer &&) = default ;
+    size_t size() const { return sz ; }
+    bool empty() const { return sz == 0 ; }
+    T *data() { return buf.get() ; }
+    const T *data() const { return buf.get() ; }
+    T &operator[](size_t i) { return buf[i] ; fatal(i >= sz) ; }
+    const T &operator[](size_t i) const { return buf[i] ; fatal(i >= sz) ; }
+    /// Resize the buffer, preserving existing values like std::vector
+    void resize(size_t n) {
+      if(n == sz)
+        return ;
+      std::unique_ptr<T[]> nbuf(n>0?new T[n]():nullptr) ;
+      const size_t ncopy = std::min(n,sz) ;
+      for(size_t i=0;i<ncopy;++i)
+        nbuf[i] = buf[i] ;
+      buf.swap(nbuf) ;
+      sz = n ;
+    }
+    void swap(scratchBuffer &other) {
+      buf.swap(other.buf) ;
+      std::swap(sz,other.sz) ;
+    }
+  } ;
 
 }
 

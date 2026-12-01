@@ -39,7 +39,10 @@ namespace Loci {
       ci =  attrib_data.find(ii);
       if( ci != attrib_data.end() ) {
         const std::vector<T> &newVec = ci->second;
-        Loci::streamoutput(newVec.data(),newVec.size(),s) ;
+        for(size_t i = 0; i < newVec.size(); i++) {
+          const T val = newVec[i] ;
+          Loci::streamoutput(&val,1,s) ;
+        }
       }
     }ENDFORALL ;
 
@@ -72,8 +75,9 @@ namespace Loci {
 
     FORALL(e,ii) {
       for( size_t i = 0; i < size_t(size); i++) {
-        newVec[i] = T() ;
-        Loci::streaminput(newVec.data()+i,1,s) ;
+        T val = T() ;
+        Loci::streaminput(&val,1,s) ;
+        newVec[i] = val ;
       }
       attrib_data[ii] = newVec;
     } ENDFORALL ;
@@ -447,14 +451,15 @@ namespace Loci {
   void dstoreVecRepI<T>::packdata( IDENTITY_CONVERTER c, void *outbuf, int &position, 
                                    int outcount, const entitySet &eset ) 
   {
-    std::vector<T>   inbuf;
+    scratchBuffer<T> inbuf(size) ;
     entitySet :: const_iterator   ci;
     typename HASH_MAP(int,std::vector<T>)::const_iterator iter;
 
     for( ci = eset.begin(); ci != eset.end(); ++ci){
       iter = attrib_data.find(*ci);
       if( iter == attrib_data.end() )  continue;
-      inbuf = iter->second;
+      for( int i = 0; i < size; i++)
+        inbuf[i] = iter->second[i] ;
       cpypack(outbuf,position,outcount,inbuf.data(),size) ;
     }
   }
@@ -472,7 +477,7 @@ namespace Loci {
     typedef data_schema_traits<T> schema_traits; 
     typedef typename schema_traits::Converter_Base_Type dtype;
 
-    std::vector<dtype> inbuf;
+    scratchBuffer<dtype> inbuf;
 
     for( ci = eset.begin(); ci != eset.end(); ++ci) {
       iter = attrib_data.find(*ci);
@@ -516,7 +521,7 @@ namespace Loci {
                                      int &insize, const sequence &seq)
   {
 
-    std::vector<T>  outbuf(size);
+    scratchBuffer<T> outbuf(size) ;
     sequence :: const_iterator ci;
 
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
@@ -543,7 +548,7 @@ namespace Loci {
     typedef data_schema_traits<T> schema_traits;
     typedef typename schema_traits::Converter_Base_Type dtype;
 
-    std::vector<dtype> outbuf;
+    scratchBuffer<dtype> outbuf;
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
       if( attrib_data[*ci].size() < size) {
         attrib_data[*ci].resize(size);

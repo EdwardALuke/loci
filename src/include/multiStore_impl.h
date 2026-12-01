@@ -614,7 +614,7 @@ namespace Loci {
     typedef data_schema_traits<T> schema_traits;
     typedef typename schema_traits::Converter_Base_Type dtype;
 
-    std::vector<dtype> inbuf(maxStateSize);
+    scratchBuffer<dtype> inbuf(maxStateSize) ;
 
     for( ci = eset.begin(); ci != eset.end(); ++ci) {
       vecsize = end(*ci)-begin(*ci);
@@ -692,13 +692,14 @@ namespace Loci {
     typedef typename schema_traits::Converter_Base_Type dtype;
 
 
-    std::vector<dtype> outbuf;
+    scratchBuffer<dtype> outbuf ;
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
       int vsize  = end(*ci)-begin(*ci);
       for( int ivec = 0; ivec < vsize; ivec++) {
         int stateSize = 0 ;
         cpyunpack(inbuf,position,insize,&stateSize,1) ;
-        if( stateSize > outbuf.size() ) outbuf.resize(stateSize);
+        if(size_t(stateSize) > outbuf.size())
+          outbuf.resize(stateSize) ;
         cpyunpack(inbuf,position,insize,outbuf.data(),stateSize) ;
 
         typename schema_traits::Converter_Type  cvtr( base_ptr[*ci][ivec] );
@@ -791,7 +792,7 @@ namespace Loci {
       DatatypeP dp = qrep->getType() ;
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-      std::vector<T> tmp_array(dimension) ;
+      scratchBuffer<T> tmp_array(dimension) ;
       size_t tmp = 0 ;
       hid_t err = H5Dread(dataset,  datatype, memspace, dataspace,
                           H5P_DEFAULT, tmp_array.data()) ;
@@ -799,11 +800,11 @@ namespace Loci {
         cerr << "H5Dread() failed" << endl ;
       }
       int loc = 0 ;
-      for(entitySet::const_iterator si = eset.begin(); si != eset.end();++si) 
-        for(int ivec = 0; ivec < (fi.first_level)[loc]; ivec++) {
+      for(entitySet::const_iterator si = eset.begin(); si != eset.end();++si) {
+        for(int ivec = 0; ivec < (fi.first_level)[loc]; ivec++)
           base_ptr[*si][ivec] = tmp_array[tmp++] ;
-          loc++ ;
-        }
+        loc++ ;
+      }
       H5Sclose(memspace) ;
       H5Tclose(datatype) ;
     }
@@ -830,7 +831,7 @@ namespace Loci {
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
       std::vector<int> vint = fi.second_level ;
       typedef typename schema_traits::Converter_Base_Type dtype;
-      std::vector<dtype> tmp_array(dimension) ;    
+      scratchBuffer<dtype> tmp_array(dimension) ;    
       hid_t err = H5Dread(dataset,  datatype, memspace, dataspace,
                           H5P_DEFAULT, tmp_array.data()) ;
       if(err < 0) {
@@ -890,7 +891,7 @@ namespace Loci {
       DatatypeP dp = qrep->getType() ;
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-      std::vector<T> tmp_array(dimension) ;
+      scratchBuffer<T> tmp_array(dimension) ;
       size_t tmp = 0 ;
       int newsize = 0 ;
       for(entitySet::const_iterator si = eset.begin(); si != eset.end();++si) {
@@ -925,7 +926,7 @@ namespace Loci {
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
       typedef typename schema_traits::Converter_Base_Type dtype;
-      std::vector<dtype> tmp_array(dimension) ;
+      scratchBuffer<dtype> tmp_array(dimension) ;
       size_t tmp = 0 ;
       int stateSize = 0 ;
       int newsize = 0 ;

@@ -192,9 +192,13 @@ namespace Loci {
     if MPI_rank == 0, the caller will broadcast the data
     since no structure modification to the file, parallel version is not needed
   */
-  template<class T> void readVectorSerial(hid_t group_id,
+  // The vector routines below are templated on the buffer type V so that
+  // they accept both std::vector (for index data) and scratchBuffer (for
+  // container data, which may be bool).
+  template<class V> void readVectorSerial(hid_t group_id,
                                           const char *element_name,
-                                          std::vector<T> &v ) {
+                                          V &v ) {
+    typedef typename V::value_type T ;
     hsize_t    dimension;
     hid_t      dataset, dataspace;
 
@@ -209,7 +213,7 @@ namespace Loci {
       hid_t datatype = dp->get_hdf5_type() ;
       
       {
-        std::vector<T> tmp(dimension) ;
+        V tmp(dimension) ;
         v.swap(tmp) ;
       }
       
@@ -219,7 +223,7 @@ namespace Loci {
       H5Dclose(dataset);
       H5Tclose(datatype) ;
     } else {
-      std::vector<T> tmp ;
+      V tmp ;
       v.swap(tmp) ;
     }
   }
@@ -233,9 +237,10 @@ namespace Loci {
 
 
     //serial io version, called only if MPI_processes == 1 or MPI_rank==0
-    template<class T> void writeVectorSerialS(hid_t group_id,
+    template<class V> void writeVectorSerialS(hid_t group_id,
                                               const char *element_name,
-                                              std::vector<T> &v ) {
+                                              V &v ) {
+      typedef typename V::value_type T ;
       hsize_t array_size_combined = v.size() ;
       if(array_size_combined == 0)
         return ;
@@ -277,13 +282,14 @@ namespace Loci {
     //Since file_id and group_id is open for prime_comm, even just one process
     //write out data in serial, the dataset should be created by all processes in
     //prim_comm, otherwise the file won't be able to close properly
-    template<class T> void writeVectorSerialP(hid_t group_id,
+    template<class V> void writeVectorSerialP(hid_t group_id,
                                               const char *element_name,
-                                              std::vector<T> &v ,
+                                              V &v ,
                                               MPI_Comm prime_comm) {
 #ifndef H5_HAVE_PARALLEL
-      writeVectorSerialS(group_id,element_name,v,prime_comm) ;
+      writeVectorSerialS(group_id,element_name,v) ;
 #else
+      typedef typename V::value_type T ;
 
       hsize_t array_size_combined = v.size() ;
 
@@ -328,10 +334,11 @@ namespace Loci {
     }
 
     //-----------------------------------------------------------------------  
-    template<class T> void writeUnorderedVectorS(hid_t group_id,
+    template<class V> void writeUnorderedVectorS(hid_t group_id,
                                                  const char *element_name,
-                                                 std::vector<T> &v,
+                                                 V &v,
                                                  MPI_Comm comm) {
+      typedef typename V::value_type T ;
       int my_rank = 0 ;
       MPI_Comm_rank(comm,&my_rank) ;
       int procs = 1 ;
@@ -421,7 +428,7 @@ namespace Loci {
             continue ;
           int flag = 0 ;
           MPI_Send(&flag,1,MPI_INT,i,0,comm) ;
-          std::vector<T> rv(recv_sizes[i]) ;
+          scratchBuffer<T> rv(recv_sizes[i]) ;
           MPI_Status mstat ;
           MPI_Recv(rv.data(),sizeof(T)*recv_sizes[i],MPI_BYTE,i,0,comm,
                    &mstat) ;
@@ -448,17 +455,18 @@ namespace Loci {
     }
  
     //-----------------------------------------------------------------------  
-    template<class T> void writeUnorderedVectorS(hid_t group_id,
+    template<class V> void writeUnorderedVectorS(hid_t group_id,
                                                  const char *element_name,
-                                                 std::vector<T> &v) {
+                                                 V &v) {
       writeUnorderedVectorS(group_id,element_name,v,MPI_COMM_WORLD) ;
     }
   
     //-----------------------------------------------------------------------  
-    template<class T> void writeUnorderedVectorP(hid_t group_id,
+    template<class V> void writeUnorderedVectorP(hid_t group_id,
                                                  const char *element_name,
-                                                 std::vector<T> &v,
+                                                 V &v,
                                                  MPI_Comm prime_comm) {
+      typedef typename V::value_type T ;
       /*
         in serial version,  process 0 gathers all the data and write it out
         here in parallel version, each process performs parallel writing directly
@@ -563,9 +571,9 @@ namespace Loci {
     }
 
     //-----------------------------------------------------------------------  
-    template<class T> void writeUnorderedVectorP(hid_t group_id,
+    template<class V> void writeUnorderedVectorP(hid_t group_id,
                                                  const char *element_name,
-                                                 std::vector<T> &v
+                                                 V &v
                                                  ) {
       writeUnorderedVectorP(group_id,
                             element_name,
@@ -575,10 +583,11 @@ namespace Loci {
 
 
 
-    template<class T> void readUnorderedVectorS(hid_t group_id,
+    template<class V> void readUnorderedVectorS(hid_t group_id,
                                                 const char *element_name,
-                                                std::vector<T> &v,
+                                                V &v,
                                                 MPI_Comm comm) {
+      typedef typename V::value_type T ;
       int my_rank = 0 ;
       MPI_Comm_rank(comm,&my_rank) ;
       int procs = 1 ;
@@ -612,7 +621,7 @@ namespace Loci {
       int rem = array_size%procs ;
       int loc_array_size = delta + ((my_rank<rem)?1:0);
       {
-        std::vector<T> tmp(loc_array_size) ;
+        V tmp(loc_array_size) ;
         v.swap(tmp) ;
       }
 
@@ -635,7 +644,7 @@ namespace Loci {
           start += count ;
           for(int i=1;i<procs;++i) {
             count = delta + ((i<rem)?1:0) ;
-            std::vector<T> tmp(count) ;
+            scratchBuffer<T> tmp(count) ;
             H5Sselect_hyperslab(dataspace, H5S_SELECT_SET,
                                 &start,&stride,&count, NULL) ;
             memspace = H5Screate_simple(rank, &count, NULL) ;
@@ -650,7 +659,7 @@ namespace Loci {
           MPI_Recv(v.data(),loc_array_size*sizeof(T),MPI_BYTE,0,0,comm,&mstat) ;
         }
       } else {
-        std::vector<T> tmp ;
+        V tmp ;
         v.swap(tmp) ;
       }
       if(my_rank == 0) {
@@ -659,9 +668,9 @@ namespace Loci {
       }
     }
 
-    template<class T> void readUnorderedVectorP(hid_t group_id,
+    template<class V> void readUnorderedVectorP(hid_t group_id,
                                                 const char *element_name,
-                                                std::vector<T> &v,
+                                                V &v,
                                                 MPI_Comm prime_comm
                                                 ) {
 
@@ -669,6 +678,7 @@ namespace Loci {
 #ifndef H5_HAVE_PARALLEL
       readUnorderedVectorS(group_id,element_name,v,prime_comm) ;
 #else
+      typedef typename V::value_type T ;
       int procs = 1 ;
       MPI_Comm_size(MPI_COMM_WORLD,&procs) ;
 
@@ -696,7 +706,7 @@ namespace Loci {
         int loc_array_size = delta + ((mpi_rank<rem)?1:0);
 
         {
-          std::vector<T> tmp(loc_array_size) ;
+          V tmp(loc_array_size) ;
           v.swap(tmp) ;
         }
 
@@ -734,9 +744,9 @@ namespace Loci {
 
   //-----------------------------------------------------------------------  
   /*this is the general version for application developers*/ 
-  template<class T> void writeUnorderedVector(hid_t group_id,
+  template<class V> void writeUnorderedVector(hid_t group_id,
                                               const char *element_name,
-                                              std::vector<T> &v,
+                                              V &v,
                                               MPI_Comm prime_comm) {
    
     if(use_parallel_io) pio::writeUnorderedVectorP( group_id,
@@ -751,9 +761,9 @@ namespace Loci {
 
 
   //-----------------------------------------------------------------------  
-  template<class T> void writeUnorderedVector(hid_t group_id,
+  template<class V> void writeUnorderedVector(hid_t group_id,
                                               const char *element_name,
-                                              std::vector<T> &v
+                                              V &v
                                               ) {
     writeUnorderedVector(group_id,
                          element_name,
@@ -765,7 +775,7 @@ namespace Loci {
   template<class T> void writeUnorderedStore(hid_t file_id,
                                              const_store<T> &s, entitySet set,
                                              const char *name) {
-    std::vector<T> v(set.size()) ;
+    scratchBuffer<T> v(set.size()) ;
     size_t c = 0 ;
     FORALL(set,ii) {
       v[c++] = s[ii] ;
@@ -964,7 +974,7 @@ namespace Loci {
     //get positions std::vector
     entitySet local_edges_cut = gedge_pos.domain();
     int num_edge_nodes = local_edges_cut.size();
-    std::vector<T>  vpos(num_edge_nodes);
+    scratchBuffer<T>  vpos(num_edge_nodes);
     int cnt = 0 ;
     entitySet::const_iterator ei ;
     for(ei=local_edges_cut.begin();ei!=local_edges_cut.end();++ei)

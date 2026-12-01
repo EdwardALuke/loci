@@ -272,7 +272,10 @@ namespace Loci {
       ci =  attrib_data.find(ii);
       if( ci == attrib_data.end() ) continue;
       const std::vector<T> &vec =  ci->second;
-      Loci::streamoutput(vec.data(),vec.size(),s) ;
+      for(size_t i = 0; i < vec.size(); i++) {
+        const T val = vec[i] ;
+        Loci::streamoutput(&val,1,s) ;
+      }
     } ENDFORALL ;
 
     s << '}' << std::endl ;
@@ -374,7 +377,7 @@ namespace Loci {
     FORALL(eset,i) {
       int size = attrib_data[i].size() ;
       packsize += cpypacksize(&size,1) ;
-      packsize += cpypacksize(attrib_data[i].data(),size);
+      packsize += cpypacksize(static_cast<T *>(0),size);
     } ENDFORALL ;
     
     return packsize ;
@@ -451,15 +454,18 @@ namespace Loci {
                                      int outcount, const entitySet &eset )
   {
     int vsize ;
-    std::vector<T>   inbuf;
+    scratchBuffer<T> inbuf ;
     entitySet :: const_iterator   ci;
     typename HASH_MAP(int,std::vector<T> )::const_iterator iter;
 
     for( ci = eset.begin(); ci != eset.end(); ++ci){
       iter = attrib_data.find(*ci);
       if( iter != attrib_data.end() ) {
-        inbuf   = iter->second;
-        vsize   = inbuf.size();
+        vsize   = iter->second.size();
+        if(size_t(vsize) > inbuf.size())
+          inbuf.resize(vsize) ;
+        for( int i = 0; i < vsize; i++)
+          inbuf[i] = iter->second[i] ;
         cpypack(outbuf,position,outcount,&vsize,1) ;
         cpypack(outbuf,position,outcount,inbuf.data(),vsize) ;
       } 
@@ -480,7 +486,7 @@ namespace Loci {
     typedef data_schema_traits<T> schema_traits; 
     typedef typename schema_traits::Converter_Base_Type dtype;
 
-    std::vector<dtype> inbuf;
+    scratchBuffer<dtype> inbuf;
 
     for( ci = eset.begin(); ci != eset.end(); ++ci) {
       vsize = attrib_data[*ci].size();
@@ -490,7 +496,7 @@ namespace Loci {
           cvtr( attrib_data[*ci][ivec] );
 
         stateSize = cvtr.getSize();
-        inbuf.resize(stateSize);
+        if( size_t(stateSize) > inbuf.size() ) inbuf.resize(stateSize);
 
         cvtr.getState( inbuf.data(), stateSize);
 
@@ -527,13 +533,14 @@ namespace Loci {
   {
 
     unsigned int   vsize;
-    std::vector<T>  outbuf;
+    scratchBuffer<T> outbuf ;
     sequence :: const_iterator ci;
 
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
       cpyunpack(inbuf,position,insize,&vsize,1) ;
 
-      if( vsize > outbuf.size() ) outbuf.resize(vsize);
+      if(size_t(vsize) > outbuf.size())
+        outbuf.resize(vsize) ;
 
       attrib_data[*ci].resize(vsize);
       cpyunpack(inbuf,position,insize,outbuf.data(),vsize) ;
@@ -555,7 +562,7 @@ namespace Loci {
     typedef data_schema_traits<T> schema_traits;
     typedef typename schema_traits::Converter_Base_Type dtype;
 
-    std::vector<dtype> outbuf;
+    scratchBuffer<dtype> outbuf;
 
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
       if( !store_domain.inSet( *ci ) ) {

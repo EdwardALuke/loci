@@ -484,7 +484,7 @@ namespace Loci {
 
     typedef  data_schema_traits<T> schema_traits; 
     typedef typename schema_traits::Converter_Base_Type dtype;
-    std::vector<dtype>  inbuf;
+    scratchBuffer<dtype>  inbuf;
 
     //-------------------------------------------------------------------
     // Collect state data from each object and put into 1D array
@@ -533,7 +533,7 @@ namespace Loci {
 
     typedef  data_schema_traits<T> schema_traits; 
     typedef typename schema_traits::Converter_Base_Type dtype;
-    std::vector<dtype>  outbuf;
+    scratchBuffer<dtype>  outbuf;
 
     for( ci = seq.begin(); ci != seq.end(); ++ci) {
       int stateSize=0;
