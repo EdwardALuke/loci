@@ -151,7 +151,7 @@ namespace Loci {
    
 
     //pack data
-    std::vector<T> data(dom.size()) ;
+    scratchBuffer<T> data(dom.size()) ;
     int cnt = 0;
     FORALL(dom,ii) {
       data[cnt] = var[ii];
@@ -226,7 +226,7 @@ namespace Loci {
    
 
     //pack data
-    std::vector<T> data(dom.size()*vec_size) ;
+    scratchBuffer<T> data(dom.size()*vec_size) ;
     int cnt = 0;
     FORALL(dom,ii) {
       for(int i = 0; i < vec_size; i++)
@@ -280,9 +280,9 @@ namespace Loci {
       //pack fileids and data
      
       std::vector<int> fileids(dom.size()) ;
-      std::vector<T> data(dom.size()) ;
+      scratchBuffer<T> data(dom.size()) ;
 
-      dMap l2f ;
+      const_Map l2f ;
       l2f = df->l2f.Rep() ;
 
       int cnt = 0 ;
@@ -390,9 +390,9 @@ namespace Loci {
 
       // pack fileids and data 
       std::vector<int> fileids(dom.size()) ;
-      std::vector<T> data(dom.size()*vec_size);
+      scratchBuffer<T> data(dom.size()*vec_size);
     
-      dMap l2f ;
+      const_Map l2f ;
       l2f = df->l2f.Rep() ;
 
       int cnt = 0 ;
@@ -505,7 +505,7 @@ namespace Loci {
     if(!header.ordered){ //if store is unordered
 
       //read in fileID and data 
-      std::vector<T> data ;
+      scratchBuffer<T> data ;
       std::vector<int> fileID ;
       pmpi_readUnorderedVectorP(fh, moffset, fileID, comm, xfer_type) ;
       pmpi_readUnorderedVectorP(fh, moffset, data, comm, xfer_type) ;
@@ -526,7 +526,7 @@ namespace Loci {
       std::vector<int> recv_local_num ;
       distributeMapMultiStore(send_sz,recv_sz,recv_local_num,local_num,procID) ;
      
-      std::vector<T> recv_data ;
+      scratchBuffer<T> recv_data ;
       sendData(recv_data,send_sz,recv_sz,recv_local_num,data,procID) ;
   
      
@@ -550,7 +550,7 @@ namespace Loci {
     }else{//if the store is ordered in filenumbering
 
       //read in data 
-      std::vector<T> data ;
+      scratchBuffer<T> data ;
       pmpi_readUnorderedVectorP(fh, moffset, data, comm, xfer_type) ;
     
       //and close file
@@ -655,7 +655,7 @@ namespace Loci {
     if(!header.ordered){ //if store is unordered
     
       //read in fileID and data
-      std::vector<T> data ;
+      scratchBuffer<T> data ;
       std::vector<int> fileID ;
       pmpi_readUnorderedVectorP(fh, moffset, fileID, comm, xfer_type) ;
       data.resize(fileID.size()*vec_size);//must resize the vector to read in the data
@@ -676,7 +676,7 @@ namespace Loci {
       std::vector<int> recv_local_num ;
       distributeMapMultiStore(send_sz,recv_sz,recv_local_num,local_num,procID) ;
     
-      std::vector<T> recv_data ;
+      scratchBuffer<T> recv_data ;
       sendMultiData(recv_data,send_sz,recv_sz,recv_local_num,data,procID, vec_size) ;
 
    
@@ -720,7 +720,7 @@ namespace Loci {
 
     
       //read in data, the size of vector data must be set first
-      std::vector<T> data(dom.size()*vec_size) ;
+      scratchBuffer<T> data(dom.size()*vec_size) ;
       pmpi_readUnorderedDataVectorP(fh, moffset, data, comm, xfer_type) ;
     
       //and close file

@@ -56,9 +56,12 @@
 namespace Loci {   
   
   
-  template<class T> void pmpi_writeUnorderedVectorP(MPI_File fh,
+  // The vector routines below are templated on the buffer type V so that
+  // they accept both std::vector (for index data) and scratchBuffer (for
+  // container data, which may be bool).
+  template<class V> void pmpi_writeUnorderedVectorP(MPI_File fh,
                                                     MPI_Offset &moffset, 
-                                                    std::vector<T> &v,
+                                                    V &v,
                                                     MPI_Comm prime_comm,
                                                     int xfer_type) {
     /*this function write out the total size of v (one unsignd long) and the data in v
@@ -67,6 +70,7 @@ namespace Loci {
       moffset is used to specify the global location before writing ,
       and it is updated after writing
     */
+    typedef typename V::value_type T ;
     int mpi_size;
     int mpi_rank;
     MPI_Comm_rank(prime_comm, &mpi_rank);
@@ -112,10 +116,11 @@ namespace Loci {
 
  
  
-  template<class T> void pmpi_writeVectorSerialP(MPI_File fh,
+  template<class V> void pmpi_writeVectorSerialP(MPI_File fh,
                                                  MPI_Offset &moffset,
-                                                 std::vector<T> &v ,
+                                                 V &v ,
                                                  MPI_Comm prime_comm) {
+    typedef typename V::value_type T ;
     
     /*only process 0 write out data, independent only
       but v is available on all processes here
@@ -145,10 +150,11 @@ namespace Loci {
   
 
   
-  template<class T> void pmpi_readVectorSerialP(MPI_File fh,
+  template<class V> void pmpi_readVectorSerialP(MPI_File fh,
                                                 MPI_Offset& moffset,
-                                                std::vector<T> &v,
+                                                V &v,
                                                 MPI_Comm prime_comm){
+    typedef typename V::value_type T ;
     /*
       prime_rank 0 read all the data (in this application, the block_schedule and block_sets,
       these are vector<int>, consider small data, thus process 0 read it in and broadcast it
@@ -166,7 +172,7 @@ namespace Loci {
           v.resize(array_size_combined);
           MPI_File_read_at(fh, moffset, v.data(), array_size_combined*sizeof(T), MPI_BYTE, MPI_STATUS_IGNORE);
         }else {
-          std::vector<T> tmp ;
+          V tmp ;
           v.swap(tmp) ;
         }
         moffset += (MPI_Offset) array_size_combined*sizeof(T);
@@ -176,11 +182,12 @@ namespace Loci {
     }
   }
 
-  template<class T>
-  void pmpi_readUnorderedVectorP(MPI_File fh, MPI_Offset& moffset, std::vector<T> &v, MPI_Comm prime_comm, int xfer_type) {
+  template<class V>
+  void pmpi_readUnorderedVectorP(MPI_File fh, MPI_Offset& moffset, V &v, MPI_Comm prime_comm, int xfer_type) {
     /*
       each process read in different data in parallel
     */
+    typedef typename V::value_type T ;
     int mpi_rank = -1;
     int mpi_size = -1;
     
@@ -205,7 +212,7 @@ namespace Loci {
       unsigned long loc_array_size = delta + ((mpi_rank<int(rem))?1:0);
   
   
-      std::vector<T> tmp(loc_array_size) ;
+      V tmp(loc_array_size) ;
       v.swap(tmp) ;
   
   
@@ -225,14 +232,15 @@ namespace Loci {
       moffset += array_size_combined*sizeof(T);
     }
   }
-  template<class T>
-  void pmpi_readUnorderedDataVectorP(MPI_File fh, MPI_Offset& moffset, std::vector<T> &v, MPI_Comm prime_comm,  int xfer_type) {
+  template<class V>
+  void pmpi_readUnorderedDataVectorP(MPI_File fh, MPI_Offset& moffset, V &v, MPI_Comm prime_comm,  int xfer_type) {
     /*
       each process read in different data in parallel,
       this function is used when reading in storeVec data,
       v is already resized according to its domain,
       the data is partitioned according to the size of v
     */
+    typedef typename V::value_type T ;
     int mpi_rank = -1;
     int mpi_size = -1;
     
@@ -324,7 +332,7 @@ namespace Loci {
       std::vector<int> counts(dom.size()) ;
       int cnt = 0 ;
       std::vector<int> fileids(dom.size()) ;
-      dMap l2f ;
+      const_Map l2f ;
       l2f = df->l2f.Rep() ;
 
       FORALL(dom,ii) {
@@ -438,7 +446,7 @@ namespace Loci {
     /* Create a large dataset for all processes  */
   
     //send_buffer  over all blocks
-    std::vector<T> send_buffer(max_local_size) ;
+    scratchBuffer<T> send_buffer(max_local_size) ;
 
     int loc = 0 ;
     unsigned long start = 0 ;
@@ -617,8 +625,7 @@ namespace Loci {
 
       int msgsz = lbsz*block_schedule[i] ;
 
-      std::vector<T> read_buffer ;
-      if(msgsz > 0) read_buffer.resize(msgsz);
+      scratchBuffer<T> read_buffer(msgsz) ;
 
       {
         unsigned long offset = 0;
@@ -650,8 +657,7 @@ namespace Loci {
       //First figure out what needs to be sent
 
       // copy data to send ordered on processor
-      std::vector<T> xmit_buffer ; //give it a default capacity
-      if(msgsz > 0)xmit_buffer.resize(msgsz);
+      scratchBuffer<T> xmit_buffer(msgsz) ;
 
       std::vector<int> cnt(p,0) ;
       std::vector<int> xoffset(p+1,0) ;
@@ -681,7 +687,7 @@ namespace Loci {
       std::vector<int> roffset(p+1,0) ;
       for(int j=0;j<p;++j)
         roffset[j+1] = roffset[j]+recv_sz_blk[j] ;
-      std::vector<T> rdata(roffset[p]*block_schedule[i]) ;
+      scratchBuffer<T> rdata(roffset[p]*block_schedule[i]) ;
       int nreq = 0 ;
       for(int j=0;j<p;++j) {
         if(send_sz_blk[j] > 0)

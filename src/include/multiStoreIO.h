@@ -110,13 +110,17 @@ namespace Loci {
                                const std::vector<int> &procID) ;
 
   
-  template< class T >
-  void sendData(std::vector<T>&recv_count,
+  // sendData and sendMultiData are templated on the buffer type V so that
+  // they accept both std::vector (for index data) and scratchBuffer (for
+  // container data, which may be bool).
+  template< class V >
+  void sendData(V &recv_count,
                 const std::vector<int> &send_sz,
                 const std::vector<int> &recv_sz,
                 const std::vector<int> &recv_local_num,
-                const std::vector<T> &counts,
+                const V &counts,
                 const std::vector<int> &procID) {
+    typedef typename V::value_type T ;
     const int p = MPI_processes ;
     std::vector<int> soffsets(p+1,0) ;
     std::vector<int> roffsets(p+1,0) ;
@@ -125,14 +129,14 @@ namespace Loci {
       roffsets[i+1] = roffsets[i] + recv_sz[i] ;
     }
     std::vector<int> so(p,0) ;
-    std::vector<T> sbuf(counts.size()) ;
+    V sbuf(counts.size()) ;
     for(size_t i=0;i<counts.size();++i) {
       int ps = procID[i] ;
       sbuf[soffsets[ps]+so[ps]] = counts[i] ;
       so[ps]++ ;
     }
 
-    std::vector<T> rbuf(roffsets[p]) ;
+    V rbuf(roffsets[p]) ;
     int nreq = 0 ;
     for(int i=0;i<p;++i) {
       if(send_sz[i] > 0)
@@ -161,14 +165,15 @@ namespace Loci {
     
   }
   
-  template< class T >
-  void sendMultiData(std::vector<T>&recv_count,
+  template< class V >
+  void sendMultiData(V &recv_count,
                      const std::vector<int> &send_sz,
                      const std::vector<int> &recv_sz,
                      const std::vector<int> &recv_local_num,
-                     const std::vector<T> &counts,
+                     const V &counts,
                      const std::vector<int> &procID,
                      int vec_size) {
+    typedef typename V::value_type T ;
     const int p = MPI_processes ;
     std::vector<int> soffsets(p+1,0) ;
     std::vector<int> roffsets(p+1,0) ;
@@ -177,7 +182,7 @@ namespace Loci {
       roffsets[i+1] = roffsets[i] + recv_sz[i]*vec_size ;
     }
     std::vector<int> so(p,0) ;
-    std::vector<T> sbuf(counts.size()) ;
+    V sbuf(counts.size()) ;
     size_t dom_size = counts.size()/vec_size;
     for(size_t i=0;i<dom_size;++i) {
       for(int j = 0; j < vec_size; j++){
@@ -187,7 +192,7 @@ namespace Loci {
       }
     }
 
-    std::vector<T> rbuf(roffsets[p]) ;
+    V rbuf(roffsets[p]) ;
     int nreq = 0 ;
     for(int i=0;i<p;++i) {
       if(send_sz[i] > 0)
@@ -270,7 +275,7 @@ namespace Loci {
         std::vector<int> counts(dom.size()) ;
         int cnt = 0 ;
         std::vector<int> fileids(dom.size()) ;
-        dMap l2f ;
+        const_Map l2f ;
         l2f = df->l2f.Rep() ;
 
         FORALL(dom,ii) {
@@ -370,14 +375,14 @@ namespace Loci {
                  0, MPI_COMM_WORLD) ;
 
       const int nadvance = 3 ;
-      std::vector<std::vector<T> > buffer(nadvance) ;
+      std::vector<scratchBuffer<T> > buffer(nadvance) ;
       if(r == 0) {
         for(int i=0;i<min(nadvance,p);++i) {
-          std::vector<T> tmp(max_local_size) ;
+          scratchBuffer<T> tmp(max_local_size) ;
           buffer[i].swap(tmp) ;
         }
       } else {
-        std::vector<T> tmp(max_local_size) ;
+        scratchBuffer<T> tmp(max_local_size) ;
         buffer[0].swap(tmp) ;
       }
       //    std::vector<T> buffer(max_local_size) ;
@@ -545,7 +550,7 @@ namespace Loci {
     const_multiStore<T> var_const ;
     var_const = var.Rep() ;
 #ifndef H5_HAVE_PARALLEL
-    writeMultiStoreS(file_id,vname,var_const,write_set,facts) ;
+    pio::writeMultiStoreS(file_id,vname,var_const,write_set,facts) ;
 #else
     writeMultiStoreP(file_id,vname,var_const,write_set, facts) ;
 #endif
@@ -557,7 +562,7 @@ namespace Loci {
                                entitySet write_set, fact_db &facts) {
 
 #ifndef H5_HAVE_PARALLEL
-    writeMultiStoreS(file_id,vname,var,write_set,facts) ; ;
+    pio::writeMultiStoreS(file_id,vname,var,write_set,facts) ;
 #else
     
     //open the group
@@ -580,7 +585,7 @@ namespace Loci {
       std::vector<int> counts(dom.size()) ;
       int cnt = 0 ;
       std::vector<int> fileids(dom.size()) ;
-      dMap l2f ;
+      const_Map l2f ;
       l2f = df->l2f.Rep() ;
 
       FORALL(dom,ii) {
@@ -721,7 +726,7 @@ namespace Loci {
     }
 
     //send_buffer  over all blocks
-    std::vector<T> send_buffer(max_local_size) ;
+    scratchBuffer<T> send_buffer(max_local_size) ;
 
     int loc = 0 ;
     hsize_t start = 0 ;
@@ -917,7 +922,7 @@ namespace Loci {
         }
 
         int msgsz = lbsz*block_schedule[i] ;
-        std::vector<T> read_buffer(msgsz) ;
+        scratchBuffer<T> read_buffer(msgsz) ;
         if(r == 0) {
           read_size = file_read_sizes[0]*block_schedule[i] ;
           H5Sselect_hyperslab(dataspace, H5S_SELECT_SET,
@@ -930,7 +935,7 @@ namespace Loci {
           int max_send_size = 0 ;
           for(int j=1;j<p;++j)
             max_send_size = max(file_read_sizes[j],max_send_size) ;
-          std::vector<T> send_buffer(max_send_size*block_schedule[i]) ;
+          scratchBuffer<T> send_buffer(max_send_size*block_schedule[i]) ;
           for(int j=1;j<p;++j) {
             read_size = file_read_sizes[j]*block_schedule[i] ;
             if(read_size > 0) {
@@ -959,7 +964,7 @@ namespace Loci {
         //First figure out what needs to be sent
 
         // copy data to send ordered on processor
-        std::vector<T> xmit_buffer(msgsz) ;
+        scratchBuffer<T> xmit_buffer(msgsz) ;
         std::vector<int> cnt(p,0) ;
         std::vector<int> xoffset(p+1,0) ;
         for(int j=0;j<p;++j)
@@ -989,7 +994,7 @@ namespace Loci {
         std::vector<int> roffset(p+1,0) ;
         for(int j=0;j<p;++j)
           roffset[j+1] = roffset[j]+recv_sz_blk[j] ;
-        std::vector<T> rdata(roffset[p]*block_schedule[i]) ;
+        scratchBuffer<T> rdata(roffset[p]*block_schedule[i]) ;
         int nreq = 0 ;
         for(int j=0;j<p;++j) {
           if(send_sz_blk[j] > 0)
@@ -1159,8 +1164,7 @@ namespace Loci {
 
       int msgsz = lbsz*block_schedule[i] ;
 
-      std::vector<T> read_buffer ;
-      if(msgsz > 0) read_buffer.resize(msgsz);
+      scratchBuffer<T> read_buffer(msgsz) ;
 
       {
         int offset = 0;
@@ -1197,8 +1201,7 @@ namespace Loci {
       //First figure out what needs to be sent
 
       // copy data to send ordered on processor
-      std::vector<T> xmit_buffer ; //give it a default capacity
-      if(msgsz > 0)xmit_buffer.resize(msgsz);
+      scratchBuffer<T> xmit_buffer(msgsz) ;
 
       std::vector<int> cnt(p,0) ;
       std::vector<int> xoffset(p+1,0) ;
@@ -1228,7 +1231,7 @@ namespace Loci {
       std::vector<int> roffset(p+1,0) ;
       for(int j=0;j<p;++j)
         roffset[j+1] = roffset[j]+recv_sz_blk[j] ;
-      std::vector<T> rdata(roffset[p]*block_schedule[i]) ;
+      scratchBuffer<T> rdata(roffset[p]*block_schedule[i]) ;
       int nreq = 0 ;
       for(int j=0;j<p;++j) {
         if(send_sz_blk[j] > 0)
