@@ -602,14 +602,14 @@ namespace Loci {
       DatatypeP dp = qrep->getType() ;
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-      std::vector<T> tmp_array(dimension) ;
+      std::unique_ptr<T[]> tmp_array(new T[dimension]) ;
       size_t tmp = 0 ;
       T *base_ptr = get_base_ptr() ;
       for(entitySet::const_iterator si = eset.begin(); si != eset.end();++si)
         tmp_array[tmp++] = base_ptr[*si] ;
 
 
-      H5Dwrite(dataset, datatype, memspace, dataspace, H5P_DEFAULT, tmp_array.data()) ;
+      H5Dwrite(dataset, datatype, memspace, dataspace, H5P_DEFAULT, tmp_array.get()) ;
       H5Sclose(memspace) ;
       H5Tclose(datatype) ;
     }
@@ -624,14 +624,14 @@ namespace Loci {
     DatatypeP dp = qrep->getType() ;
     hid_t datatype = dp->get_hdf5_type() ;
     hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-    std::vector<T> tmp_array(dimension) ;
+    std::unique_ptr<T[]> tmp_array(new T[dimension]) ;
     size_t tmp = 0 ;
     T *base_ptr = get_base_ptr() ;
     for(entitySet::const_iterator si = eset.begin(); si != eset.end();++si)
       tmp_array[tmp++] = base_ptr[*si] ;
 
 
-    H5Dwrite(dataset, datatype, memspace, dataspace, xfer_plist_id, tmp_array.data()) ;
+    H5Dwrite(dataset, datatype, memspace, dataspace, xfer_plist_id, tmp_array.get()) ;
     H5Sclose(memspace) ;
     H5Tclose(datatype) ;
   }
@@ -716,10 +716,10 @@ namespace Loci {
       DatatypeP dp = qrep->getType() ;
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-      std::vector<T> tmp_array(dimension) ;
+      std::unique_ptr<T[]> tmp_array(new T[dimension]) ;
       size_t tmp = 0 ;
       hid_t err = H5Dread(dataset,  datatype, memspace, dataspace,
-                          H5P_DEFAULT, tmp_array.data()) ;
+                          H5P_DEFAULT, tmp_array.get()) ;
       if(err < 0) {
         std::string error = "H5Dread: failed" ;
         throw StringError(error) ;
@@ -740,10 +740,10 @@ namespace Loci {
     DatatypeP dp = qrep->getType() ;
     hid_t datatype = dp->get_hdf5_type() ;
     hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-    std::vector<T> tmp_array(dimension) ;
+    std::unique_ptr<T[]> tmp_array(new T[dimension]) ;
     size_t tmp = 0 ;
     hid_t err = H5Dread(dataset,  datatype, memspace, dataspace,
-                        xfer_plist_id, tmp_array.data()) ;
+                        xfer_plist_id, tmp_array.get()) ;
     if(err < 0) {
       std::string error = "H5Dread: failed" ;
       throw StringError(error) ;
