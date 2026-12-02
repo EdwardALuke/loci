@@ -32,6 +32,7 @@
 using std::string ;
 using std::list ;
 using std::pair ;
+using std::vector ;
 $include "flowPsi.lh"
 
 namespace flowPsi {

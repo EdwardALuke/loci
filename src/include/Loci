@@ -21,11 +21,11 @@
 #ifndef LOCI_NOH
 #define LOCI_NOH
 
-#ifdef HAVE_CONFIG_H
-#include <config.h> // This must be the first file included
-#endif
 #include <Config/conf.h>
 #include <string>
+#include <vector>
+#include <algorithm>
+
 #include <Loci_version.h>
 #include <Loci_types.h>
 #include <data_traits.h>
@@ -46,13 +46,9 @@
 #include <multiStore.h>
 #include <storeMat.h>
 #include <mod_db.h>
-#include <gstore.h>
 #include <DStore.h>
 #include <DStoreVec.h>
 #include <accessMap.h>
-
-//#include <DStoreMat.h>
-
 
 #include <DMultiStore.h>
 
@@ -68,6 +64,10 @@
 
 #define HAS_MODULE_SEARCH_DIR
 namespace Loci {
+  using std::vector ;
+  using std::string ;
+  using std::pair ;
+  
   extern void AddModuleSearchDir(std::string dirname);
   extern double random() ;
   extern int irandom() ;

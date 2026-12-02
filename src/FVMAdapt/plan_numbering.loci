@@ -463,7 +463,6 @@ option(disable_threading), prelude {
 
 $rule pointwise(cell_offset <- num_fine_cells), option(disable_threading),
 prelude {
-  int num_procs = Loci::MPI_processes ;
   int my_id = Loci::MPI_rank ;
   fact_db::distribute_infoP dist = Loci::exec_current_fact_db->get_distribute_info() ;
 
