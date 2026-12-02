@@ -127,6 +127,9 @@ using Loci::rule_impl_list ;
 using Loci::blackbox;
 using Loci::const_blackbox;
 
+// Technically this should not be here, but was in gstore.h so codes
+// depend on it.  This will be eventually removed.
+using std::vector ;
 #endif
 
 

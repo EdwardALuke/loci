@@ -24,6 +24,8 @@
 $include "FVM.lh"
 
 namespace flowPsi {
+  using std::vector ;
+
   /// Test Gradients
   vect3d directions[] = {
     { 0., 0., 0.},
