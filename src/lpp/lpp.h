@@ -91,7 +91,7 @@ struct parseRuleInfo {
 } ;
 
 class parseFile {
-  int cnt ;
+  int rule_cnt ;
   std::string filename ;
   int line_no ;
   std::ifstream is ;
@@ -118,7 +118,31 @@ class parseFile {
 
   Loci::TemplateEngine cuda_templates ;
   Loci::TemplateEngine cpu_templates ;
+
+  std::string uniqueClassName() {
+    std::string class_name = "file_" ;
+    for(size_t i=0;i<filename.size();++i) {
+      char c = filename[i] ;
+      if(isalpha(c) || isdigit(c) || c=='_')
+        class_name += c ;
+      if(c == '.')
+        break ;
+    }
+    class_name += '0' + (rule_cnt/100)%10 ;
+    class_name += '0' + (rule_cnt/10)%10 ;
+    class_name += '0' + (rule_cnt)%10 ;
+    rule_cnt++ ;
+    timespec tdata ;
+    clock_gettime(CLOCK_MONOTONIC,&tdata) ;
     
+    std::ostringstream tss ;
+    tss << '_' << tdata.tv_sec << 'm' << tdata.tv_nsec/1000000 ;
+    
+    class_name += tss.str() ;
+
+    return class_name ;
+  }
+  
   void addAccess(const typedoc &doc) {
     std::string key = doc.getFileLoc() ;
     if(access_map.find(key) == access_map.end()) {
@@ -223,7 +247,7 @@ class parseFile {
 public:
   parseFile() {
     line_no = 0 ;
-    cnt = 0 ;
+    rule_cnt = 0 ;
     Loci::variable OUTPUT("OUTPUT") ;
     typedoc data ;
     data.container = "param" ;
