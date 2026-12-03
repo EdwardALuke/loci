@@ -2851,28 +2851,7 @@ void parseFile::setup_cudaRule(std::ostream &outputFile, const string &comment,
     }
   }
 
-  string class_name = "file_" ;
-  for(size_t i=0;i<filename.size();++i) {
-    char c = filename[i] ;
-    if(isalpha(c) || isdigit(c) || c=='_')
-      class_name += c ;
-    if(c == '.')
-      break ;
-  }
-  class_name += '0' + (cnt/100)%10 ;
-  class_name += '0' + (cnt/10)%10 ;
-  class_name += '0' + (cnt)%10 ;
-
-  //  timeb tdata ;
-  //  ftime(&tdata) ;
-  timespec tdata ;
-  clock_gettime(CLOCK_MONOTONIC,&tdata) ;
-
-  ostringstream tss ;
-  tss << '_' << tdata.tv_sec << 'm' << tdata.tv_nsec/1000000 ;
-
-  class_name += tss.str() ;
-  cnt++ ;
+  string class_name = uniqueClassName() ;
 
   set<vmap_info> sources ;
   set<vmap_info> targets ;
@@ -4603,20 +4582,7 @@ void parseFile::process_and_validate_rule_info(
   }
 
   // calculate name of the rule class
-  string class_name = "file_" ;
-  for(auto c : filename) {
-    if(std::isalpha(c) || std::isdigit(c) || c == '_')
-      class_name += c ;
-    if(c == '.') break ;
-  }
-  class_name += '0' + (cnt/100)%10 ;
-  class_name += '0' + (cnt/10)%10 ;
-  class_name += '0' + (cnt)%10 ;
-  timespec tdata ;
-  clock_gettime(CLOCK_MONOTONIC, &tdata) ;
-  ostringstream tss ;
-  tss << '_' << tdata.tv_sec << 'm' << tdata.tv_nsec/1000000 ;
-  class_name += tss.str() ;
+  string class_name = uniqueClassName() ;
 
   // calculate debug name of the rule
   string rule_debug_name ;
@@ -5233,7 +5199,6 @@ void parseFile::process_and_validate_rule_info(
 void parseFile::parse_rule_info(
   bool is_gpu, parseSharedInfo const & parseInfo, parseRuleInfo & ruleInfo
 ) {
-  ++cnt ;
 
   ruleInfo.clear() ;
 
@@ -5514,45 +5479,8 @@ void parseFile::setup_Rule(std::ostream &outputFile, const string &comment,
     }
   }
   
-  string class_name = "file_" ;
-  for(size_t i=0;i<filename.size();++i) {
-    char c = filename[i] ;
-    if(isalpha(c) || isdigit(c) || c=='_')
-      class_name += c ;
-    if(c == '.')
-      break ;
-  }
-  class_name += '0' + (cnt/100)%10 ;
-  class_name += '0' + (cnt/10)%10 ;
-  class_name += '0' + (cnt)%10 ;
+  string class_name = uniqueClassName() ;
 
-  //  timeb tdata ;
-  //  ftime(&tdata) ;
-  timespec tdata ;
-  clock_gettime(CLOCK_MONOTONIC,&tdata) ;
-  
-  
-  ostringstream tss ;
-  //  tss <<  '_' << tdata.time << 'm'<< tdata.millitm;
-  tss << '_' << tdata.tv_sec << 'm' << tdata.tv_nsec/1000000 ;
-  
-  class_name += tss.str() ;
-  cnt++ ;
-#ifdef OLD
-  class_name += "_rule_" ;
-  if(conditional != "")
-    sig += "_" + conditional ;
-  if(constraint != "")
-    sig += "_" + constraint ;
-  for(size_t i=0;i<sig.size();++i) {
-    if(isalpha(sig[i]) || isdigit(sig[i]))
-      class_nam e+= sig[i] ;
-    if(sig[i] == ',' || sig[i] == '-' || sig[i] == '>' || sig[i] == '('||
-       sig[i] == ')' || sig[i] == '{' || sig[i] == '}' || sig[i] == '='||
-       sig[i] == '+' || sig[i] == '_')
-      class_name += '_' ;
-  }
-#endif
   using namespace Loci ;  
   set<vmap_info> sources ;
   set<vmap_info> targets ;
