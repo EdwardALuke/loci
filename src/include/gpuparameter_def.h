@@ -31,10 +31,7 @@
 #include <Tools/debug.h>
 #include <store_rep.h>
 #include <gpurep.h>
-//#include <distribute.h>
 #include <data_traits.h>
-//#include <gstore_rep.h>
-#include <gkeyspace.h>
 
 namespace Loci {
   
