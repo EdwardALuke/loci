@@ -23,18 +23,22 @@
 
 #include <Config/conf.h>
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(LOCI_DISABLE_AVX)
 
 #if defined(__AVX2__) || defined(__AVX512F__)
 #include <immintrin.h>
 #else
+#if !defined(__CUDA_ARCH__)
 #warning "X86_64 architecture without AVX2 support, vtype not vectorized!, include -mavx2 in compiler options"
+#endif
 #define VTYPE_SCALAR_ONLY
 #endif
 
 #endif
 
-#if !defined(__x86_64__)
+#if !defined(__x86_64__) || defined(LOCI_DISABLE_AVX)
+
+
 // compatibility for non x86_64 architecures
 #define VTYPE_SCALAR_ONLY
 #endif
@@ -475,7 +479,7 @@ namespace Loci {
 
     explicit vmask(bool e0, bool e1, bool e2, bool e3,
                    bool e4, bool e5, bool e6, bool e7)
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
       : reg(_cvtu32_mask8((uint32_t)e0 << 0 |
                           (uint32_t)e1 << 1 |
                           (uint32_t)e2 << 2 |
@@ -484,7 +488,7 @@ namespace Loci {
                           (uint32_t)e5 << 5 |
                           (uint32_t)e6 << 6 |
                           (uint32_t)e7 << 7)) { }
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
       : reg(uint8_t((uint32_t)e0 << 0 |
                     (uint32_t)e1 << 1 |
                     (uint32_t)e2 << 2 |
@@ -493,7 +497,7 @@ namespace Loci {
                     (uint32_t)e5 << 5 |
                     (uint32_t)e6 << 6 |
                     (uint32_t)e7 << 7)) { }
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
       : reg(_mm256_set_epi32(-(uint32_t)e7,
                              -(uint32_t)e6,
                              -(uint32_t)e5,
@@ -990,11 +994,11 @@ namespace Loci {
   };
 
   inline vmask<4, 16> operator|(vmask<4, 16> const & lhs, vmask<4, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<4, 16>(_kor_mask16(lhs.reg, rhs.reg));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<4, 16>(lhs.reg | rhs.reg);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<4, 16>(_mm256_or_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_or_si256(lhs.reg.y, rhs.reg.y));
 #else
@@ -1006,11 +1010,11 @@ namespace Loci {
   }
 
   inline vmask<4, 16> operator||(vmask<4, 16> const & lhs, vmask<4, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<4, 16>(_kor_mask16(lhs.reg, rhs.reg));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<4, 16>(lhs.reg | rhs.reg);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<4, 16>(_mm256_or_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_or_si256(lhs.reg.y, rhs.reg.y));
 #else
@@ -1022,11 +1026,11 @@ namespace Loci {
   }
 
   inline vmask<4, 16> operator&(vmask<4, 16> const & lhs, vmask<4, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<4, 16>(_kand_mask16(lhs.reg, rhs.reg));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<4, 16>(lhs.reg & rhs.reg);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<4, 16>(_mm256_and_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_and_si256(lhs.reg.y, rhs.reg.y));
 #else
@@ -1038,11 +1042,11 @@ namespace Loci {
   }
 
   inline vmask<4, 16> operator&&(vmask<4, 16> const & lhs, vmask<4, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<4, 16>(_kand_mask16(lhs.reg, rhs.reg));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<4, 16>(lhs.reg & rhs.reg);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<4, 16>(_mm256_and_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_and_si256(lhs.reg.y, rhs.reg.y));
 #else
@@ -1997,13 +2001,13 @@ namespace Loci {
   };
 
   inline vmask<8, 16> operator|(vmask<8, 16> const & lhs, vmask<8, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<8, 16>(_kor_mask8(lhs.reg.x, rhs.reg.x),
                         _kor_mask8(lhs.reg.y, rhs.reg.y));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<8, 16>(lhs.reg.x | rhs.reg.x,
                         lhs.reg.y | rhs.reg.y);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<8, 16>(_mm256_or_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_or_si256(lhs.reg.y, rhs.reg.y),
                         _mm256_or_si256(lhs.reg.z, rhs.reg.z),
@@ -2017,13 +2021,13 @@ namespace Loci {
   }
 
   inline vmask<8, 16> operator||(vmask<8, 16> const & lhs, vmask<8, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<8, 16>(_kor_mask8(lhs.reg.x, rhs.reg.x),
                         _kor_mask8(lhs.reg.y, rhs.reg.y));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<8, 16>(lhs.reg.x | rhs.reg.x,
                         lhs.reg.y | rhs.reg.y);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<8, 16>(_mm256_or_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_or_si256(lhs.reg.y, rhs.reg.y),
                         _mm256_or_si256(lhs.reg.z, rhs.reg.z),
@@ -2037,13 +2041,13 @@ namespace Loci {
   }
 
   inline vmask<8, 16> operator&(vmask<8, 16> const & lhs, vmask<8, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX5122DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX5122DQ__)
     return vmask<8, 16>(_kand_mask8(lhs.reg.x, rhs.reg.x),
                         _kand_mask8(lhs.reg.y, rhs.reg.y));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<8, 16>(lhs.reg.x & rhs.reg.x,
                         lhs.reg.y & rhs.reg.y);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<8, 16>(_mm256_and_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_and_si256(lhs.reg.y, rhs.reg.y),
                         _mm256_and_si256(lhs.reg.z, rhs.reg.z),
@@ -2057,13 +2061,13 @@ namespace Loci {
   }
 
   inline vmask<8, 16> operator&&(vmask<8, 16> const & lhs, vmask<8, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX5122DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX5122DQ__)
     return vmask<8, 16>(_kand_mask8(lhs.reg.x, rhs.reg.x),
                         _kand_mask8(lhs.reg.y, rhs.reg.y));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<8, 16>(lhs.reg.x & rhs.reg.x,
                         lhs.reg.y & rhs.reg.y);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<8, 16>(_mm256_and_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_and_si256(lhs.reg.y, rhs.reg.y),
                         _mm256_and_si256(lhs.reg.z, rhs.reg.z),
@@ -2077,13 +2081,13 @@ namespace Loci {
   }
 
   inline vmask<8, 16> operator^(vmask<8, 16> const & lhs, vmask<8, 16> const & rhs) {
-#if !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512DQ__)
+#if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512DQ__)
     return vmask<8, 16>(_kxor_mask8(lhs.reg.x, rhs.reg.x),
                         _kxor_mask8(lhs.reg.y, rhs.reg.y));
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX512F__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vmask<8, 16>(lhs.reg.x ^ rhs.reg.x,
                         lhs.reg.y ^ rhs.reg.y);
-#elif !defined(VTYPE_ENABLE_SCALAR) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vmask<8, 16>(_mm256_xor_si256(lhs.reg.x, rhs.reg.x),
                         _mm256_xor_si256(lhs.reg.y, rhs.reg.y),
                         _mm256_xor_si256(lhs.reg.z, rhs.reg.z),
@@ -3996,7 +4000,7 @@ namespace Loci {
   inline vtype<float, 16> operator+(vtype<float, 16> const & lhs, vtype<float, 16> const & rhs) {
 #if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vtype<float, 16>(_mm512_add_ps(lhs.reg, rhs.reg));
-#elif defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vtype<float, 16>(_mm256_add_ps(lhs.reg.x, rhs.reg.x),
                             _mm256_add_ps(lhs.reg.y, rhs.reg.y));
 #else
@@ -4025,7 +4029,7 @@ namespace Loci {
   inline vtype<float, 16> operator-(vtype<float, 16> const & lhs, vtype<float, 16> const & rhs) {
 #if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vtype<float, 16>(_mm512_sub_ps(lhs.reg, rhs.reg));
-#elif defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vtype<float, 16>(_mm256_sub_ps(lhs.reg.x, rhs.reg.x),
                             _mm256_sub_ps(lhs.reg.y, rhs.reg.y));
 #else
@@ -4054,7 +4058,7 @@ namespace Loci {
   inline vtype<float, 16> operator*(vtype<float, 16> const & lhs, vtype<float, 16> const & rhs) {
 #if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vtype<float, 16>(_mm512_mul_ps(lhs.reg, rhs.reg));
-#elif defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vtype<float, 16>(_mm256_mul_ps(lhs.reg.x, rhs.reg.x),
                             _mm256_mul_ps(lhs.reg.y, rhs.reg.y));
 #else
@@ -4083,7 +4087,7 @@ namespace Loci {
   inline vtype<float, 16> operator/(vtype<float, 16> const & lhs, vtype<float, 16> const & rhs) {
 #if !defined(VTYPE_SCALAR_ONLY) && defined(__AVX512F__)
     return vtype<float, 16>(_mm512_div_ps(lhs.reg, rhs.reg));
-#elif defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
+#elif !defined(VTYPE_SCALAR_ONLY) && defined(__AVX2__)
     return vtype<float, 16>(_mm256_div_ps(lhs.reg.x, rhs.reg.x),
                             _mm256_div_ps(lhs.reg.y, rhs.reg.y));
 #else

@@ -130,6 +130,7 @@ USE_PARMETIS_BASE=0
 USE_METIS=0
 NO_SUB_DIR=0
 BOUNDS_CHECK=0
+NO_AVX=0
 
 if [ "$(uname -s)" = "Darwin" ]; then
     COMPILER=llvm
@@ -386,6 +387,9 @@ while [ $# -ne 0 ]; do
 	--bounds-check)
 	    BOUNDS_CHECK=1
 	    ;;
+	--no-avx)
+	    NO_AVX=1
+	    ;;
 	--help)
 	    echo "configure usage:"
 	    echo "./configure <options>"
@@ -409,6 +413,7 @@ while [ $# -ne 0 ]; do
             echo "                                     information after the prefix definition."
 	    echo "  --bounds-check                   : tell configure to add bounds checking to "
             echo "                                     the compiler flags."
+	    echo "  --no-avx                         : disable AVX support."
 	    echo "  --help                           : output this help information."
 	    exit -1
 	    ;;
@@ -943,7 +948,7 @@ if [ $USE_CUDA == 1 ]; then
     echo CUDA_BASE = $CUDA_BASE >> sys.conf
     echo CUDA_LIBS = -L\$\(CUDA_BASE\)/lib64 -lcudart \$\(RPATH\)\$\(CUDA_BASE\)/lib64 >> sys.conf
     echo CUDA_INCLUDE = -I\$\(CUDA_BASE\)/include -I\$\(MPI_BASE\)/include -DUSE_CUDA_RT >> sys.conf
-    echo NVCC = nvcc -O3 -lineinfo -g -arch native --expt-relaxed-constexpr >> sys.conf
+    echo NVCC = nvcc -O3 -lineinfo -g -arch native -Xcompiler \"-march=native\" --expt-relaxed-constexpr >> sys.conf
 
 fi
 echo >> sys.conf
@@ -984,13 +989,18 @@ case "$COMPILER" in
     ;;
 esac
 
+DISABLE_AVX=
+if [ $NO_AVX == 1 ]; then
+    DISABLE_AVX="-DLOCI_DISABLE_AVX"
+fi
+
 case "$ARCH" in
     Darwin)
-	echo MISC=-DARCH_MACOS >> sys.conf
+	echo MISC=-DARCH_MACOS $DISABLE_AVX >> sys.conf
 	echo MISC_LIBS=$FORTRAN_LIBS >> sys.conf
 	;;
     Linux)
-	echo MISC=-DARCH_LINUX >> sys.conf
+	echo MISC=-DARCH_LINUX $DISABLE_AVX >> sys.conf
 	echo MISC_LIBS=$FORTRAN_LIBS >> sys.conf
 	;;
     *)

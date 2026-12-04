@@ -78,43 +78,43 @@ namespace Loci {
     GPU_DECL FAD2d(int a0         ,int b0)        : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(int a0         ,float b0)        : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(int a0         ,double b0)        : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(int a0         ,long double b0)        : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(int a0         ,long double b0)        : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(float a0      ,int b0)       : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(float a0      ,float b0)       : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(float a0      ,double b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(float a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(float a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(double a0      ,int b0)       : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(double a0      ,float b0)       : value(a0), grad(b0), grad2(0.0) { }
     GPU_DECL FAD2d(double a0      ,double b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(double a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(long double a0      ,int b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(long double a0      ,float b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(long double a0      ,double b0)       : value(a0), grad(b0), grad2(0.0) { }
-    GPU_DECL FAD2d(long double a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(double a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(long double a0      ,int b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(long double a0      ,float b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(long double a0      ,double b0)       : value(a0), grad(b0), grad2(0.0) { }
+    FAD2d(long double a0      ,long double b0)       : value(a0), grad(b0), grad2(0.0) { }
 
     GPU_DECL FAD2d(double a0      ,int b0        , int c0)       : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,int b0        , float c0)     : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,int b0        , double c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,int b0        , long double c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,int b0        , long double c0)     : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,float b0      , int c0)       : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,float b0      , float c0)     : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,float b0      , double c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,float b0      , long double c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,float b0      , long double c0)     : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,double b0     , int c0)       : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(double a0      ,double b0     , float c0)     : value(a0), grad(b0), grad2(c0) { }
     //FAD2d(double a0      ,double b0     , double c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,double b0     , long double c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,long double b0, int c0)       : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,long double b0, float c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,long double b0, double c0)     : value(a0), grad(b0), grad2(c0) { }
-    GPU_DECL FAD2d(double a0      ,long double b0, long double c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,double b0     , long double c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,long double b0, int c0)       : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,long double b0, float c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,long double b0, double c0)     : value(a0), grad(b0), grad2(c0) { }
+    FAD2d(double a0      ,long double b0, long double c0)     : value(a0), grad(b0), grad2(c0) { }
     GPU_DECL FAD2d(bool &u)        : value((u)?1.0:0.0), grad(0.0), grad2(0.0) { }
     //FAD2d(const FAD2d &u) : value(u.value), grad(u.grad), grad2(u.grad2) { }
     GPU_DECL FAD2d(int a0)        : value(a0), grad(0.0), grad2(0.0) { }
     GPU_DECL FAD2d(size_t a0)        : value(a0), grad(0.0), grad2(0.0) { }
     GPU_DECL FAD2d(float a0)        : value(a0), grad(0.0), grad2(0.0) { }
     GPU_DECL FAD2d(double a0)        : value(a0), grad(0.0), grad2(0.0) { }
-    GPU_DECL FAD2d(long double a0)        : value(a0), grad(0.0), grad2(0.0) {  }
+    FAD2d(long double a0)        : value(a0), grad(0.0), grad2(0.0) {  }
     // --------------------------------------------------------------------
     GPU_DECL void setValue(double val) { value = val ; }
     GPU_DECL FAD2d& operator =(const FAD2d &u) {
@@ -141,7 +141,7 @@ namespace Loci {
       grad2 = 0.0;
       return *this;
     }
-    GPU_DECL FAD2d& operator =(const long double &u) {
+    FAD2d& operator =(const long double &u) {
       value = u;
       grad = 0.0;
       grad2 = 0.0;
@@ -164,7 +164,7 @@ namespace Loci {
     GPU_DECL FAD2d operator +(const double &v) const{
       return FAD2d(value+(double)v, grad, grad2);
     }
-    GPU_DECL FAD2d operator +(const long double &v) const{
+    FAD2d operator +(const long double &v) const{
       return FAD2d(double(value+v), grad, grad2);
     }
 
@@ -186,7 +186,7 @@ namespace Loci {
       value+=u;
       return *this;
     }
-    GPU_DECL FAD2d& operator +=(const long double &u) {
+    FAD2d& operator +=(const long double &u) {
       value+=u;
       return *this;
     }
@@ -206,7 +206,7 @@ namespace Loci {
     GPU_DECL FAD2d operator -(const double &v) const{
       return FAD2d(value-(double)v, grad, grad2);
     }
-    GPU_DECL FAD2d operator -(const long double &v) const{
+    FAD2d operator -(const long double &v) const{
       return FAD2d(double(value-v), grad, grad2);
     }
 
@@ -228,7 +228,7 @@ namespace Loci {
       value-=u;
       return *this;
     }
-    GPU_DECL FAD2d& operator -=(const long double &u) {
+    FAD2d& operator -=(const long double &u) {
       value-=u;
       return *this;
     }
@@ -246,7 +246,7 @@ namespace Loci {
     GPU_DECL FAD2d operator *(const double &v) const{
       return FAD2d(value*(double)v,  grad*(double)v, grad2*(double) v);
     }
-    GPU_DECL FAD2d operator *(const long double &v) const{
+    FAD2d operator *(const long double &v) const{
       return FAD2d(double(value*v),  double(grad*v), double(grad2*v));
     }
     //    template<class T> FAD2d& operator *=(const T &u) {
@@ -277,7 +277,7 @@ namespace Loci {
       grad2 *= u ;
       return *this;
     }
-    GPU_DECL FAD2d& operator *=(const long double &u) {
+    FAD2d& operator *=(const long double &u) {
       value*=u;
       grad *=u;
       grad2 *= u;
@@ -303,7 +303,7 @@ namespace Loci {
     GPU_DECL FAD2d operator /(const double &v) const{
       return FAD2d(value/v, (grad/(double)v), (grad2/double(v)));
     }
-    GPU_DECL FAD2d operator /(const long double &v) const{
+    FAD2d operator /(const long double &v) const{
       return FAD2d(double(value/v), double(grad/v), double(grad2/v));
     }
 
@@ -335,7 +335,7 @@ namespace Loci {
       grad2 /= u ;
       return *this;
     }
-    GPU_DECL FAD2d& operator /=(const long double &u) {
+    FAD2d& operator /=(const long double &u) {
       value/=u;
       grad /=u;
       grad2 /= u ;
@@ -415,22 +415,22 @@ namespace Loci {
     GPU_DECL bool operator <=(const double &u) const {
       return ((value<=u)?true:false);
     }
-    GPU_DECL bool operator ==(const long double &u) const {
+    bool operator ==(const long double &u) const {
       return ((value==u)?true:false);
     }
-    GPU_DECL bool operator !=(const long double &u) const {
+    bool operator !=(const long double &u) const {
       return ((value!=u)?true:false);
     }
-    GPU_DECL bool operator  >(const long double &u) const {
+    bool operator  >(const long double &u) const {
       return ((value>u)?true:false);
     }
-    GPU_DECL bool operator <(const long double &u) const {
+    bool operator <(const long double &u) const {
       return ((value<u)?true:false);
     }
-    GPU_DECL bool operator >=(const long double &u) const {
+    bool operator >=(const long double &u) const {
       return ((value>=u)?true:false);
     }
-    GPU_DECL bool operator <=(const long double &u) const {
+    bool operator <=(const long double &u) const {
       return ((value<=u)?true:false);
     }
 
@@ -531,7 +531,7 @@ namespace Loci {
                  (double)k * pow(u.value, k-1.0)*u.grad,
                  k*((k - 1)*(pow(u.value, k-2.0)*pow(u.grad, 2)) + pow(u.value, k - 1)*u.grad2)) ;
   }
-  inline GPU_DECL FAD2d pow(const FAD2d u, const long double ki) {
+  inline FAD2d pow(const FAD2d u, const long double ki) {
     double k = double(ki) ;
     return FAD2d(pow(u.value, k),
                  (double)k * pow(u.value, k-1.0)*u.grad,
@@ -573,7 +573,7 @@ namespace Loci {
     return FAD2d(kpu,kpu*lnk*u.grad,
                  kpu*((lnk*lnk)*(u.grad*u.grad)) + kpu*(lnk*u.grad2)) ;
   }
-  inline GPU_DECL FAD2d pow(const long double ki, const FAD2d u) {
+  inline FAD2d pow(const long double ki, const FAD2d u) {
     double k = double(ki) ;
     double kpu = pow(k,u.value) ;
     double lnk = log(double(k)) ;
@@ -686,19 +686,19 @@ namespace Loci {
     GPU_DECL FADd(int a0         ,int b0)        : value(a0), grad(b0) { }
     GPU_DECL FADd(int a0         ,float b0)        : value(a0), grad(b0) { }
     GPU_DECL FADd(int a0         ,double b0)        : value(a0), grad(b0) { }
-    GPU_DECL FADd(int a0         ,long double b0)        : value(a0), grad(b0) { }
+    FADd(int a0         ,long double b0)        : value(a0), grad(b0) { }
     GPU_DECL FADd(float a0      ,int b0)       : value(a0), grad(b0) { }
     GPU_DECL FADd(float a0      ,float b0)       : value(a0), grad(b0) { }
     GPU_DECL FADd(float a0      ,double b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(float a0      ,long double b0)       : value(a0), grad(b0) { }
+    FADd(float a0      ,long double b0)       : value(a0), grad(b0) { }
     GPU_DECL FADd(double a0      ,int b0)       : value(a0), grad(b0) { }
     GPU_DECL FADd(double a0      ,float b0)       : value(a0), grad(b0) { }
     GPU_DECL FADd(double a0      ,double b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(double a0      ,long double b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(long double a0      ,int b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(long double a0      ,float b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(long double a0      ,double b0)       : value(a0), grad(b0) { }
-    GPU_DECL FADd(long double a0      ,long double b0)       : value(a0), grad(b0) { }
+    FADd(double a0      ,long double b0)       : value(a0), grad(b0) { }
+    FADd(long double a0      ,int b0)       : value(a0), grad(b0) { }
+    FADd(long double a0      ,float b0)       : value(a0), grad(b0) { }
+    FADd(long double a0      ,double b0)       : value(a0), grad(b0) { }
+    FADd(long double a0      ,long double b0)       : value(a0), grad(b0) { }
 
     GPU_DECL FADd(const double u): value(u),grad(0.0) { }
     GPU_DECL FADd(const float u): value(u),grad(0.0) { }
@@ -730,7 +730,7 @@ namespace Loci {
       grad = 0.0;
       return *this;
     }
-    GPU_DECL FADd& operator =(const long double &u) {
+    FADd& operator =(const long double &u) {
       value = u;
       grad = 0.0;
       return *this;
@@ -756,7 +756,7 @@ namespace Loci {
     GPU_DECL FADd operator +(const double &v) const{
       return FADd(value+(double)v, grad);
     }
-    GPU_DECL FADd operator +(const long double &v) const{
+    FADd operator +(const long double &v) const{
       return FADd(value+(long double)v, grad);
     }
     //    template<class T> FADd& operator +=(const T &u) {
@@ -780,7 +780,7 @@ namespace Loci {
       value+=u;
       return *this;
     }
-    GPU_DECL FADd& operator +=(const long double &u) {
+    FADd& operator +=(const long double &u) {
       value+=u;
       return *this;
     }
@@ -805,7 +805,7 @@ namespace Loci {
     GPU_DECL FADd operator -(const double &v) const{
       return FADd(value-(double)v, grad);
     }
-    GPU_DECL FADd operator -(const long double &v) const{
+    FADd operator -(const long double &v) const{
       return FADd(value-(long double)v, grad);
     }
     //    template<class T> FADd& operator -=(const T &u) {
@@ -829,7 +829,7 @@ namespace Loci {
       value-=u;
       return *this;
     }
-    GPU_DECL FADd& operator -=(const long double &u) {
+    FADd& operator -=(const long double &u) {
       value-=u;
       return *this;
     }
@@ -850,7 +850,7 @@ namespace Loci {
     GPU_DECL FADd operator *(const double &v) const{
       return FADd(value*(double)v,  grad*(double)v);
     }
-    GPU_DECL FADd operator *(const long double &v) const{
+    FADd operator *(const long double &v) const{
       return FADd(value*(long double)v,  grad*(long double)v);
     }
     //    template<class T> FADd& operator *=(const T &u) {
@@ -877,7 +877,7 @@ namespace Loci {
       grad *=u;// + (u.grad is zero) * value;
       return *this;
     }
-    GPU_DECL FADd& operator *=(const long double &u) {
+    FADd& operator *=(const long double &u) {
       value*=u;
       grad *=u;// + (u.grad is zero) * value;
       return *this;
@@ -899,7 +899,7 @@ namespace Loci {
     GPU_DECL FADd operator /(const double &v) const{
       return FADd(value/v, (grad/(double)v));
     }
-    GPU_DECL FADd operator /(const long double &v) const{
+    FADd operator /(const long double &v) const{
       return FADd(value/v, (grad/(long double)v));
     }
     //    template<class T> FADd& operator /=(const T &u) {
@@ -926,7 +926,7 @@ namespace Loci {
       grad /=u;// (grad*u.value /*- value * u.grad=0*/) / u / u;
       return *this;
     }
-    GPU_DECL FADd& operator /=(const long double &u) {
+    FADd& operator /=(const long double &u) {
       value/=u;
       grad /=u;// (grad*u.value /*- value * u.grad=0*/) / u / u;
       return *this;
@@ -1024,22 +1024,22 @@ namespace Loci {
     GPU_DECL bool operator <=(const double &u) const {
       return ((value<=u)?true:false);
     }
-    GPU_DECL bool operator ==(const long double &u) const {
+    bool operator ==(const long double &u) const {
       return ((value==u)?true:false);
     }
-    GPU_DECL bool operator !=(const long double &u) const {
+    bool operator !=(const long double &u) const {
       return ((value!=u)?true:false);
     }
-    GPU_DECL bool operator  >(const long double &u) const {
+    bool operator  >(const long double &u) const {
       return ((value>u)?true:false);
     }
-    GPU_DECL bool operator <(const long double &u) const {
+    bool operator <(const long double &u) const {
       return ((value<u)?true:false);
     }
-    GPU_DECL bool operator >=(const long double &u) const {
+    bool operator >=(const long double &u) const {
       return ((value>=u)?true:false);
     }
-    GPU_DECL bool operator <=(const long double &u) const {
+    bool operator <=(const long double &u) const {
       return ((value<=u)?true:false);
     }
 
@@ -1127,7 +1127,7 @@ namespace Loci {
     return FADd(pow(u.value, k),
                 k * pow(u.value, k-1.0)*u.grad );
   }
-  inline GPU_DECL FADd pow(const FADd u, const long double k) {
+  inline FADd pow(const FADd u, const long double k) {
     return FADd(pow(u.value,  double(k)),
                 (double)k * pow(u.value,  (double)k-1.0)*u.grad );
   }
@@ -1152,7 +1152,7 @@ namespace Loci {
     double kpu = pow(k,u.value) ;
     return FADd(kpu,kpu*log(k)*u.grad) ;
   }
-  inline GPU_DECL FADd pow(const long double k, const FADd u) {
+  inline FADd pow(const long double k, const FADd u) {
     double kpu = pow(double(k),u.value) ;
     return FADd(kpu,kpu*log(k)*u.grad) ;
   }
@@ -1273,7 +1273,7 @@ namespace Loci {
       for (size_t i=0; i<maxN; i++) this->grad[i] = 0.0 ;
       return *this;
     }
-    GPU_DECL MFADd& operator =(const long double &u) {
+    MFADd& operator =(const long double &u) {
       this->value = u ;
       for (size_t i=0; i<maxN; i++) this->grad[i] = 0.0 ;
       return *this;
@@ -1309,7 +1309,7 @@ namespace Loci {
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i];
       return out;
     }
-    GPU_DECL MFADd operator +(const long double &v) const{
+    MFADd operator +(const long double &v) const{
       size_t s = maxN;
       MFADd out(this->value+(long double)v,s);
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i];
@@ -1333,7 +1333,7 @@ namespace Loci {
       this->value+=u;
       return *this;
     }
-    GPU_DECL MFADd& operator +=(const long double &u) {
+    MFADd& operator +=(const long double &u) {
       this->value+=u;
       return *this;
     }
@@ -1368,7 +1368,7 @@ namespace Loci {
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i];
       return out;
     }
-    GPU_DECL MFADd operator -(const long double &v) const{
+    MFADd operator -(const long double &v) const{
       size_t s = maxN;
       MFADd out(this->value-(long double)v,s);
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i];
@@ -1392,7 +1392,7 @@ namespace Loci {
       this->value -= u;
       return *this;
     }
-    GPU_DECL MFADd& operator -=(const long double &u) {
+    MFADd& operator -=(const long double &u) {
       this->value -= u;
       return *this;
     }
@@ -1421,7 +1421,7 @@ namespace Loci {
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i] * (double)v;
       return out;
     }
-    GPU_DECL MFADd operator *(const long double &v) const {
+    MFADd operator *(const long double &v) const {
       size_t s = maxN;
       MFADd out(this->value*(long double)v,s);
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i] * (long double)v;
@@ -1452,7 +1452,7 @@ namespace Loci {
       this->value *=u ;
       return *this;
     }
-    GPU_DECL MFADd& operator *=(const long double &u) {
+    MFADd& operator *=(const long double &u) {
       size_t s = maxN;
       for (size_t i=0; i<s; i++) this->grad[i] *= u;
       this->value *=u ;
@@ -1487,7 +1487,7 @@ namespace Loci {
       for (size_t i=0; i<s; i++) out.grad[i] = this->grad[i]/(double)v;
       return out;
     }
-    GPU_DECL MFADd operator /(const long double &v) const{
+    MFADd operator /(const long double &v) const{
       size_t s = maxN;
       double div = this->value/(long double)v;
       MFADd out(div,s);
@@ -1520,7 +1520,7 @@ namespace Loci {
       this->value /= u ;
       return *this;
     }
-    GPU_DECL MFADd& operator /=(const long double &u) {
+    MFADd& operator /=(const long double &u) {
       size_t s = maxN;
       for (size_t i=0; i<s; i++) this->grad[i] /= u;
       this->value /= u ;
@@ -1599,22 +1599,22 @@ namespace Loci {
     GPU_DECL bool operator <=(const double &u) const {
       return ((value<=u)?true:false);
     }
-    GPU_DECL bool operator ==(const long double &u) const {
+    bool operator ==(const long double &u) const {
       return ((value==u)?true:false);
     }
-    GPU_DECL bool operator !=(const long double &u) const {
+    bool operator !=(const long double &u) const {
       return ((value!=u)?true:false);
     }
-    GPU_DECL bool operator  >(const long double &u) const {
+    bool operator  >(const long double &u) const {
       return ((value>u)?true:false);
     }
-    GPU_DECL bool operator <(const long double &u) const {
+    bool operator <(const long double &u) const {
       return ((value<u)?true:false);
     }
-    GPU_DECL bool operator >=(const long double &u) const {
+    bool operator >=(const long double &u) const {
       return ((value>=u)?true:false);
     }
-    GPU_DECL bool operator <=(const long double &u) const {
+    bool operator <=(const long double &u) const {
       return ((value<=u)?true:false);
     }
   } ;
@@ -1725,7 +1725,7 @@ namespace Loci {
     for (size_t i=0; i<s; i++) out.grad[i] = k * pow(u.value, k-1.0)*u.grad[i] ;
     return out ;
   }
-  inline GPU_DECL MFADd pow(const MFADd u, const long double k) {
+  inline MFADd pow(const MFADd u, const long double k) {
     size_t s = MFADd::maxN;
     MFADd out(pow(u.value, double(k)),s);
     for (size_t i=0; i<s; i++) out.grad[i] = (double)k * pow(u.value, (double)k-1.0)*u.grad[i] ;
@@ -1766,7 +1766,7 @@ namespace Loci {
     for (size_t i=0; i<s; i++) out.grad[i] = kpu*log(k)*u.grad[i] ;
     return out ;
   }
-  inline GPU_DECL MFADd pow(const long double k, const MFADd u) {
+  inline MFADd pow(const long double k, const MFADd u) {
     size_t s = MFADd::maxN;
     double kpu = pow(double(k),u.value) ;
     MFADd out(kpu,s);
@@ -1789,7 +1789,7 @@ namespace Loci {
   inline GPU_DECL MFADd max (const MFADd &a, const double & b) {
     return max(a,MFADd((double)b));
   }
-  inline GPU_DECL MFADd max (const MFADd &a, const long double & b) {
+  inline MFADd max (const MFADd &a, const long double & b) {
     return max(a,MFADd((double)b));
   }
   inline GPU_DECL MFADd min (const MFADd &a, const MFADd& b) {
@@ -1807,7 +1807,7 @@ namespace Loci {
   inline GPU_DECL MFADd min (const MFADd &a, const double& b) {
     return min(a, MFADd((double)b));
   }
-  inline GPU_DECL MFADd min (const MFADd &a, const long double& b) {
+  inline MFADd min (const MFADd &a, const long double& b) {
     return min(a, MFADd((double)b));
   }
 
@@ -1916,7 +1916,7 @@ namespace Loci {
   public:
     union {
       struct VFADData data ;
-#if !defined(VTYPE_SCALAR_ONLY)
+#if !defined(VTYPE_SCALAR_ONLY) && !defined(__NVCC__)
 
 #if defined(__AVX512F__)
       __m512 avx512Reg ;
