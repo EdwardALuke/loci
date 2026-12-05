@@ -148,8 +148,8 @@ namespace FVMAdapt {
         }
         const Loop vertexIds = sorted(candidate.vertices) ;
         if(!valid || std::adjacent_find(vertexIds.begin(),vertexIds.end()) != vertexIds.end()) continue ;
-        if(matchFaces(candidate,outwardFaces,faceIndex) &&
-           (best.vertices.empty() || candidate.vertices < best.vertices))
+        if((best.vertices.empty() || candidate.vertices < best.vertices) &&
+           matchFaces(candidate,outwardFaces,faceIndex))
           best = std::move(candidate) ;
       }
     }

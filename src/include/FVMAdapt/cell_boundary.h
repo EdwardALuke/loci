@@ -25,6 +25,8 @@
 #include "parametric/boundary_partition.h"
 #include "parametric/entity_identity.h"
 #include "parametric/affine_subdivision.h"
+#include <cstdint>
+#include <optional>
 
 namespace Loci {
 namespace FVMAdapt {
@@ -126,17 +128,38 @@ namespace FVMAdapt {
     std::vector<unsigned> vertices ;
   } ;
 
-  /// Sorted, distinct used nodes and their original-cell coordinates, shared by all face loops.
+  /// Sorted used nodes and coordinates in the input cell or original-face frame.
   struct IndexedCellFaces {
     std::vector<VertexKey> nodes ;
     std::vector<ReferencePoint> coordinates ;
     std::vector<IndexedCellFace> faces ;
   } ;
 
+  /// An axis-aligned rectangle in the integer reference grid [0,HexPlan::extent].
+  /// Corners follow positive projection; reversed selects the opposite loop direction.
+  struct GridRectangle {
+    std::array<std::uint32_t,3> lower, upper ;
+    std::array<LeafUse,2> sides ; ///< Leaf fields are current output ordinals.
+    bool reversed = false ;
+  } ;
+
+  /// Index rectangles and complete their edges with supplied nodes.
+  /// originalFace selects shared-face coordinates and ordering; otherwise use cell coordinates.
+  /// Returns nullopt when a relevant supplied point does not lie on the integer grid.
+  std::optional<IndexedCellFaces> indexedRectangles(const CellTopology &, const std::vector<GridRectangle> &,
+      const std::vector<VertexKey> &required, bool conforming, BoundaryLimits,
+      std::optional<unsigned> originalFace = std::nullopt) ;
+
   /// Construct ordered interior faces directly from accepted connections and agreed boundary nodes.
   /// Limits count faces, emitted loop vertices, and distinct observed or supplied points.
   IndexedCellFaces indexedInteriorFaces(const CellTopology &, const AffineSubdivision &,
       const std::vector<VertexKey> &boundaryNodes, BoundaryLimits limits) ;
+
+  /// Complete supplied interior polygons with the same node and face ordering as native traversal.
+  /// Reads the first side's coordinates and direction, and preserves both side leaf IDs.
+  /// Conforming polygons cover a full face of both neighboring leaves.
+  IndexedCellFaces indexedInteriorFaces(const CellTopology &, const std::vector<CellFace> &,
+      const std::vector<VertexKey> &boundaryNodes, bool conforming, BoundaryLimits limits) ;
 
   /// Interior faces, ordered by the accepted subdivision and outward from their first side.
   /// Agreed boundary keys add hanging nodes without changing face numbers or loop starts.

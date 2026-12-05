@@ -1,10 +1,12 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 // Compact hex state, record validation and temporary working geometry.
 #include "compact_hex.h"
+#include <FVMAdapt/cell.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include "library/parametric/record_io.h"
 #include "library/parametric/face_plan_io.h"
 #include "library/parametric/geometry_validity.h"
+#include "library/parametric/subdivision_internal.h"
 
 namespace Loci {
 namespace FVMAdapt {
@@ -27,6 +29,29 @@ namespace FVMAdapt {
       result.maxBytes=limits.exact.maxBytes ; result.geometry=limits.geometry ;
       result.geometry.exact=limits.exact ; result.jacobian=limits.jacobian ;
       return result ;
+    }
+
+    TensorSplit midpointSplit(unsigned directions) {
+      TensorSplit request ;
+      for(unsigned d=0;d<3;++d) if(directions&(1u<<d)) request.cuts[d].emplace_back(1,2) ;
+      return request ;
+    }
+
+    /// Canonical tensor children, shared by history import and expansion.
+    const std::vector<Child> &nativePattern(unsigned directions) {
+      static const auto patterns=[] {
+        std::array<std::vector<Child>,8> result ;
+        for(unsigned mask=1;mask<8;++mask) result[mask]=detail::splitChildren(Shape::hex,midpointSplit(mask)) ;
+        return result ;
+      }() ;
+      return patterns.at(directions) ;
+    }
+
+    /// Clear active descendants while retaining their accepted constructions.
+    void collapse(HexPlan &plan,HexPlan::Cell cell) {
+      if(plan.leaf(cell)) return ;
+      for(auto child:plan.children(cell)) collapse(plan,child) ;
+      plan.coarsen(cell) ;
     }
 
     /// List the twelve interior faces in their first child-incidence order.
@@ -206,10 +231,80 @@ namespace FVMAdapt {
   }
 
   /// Create an unsplit compact hex from its original topology and geometry.
-  CompactHexCell::CompactHexCell(CellTopology t,std::vector<Point> p,HistoryLimits h,std::shared_ptr<const CubicHexMap> geometry)
-    : topology(std::move(t)),corners(std::move(p)),cubic(std::move(geometry)),limits(std::move(h)) {
+  CompactHexCell::CompactHexCell(CellTopology t,std::vector<Point> p,HistoryLimits h,std::shared_ptr<const CubicHexMap> geometry,bool native)
+    : topology(std::move(t)),corners(std::move(p)),cubic(std::move(geometry)),limits(std::move(h)),native_(native) {
     require(topology.shape()==Shape::hex && corners.size()==8,"compact source is not a hex") ;
+    if(native_) require(limits.maxNodes>0,"compact hex requires a positive node limit") ;
     if(cubic) checkParametricSource(topology,corners,*cubic,{},limits.jacobian) ;
+    else if(native_) require(validParametricSource(CornerMap(Shape::hex,corners),limits.jacobian),"invalid compact hex source geometry") ;
+  }
+
+  std::optional<unsigned> nativeSplitDirections(const SplitOperation &request) {
+    const auto *tensor=std::get_if<TensorSplit>(&request) ;
+    if(!tensor) return std::nullopt ;
+    unsigned directions=0 ;
+    for(unsigned d=0;d<3;++d) if(!tensor->cuts[d].empty()) {
+      if(tensor->cuts[d].size()!=1 || tensor->cuts[d][0]!=Fraction(1,2)) return std::nullopt ;
+      directions|=1u<<d ;
+    }
+    return directions ;
+  }
+
+  /// Preserve eligible tensor constructions and selections without retaining geometry per child.
+  std::optional<CompactHexCell> CompactHexCell::fromNative(const CellTopology &topology,const std::vector<Point> &corners,
+      const AffineSubdivision &cell) {
+    if(topology.shape()!=Shape::hex || cell.shape()!=Shape::hex) return std::nullopt ;
+    const auto &history=cell.history() ;
+    const auto source=history.cellMap(0) ;
+    const auto *linear=dynamic_cast<const CornerMap *>(source.get()) ;
+    const auto cubic=std::dynamic_pointer_cast<const CubicHexMap>(source) ;
+    if(!linear && !cubic) return std::nullopt ;
+    require(history.rootKey()==topology.id(),"compact hex source identity differs") ;
+    if(linear) require(linear->corners()==corners,"compact hex source geometry differs") ;
+
+    std::vector<unsigned> patterns ; patterns.reserve(history.splits().size()) ;
+    std::vector<std::size_t> owners(history.nodes().size(),noTreeNode) ;
+    for(const auto &split:history.splits()) {
+      if(!split.operation || split.construction->family!=SplitFamily::tensor) return std::nullopt ;
+      const auto directions=nativeSplitDirections(*split.operation) ;
+      if(!directions || !*directions || history.path(split.parent).size()>=HexPlan::maxDepth) return std::nullopt ;
+      const auto &expected=nativePattern(*directions), &accepted=split.construction->children ;
+      if(expected.size()!=accepted.size()) return std::nullopt ;
+      for(unsigned c=0;c<expected.size();++c) {
+        if(accepted[c].shape!=Shape::hex || accepted[c].placement.origin!=expected[c].placement.origin ||
+           accepted[c].placement.columns!=expected[c].placement.columns) return std::nullopt ;
+        owners[split.children[c]]=patterns.size() ;
+      }
+      patterns.push_back(*directions) ;
+    }
+
+    CompactHexCell result(topology,corners,history.limits(),cubic,true) ;
+    result.geometryRevision=history.geometryRevision() ;
+    std::vector<HexPlan::Cell> ids(history.nodes().size(),0) ;
+    // Retained alternatives may belong to dormant branches. Select their ancestry before importing them.
+    const auto activate=[&](const auto &self,TreeNodeId id)->void {
+      if(id==0) return ;
+      const auto parent=history.node(id).parent ; self(self,parent) ;
+      const unsigned directions=patterns[owners[id]] ;
+      if(!result.plan.leaf(ids[parent]) && result.plan.directions(ids[parent])!=directions) collapse(result.plan,ids[parent]) ;
+      if(result.plan.leaf(ids[parent])) result.plan.refine(ids[parent],directions) ;
+    } ;
+    for(std::size_t i=0;i<history.splits().size();++i) {
+      const auto &split=history.splits()[i] ;
+      activate(activate,split.parent) ; collapse(result.plan,ids[split.parent]) ;
+      result.plan.refine(ids[split.parent],patterns[i]) ;
+      const auto children=result.plan.children(ids[split.parent]) ;
+      for(unsigned c=0;c<children.size();++c) ids[split.children[c]]=children[c] ;
+    }
+    collapse(result.plan,0) ;
+    const auto select=[&](const auto &self,TreeNodeId id)->void {
+      const auto chosen=history.node(id).activeSplit ;
+      if(chosen==noTreeNode) return ;
+      result.plan.refine(ids[id],patterns[chosen]) ;
+      for(auto child:history.children(id)) self(self,child) ;
+    } ;
+    select(select,0) ;
+    return result ;
   }
 
   /// Return the original curved or straight-sided hex geometry.
@@ -261,7 +356,7 @@ namespace FVMAdapt {
   }
 
   /// Reconstruct working cell and boundary geometry from retained hex plans.
-  ParametricCorner CompactHexCell::expand() const {
+  ParametricCorner CompactHexCell::expandCorner() const {
     ParametricCorner cell(topology,corners,limits,cubic) ;
     for(unsigned f = 0; f < 6; ++f) cell.mergeFace(topology.faceId(f),faces[f]) ;
     // Replay cell constructions against the retained shared-face choices.
@@ -293,10 +388,56 @@ namespace FVMAdapt {
     return cell ;
   }
 
+  /// Recreate general history only when a request needs constructions outside the compact plan.
+  AffineSubdivision CompactHexCell::expandNative() const {
+    GeometryStore geometry(sourceLimits(limits).geometry) ;
+    const auto root=geometry.capture(sourceMap()) ;
+    std::vector<CellNode> nodes{{noTreeNode,0,root,noTreeNode}} ;
+    std::vector<AcceptedSplit> splits ; splits.reserve(plan.splitCount()) ;
+    std::vector<TreeNodeId> ids(1+8*plan.splitCount(),noTreeNode) ; ids[0]=0 ;
+    for(std::size_t i=0;i<plan.splitCount();++i) {
+      const auto saved=plan.split(i) ;
+      require(saved.directions>0,"native hex record contains a corner split") ;
+      const auto parent=ids.at(saved.parent) ;
+      auto construction=std::make_shared<SplitConstruction>() ;
+      construction->parentShape=Shape::hex ; construction->family=SplitFamily::tensor ;
+      construction->children=nativePattern(saved.directions) ;
+      const NodeRange children(nodes.size(),saved.children.size()) ;
+      splits.push_back({parent,children,midpointSplit(saved.directions),construction}) ;
+      for(unsigned c=0;c<children.size();++c) {
+        const auto placement=geometry.append(AffineRecord{Shape::hex,construction->children[c].placement}) ;
+        const auto mapped=geometry.append(ComposeRecord{nodes[parent].map,placement}) ;
+        ids[saved.children[c]]=nodes.size() ;
+        nodes.push_back({parent,c,mapped,noTreeNode}) ;
+      }
+      if(saved.active) nodes[parent].activeSplit=i ;
+    }
+    return AffineSubdivision(RefinementHistory::restore(topology.id(),geometryRevision,std::move(geometry),
+      std::move(nodes),std::move(splits),limits)) ;
+  }
+
+  ParametricCell CompactHexCell::expand() const {
+    return native_ ? ParametricCell(expandNative()) : ParametricCell(expandCorner()) ;
+  }
+
+  /// Validate extrusion against the original map and current integer boxes.
+  unsigned CompactHexCell::nativeDirections(int axis) const {
+    require(native_,"directional cuts require a native hex") ;
+    if(axis==-1) return 7 ;
+    if(axis>=0) require(!cubic,"curved source edges require full 3D refinement") ;
+    const auto allowed=nativeSplitDirections(parametricGradingSplit(*sourceMap(),axis)) ;
+    require(bool(allowed),"invalid native hex grading split") ;
+    if(axis>=0) for(const auto &box:plan.leafBoxes()) for(unsigned d=0;d<3;++d)
+      if(!(*allowed&(1u<<d)))
+        require(box.lower[d]==0 && box.width(d)==HexPlan::extent,"parametric split divides the protected extrusion direction") ;
+    return *allowed ;
+  }
+
   /// Encode source geometry, accepted splits, and retained face plans.
   ParametricRecord CompactHexCell::record() const {
     detail::RecordWriter out(limits.exact.maxBytes,limits.exact) ;
-    out.u32(magic) ; out.u32(cubic ? 2:1) ;
+    out.u32(magic) ; out.u32(native_ ? 3:(cubic ? 2:1)) ;
+    if(native_) { out.u64(geometryRevision) ; out.byte(bool(cubic)) ; }
     const auto t = encodeParametricTopology(topology) ; out.u64(t.size()) ;
     for(int v : t) out.u32(v) ;
     for(const auto &p : corners) for(double x : p) out.real(x) ;
@@ -309,6 +450,7 @@ namespace FVMAdapt {
       out.u64(ids.at(root)) ; bytes(out,record) ;
     }
     bytes(out,plan.encode()) ;
+    if(native_) return out.take() ;
     for(const auto &face : faces) bytes(out,face) ;
     out.u64(interior.size()) ;
     for(const auto &face : interior) { out.u32(face.split) ; out.byte(face.face) ; bytes(out,face.plan) ; }
@@ -328,7 +470,12 @@ namespace FVMAdapt {
     detail::RecordReader in(record,limits.exact.maxBytes,limits.exact) ;
     require(in.u32()==magic,"unsupported compact hex record") ;
     const auto version=in.u32() ;
-    require(version==1 || version==2,"unsupported compact hex record") ;
+    require(version>=1 && version<=3,"unsupported compact hex record") ;
+    std::uint64_t revision=0 ; bool curved=version==2 ;
+    if(version==3) {
+      revision=in.u64() ; const auto hasCubic=in.byte() ;
+      require(hasCubic<=1,"invalid compact hex geometry flag") ; curved=hasCubic ;
+    }
     std::vector<int> t(in.count(128,4)) ;
     for(auto &v : t) v = in.u32() ;
     const auto topology = decodeParametricTopology(t) ;
@@ -336,18 +483,27 @@ namespace FVMAdapt {
     std::vector<Point> corners(8) ;
     for(auto &p : corners) for(auto &x : p) x = in.real() ;
     std::shared_ptr<const CubicHexMap> cubic ;
-    if(version==2) {
+    if(curved) {
       const auto root=in.u64() ;
       const auto geometry=decodeGeometry(bytes(in,limits.exact.maxBytes),sourceLimits(limits)) ;
       require(root<geometry.size(),"invalid compact hex source map") ;
       cubic=std::dynamic_pointer_cast<const CubicHexMap>(geometry.map(root)) ;
       require(bool(cubic),"compact hex source is not cubic") ;
-    } else require(validParametricSource(CornerMap(Shape::hex,corners),limits.jacobian),"invalid compact hex source geometry") ;
-    CompactHexCell result(topology,std::move(corners),limits,std::move(cubic)) ;
+    } else if(version!=3) require(validParametricSource(CornerMap(Shape::hex,corners),limits.jacobian),"invalid compact hex source geometry") ;
+    CompactHexCell result(topology,std::move(corners),limits,std::move(cubic),version==3) ;
+    result.geometryRevision=revision ;
     require(limits.maxNodes > 0,"compact hex requires a positive node limit") ;
-    result.plan = HexPlan::decode(bytes(in,limits.exact.maxBytes),std::min(limits.maxSplits,(limits.maxNodes-1)/8),limits.jacobian) ;
-    for(std::size_t i = 0; i < result.plan.splitCount(); ++i)
+    const unsigned minimumChildren=result.native_ ? 2:8 ;
+    result.plan = HexPlan::decode(bytes(in,limits.exact.maxBytes),std::min(limits.maxSplits,(limits.maxNodes-1)/minimumChildren),limits.jacobian) ;
+    std::size_t nodes=1 ;
+    for(std::size_t i = 0; i < result.plan.splitCount(); ++i) {
+      const auto split=result.plan.split(i) ;
+      require((split.directions!=0)==result.native_,"compact hex record has a different split family") ;
+      if(split.children.size()>limits.maxNodes-nodes) throw std::length_error("compact hex node limit exceeded") ;
+      nodes+=split.children.size() ;
       if(result.plan.depth(result.plan.splitParent(i)) >= limits.maxDepth) throw std::length_error("compact hex depth limit exceeded") ;
+    }
+    if(result.native_) { in.finish() ; result.validate() ; return result ; }
     for(auto &face : result.faces) face = bytes(in,limits.exact.maxBytes) ;
     const auto count = in.count(12*result.plan.splitCount(),13) ;
     for(std::size_t i = 0; i < count; ++i) {
@@ -370,6 +526,21 @@ namespace FVMAdapt {
   /// Check retained cell geometry against the accepted shared-face constructions.
   void CompactHexCell::validate() const {
     const auto source=sourceMap() ;
+    if(native_) {
+      if(const auto *linear=dynamic_cast<const CornerMap *>(source.get()))
+        if(positiveHexJacobian(linear->corners())) return ;
+      bool sourceProved=false ;
+      for(auto id:plan.leaves()) {
+        const auto quality=geometryQuality(HexCellMap(*source,plan,id)) ;
+        require(!quality.invalidEvaluation,"invalid compact hex leaf evaluation") ;
+        if(quality.status!=GeometryQualityStatus::sampled) {
+          // Positive midpoint charts preserve a source's positive interior Jacobian.
+          if(!sourceProved) sourceProved=geometryValidity(*source,limits.jacobian)==GeometryValidity::valid ;
+          require(sourceProved,"invalid or unresolved parametric leaf geometry") ;
+        }
+      }
+      return ;
+    }
     BoundaryRecordLimits boundaryLimits ; boundaryLimits.maxSplits = boundaryLimits.maxEntities ;
     boundaryLimits.maxBytes = limits.exact.maxBytes ;
     std::vector<FaceTree> trees ; trees.reserve(6+12*plan.splitCount()) ;
@@ -403,7 +574,7 @@ namespace FVMAdapt {
       for(unsigned f = 0; f < 12; ++f) {
         const auto &pair = interiorOrder()[f] ;
         const unsigned tree = trees.size() ;
-        trees.push_back({*source,plan,children[pair.first.child],pair.first.boundary,{}}) ;
+        trees.push_back({*source,plan,HexPlan::Cell(children[pair.first.child]),pair.first.boundary,{}}) ;
         if(next < interior.size() && interior[next].split == i && interior[next].face == f)
           trees.back().read(interior[next++].plan,boundaryLimits) ;
         cells[children[pair.first.child]][pair.first.boundary] = {tree,0,0} ;

@@ -184,11 +184,20 @@ namespace FVMAdapt {
       return result ;
     }
 
-    /// Describe the eight children of a compact isotropic hex split.
+    /// Recreate the accepted construction only when a persistent key needs it.
     std::shared_ptr<const SplitConstruction> hexConstruction(const HexPlan &plan,HexPlan::Cell parent) {
-      SplitConstruction split ; split.parentShape=Shape::hex ; split.family=SplitFamily::vertexVolume ;
-      split.vertexVolume=std::make_shared<const VertexVolumeSplit>(plan.construction(parent)) ;
-      return std::make_shared<const SplitConstruction>(std::move(split)) ;
+      SplitConstruction construction ; construction.parentShape=Shape::hex ;
+      const auto directions=plan.directions(parent) ;
+      if(directions) {
+        TensorSplit request ;
+        for(unsigned d=0;d<3;++d) if(directions&(1u<<d)) request.cuts[d].emplace_back(1,2) ;
+        construction.family=SplitFamily::tensor ;
+        construction.children=split(Shape::hex,request).children ;
+      } else {
+        construction.family=SplitFamily::vertexVolume ;
+        construction.vertexVolume=std::make_shared<const VertexVolumeSplit>(plan.construction(parent)) ;
+      }
+      return std::make_shared<const SplitConstruction>(std::move(construction)) ;
     }
   }
 
@@ -367,6 +376,12 @@ namespace FVMAdapt {
 
   /// Restore and validate an accepted standard-element subdivision history.
   AffineSubdivision decodeParametricHistory(const std::vector<unsigned char> &record, HistoryLimits limits) {
+    if(CompactHexCell::saved(record)) {
+      const auto compact=CompactHexCell::decode(record,limits) ;
+      if(!compact.nativeCell()) throw std::invalid_argument("native history requires native splits") ;
+      const auto cell=compact.expand() ;
+      return *cell.native() ;
+    }
     auto history=decodeRefinement(record,historyRecordLimits(limits)) ;
     const auto geometry=history.geometry().map(history.node(0).map) ;
     if(const auto *cubic=dynamic_cast<const CubicCellMap *>(geometry.get()))
@@ -544,15 +559,18 @@ namespace FVMAdapt {
   }
 
   /// Resolve persistent request keys against a compact hex plan.
-  std::vector<ParametricLeafRequest> hexRequests(const ParametricRecord &record,const HexPlan &plan,EntityId root,const HistoryLimits &limits) {
+  std::vector<ParametricLeafRequest> hexRequests(const ParametricRecord &record,const HexPlan &plan,EntityId root,const HistoryLimits &limits,
+      std::uint64_t revision) {
     std::map<HexPlan::Cell,std::shared_ptr<const SplitConstruction>> constructions ;
-    return readRequests(record,root,0,limits,[&](const CellKey &key,ParametricAction action) {
+    return readRequests(record,root,revision,limits,[&](const CellKey &key,ParametricAction action) {
       auto id=HexPlan::root ;
       for(const auto &step:key.lineage) {
         if(!plan.accepted(id)) throw std::out_of_range("cell key is not retained in this history") ;
         auto &construction=constructions[id] ; if(!construction) construction=hexConstruction(plan,id) ;
         if(!(*construction==*step.construction)) throw std::out_of_range("cell key is not retained in this history") ;
-        id=plan.children(id).at(step.child) ;
+        const auto children=plan.children(id) ;
+        if(step.child>=children.size()) throw std::out_of_range("cell key child exceeds its accepted construction") ;
+        id=children[step.child] ;
       }
       if(!plan.active(id) || (action==ParametricAction::coarsen ? plan.leaf(id):!plan.leaf(id)))
         throw std::invalid_argument("request is not an active leaf or coarsening parent") ;
@@ -561,7 +579,8 @@ namespace FVMAdapt {
   }
 
   /// Encode active-leaf hex tags as persistent cell requests.
-  ParametricRecord hexTagRequests(const HexPlan &plan,EntityId root,const HistoryLimits &limits,const std::vector<char> &values) {
+  ParametricRecord hexTagRequests(const HexPlan &plan,EntityId root,const HistoryLimits &limits,const std::vector<char> &values,
+      std::uint64_t revision) {
     const auto leaves=plan.leaves() ;
     if(values.size()!=leaves.size()) throw std::invalid_argument("parametric tag count differs from accepted leaves") ;
     std::vector<std::pair<HexPlan::Cell,ParametricAction>> selected ;
@@ -571,8 +590,9 @@ namespace FVMAdapt {
       if(tag==1) selected.emplace_back(leaves[i],ParametricAction::isotropic) ;
       if(tag==2 && leaves[i]!=HexPlan::root) ++coarsen[plan.parent(leaves[i])] ;
     }
-    // Eight marked active leaves are exactly one complete sibling family.
-    for(const auto &entry:coarsen) if(entry.second==8) selected.emplace_back(entry.first,ParametricAction::coarsen) ;
+    // Only a complete marked sibling family may coarsen.
+    for(const auto &entry:coarsen) if(entry.second==plan.children(entry.first).size())
+      selected.emplace_back(entry.first,ParametricAction::coarsen) ;
     std::map<HexPlan::Cell,std::shared_ptr<const SplitConstruction>> constructions ;
     std::vector<ParametricRequest> requests ; requests.reserve(selected.size()) ;
     for(const auto &entry:selected) {
@@ -586,7 +606,7 @@ namespace FVMAdapt {
       std::reverse(key.lineage.begin(),key.lineage.end()) ;
       requests.push_back({std::move(key),TensorSplit(),entry.second}) ;
     }
-    return requestRecord(root,0,limits,requests) ;
+    return requestRecord(root,revision,limits,requests) ;
   }
 
   /// Tags: 0 keep, 1 refine, 2 coarsen a complete immediate family.

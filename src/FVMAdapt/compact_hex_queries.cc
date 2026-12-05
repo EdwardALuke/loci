@@ -19,7 +19,7 @@ namespace FVMAdapt {
     // Translate retained plan-node IDs to the current output leaf order.
     struct LeafIndex {
       const HexPlan &plan ;
-      std::vector<HexPlan::LeafBox> boxes ;
+      std::vector<HexPlan::Box> boxes ;
       std::unordered_map<HexPlan::Cell,unsigned> indices ;
 
       /// Index active hex leaves by retained plan-node ID.
@@ -36,19 +36,43 @@ namespace FVMAdapt {
         const auto own = boxes[i].depth ;
         if(depth > own && depth-own > difference) required.insert(i) ;
       }
+
+      /// Visit touching leaves, pruning whole branches by their integer bounds.
+      template<class Touches, class Visit>
+      void visit(const Touches &touches, const Visit &leaf) const {
+        const auto descend = [&](const auto &self, const HexPlan::Box &box) -> void {
+          if(!touches(box)) return ;
+          if(plan.leaf(box.cell)) leaf(box,indices.at(box.cell)) ;
+          else for(unsigned i=0;i<plan.children(box.cell).size();++i)
+            self(self,plan.childBox(box,i)) ;
+        } ;
+        descend(descend,plan.rootBox()) ;
+      }
     } ;
 
-    // Integer point just beyond either side, or inside the interval when side is zero.
-    bool probe(std::uint32_t low, std::uint32_t width, int side, std::uint32_t &point) {
-      if(side < 0) {
-        if(low == 0) return false ;
-        point = low-1 ;
-      } else if(side > 0) {
-        point = low+width ;
-        if(point == extent) return false ;
+    /// Dimension of a closed box intersection; -1 means disjoint.
+    template<std::size_t N>
+    int contactDimension(const std::array<std::uint32_t,N> &a, const std::array<std::uint32_t,N> &aEnd,
+        const std::array<std::uint32_t,N> &b, const std::array<std::uint32_t,N> &bEnd) {
+      int dimension=0 ;
+      for(unsigned d=0;d<N;++d) {
+        const auto low=std::max(a[d],b[d]), high=std::min(aEnd[d],bEnd[d]) ;
+        if(low>high) return -1 ;
+        dimension+=low<high ;
       }
-      else point = low+width/2 ;
-      return true ;
+      return dimension ;
+    }
+
+    /// Upper bounds in the original hex's integer cube.
+    IndexPoint upper(const HexPlan::Box &box) {
+      IndexPoint result ;
+      for(unsigned d=0;d<3;++d) result[d]=box.lower[d]+box.width(d) ;
+      return result ;
+    }
+
+    /// Request the coarser leaf when the depth gap exceeds the policy.
+    void grade(std::set<int> &required, unsigned leaf, unsigned depth, unsigned other, unsigned difference) {
+      if(other>depth && other-depth>difference) required.insert(leaf) ;
     }
 
     /// Choose an integer reference point just inside an original hex vertex.
@@ -79,23 +103,21 @@ namespace FVMAdapt {
       }
 
       /// Test whether a leaf box touches this original face.
-      bool incident(const HexPlan::LeafBox &box) const {
-        return high ? box.lower[normal]+box.width() == extent : box.lower[normal] == 0 ;
+      bool incident(const HexPlan::Box &box) const {
+        return high ? box.lower[normal]+box.width(normal) == extent : box.lower[normal] == 0 ;
       }
 
       /// Return the leaf face's lower corner in shared integer face coordinates.
-      std::array<std::uint32_t,2> lower(const HexPlan::LeafBox &box) const {
-        return {{reverseU ? extent-box.lower[u]-box.width() : box.lower[u],
-                 reverseV ? extent-box.lower[v]-box.width() : box.lower[v]}} ;
+      std::array<std::uint32_t,2> lower(const HexPlan::Box &box) const {
+        return {{reverseU ? extent-box.lower[u]-box.width(u) : box.lower[u],
+                 reverseV ? extent-box.lower[v]-box.width(v) : box.lower[v]}} ;
       }
 
-      /// Map a shared-face probe to a point just inside the owning hex.
-      IndexPoint point(std::uint32_t x, std::uint32_t y) const {
-        IndexPoint result ;
-        result[normal] = high ? extent-1 : 0 ;
-        result[u] = reverseU ? extent-1-x : x ; result[v] = reverseV ? extent-1-y : y ;
-        return result ;
+      std::array<std::uint32_t,2> upper(const HexPlan::Box &box) const {
+        const auto low=lower(box) ;
+        return {{low[0]+box.width(u),low[1]+box.width(v)}} ;
       }
+
     } ;
   }
 
@@ -103,14 +125,14 @@ namespace FVMAdapt {
   std::vector<int> CompactHexCell::localRequests(unsigned difference, NeighborGrading grading) const {
     const LeafIndex index(plan) ;
     std::set<int> required ;
-    // A fine box's contact with a coarser box fits on one face, edge or corner.
-    // Probe from the fine side; the boxes nest regardless of the physical centers.
-    for(const auto &box : index.boxes) for(int x = -1; x <= 1; ++x) for(int y = -1; y <= 1; ++y) for(int z = -1; z <= 1; ++z) {
-      const unsigned axes = (x != 0)+(y != 0)+(z != 0) ;
-      if(!axes || axes > contactAxes(grading)) continue ;
-      IndexPoint point ;
-      if(probe(box.lower[0],box.width(),x,point[0]) && probe(box.lower[1],box.width(),y,point[1]) && probe(box.lower[2],box.width(),z,point[2]))
-        index.grade(required,point,box.depth,difference) ;
+    const int dimension=3-contactAxes(grading) ;
+    for(const auto &box:index.boxes) {
+      const auto high=upper(box) ;
+      index.visit([&](const HexPlan::Box &other) {
+        return contactDimension(box.lower,high,other.lower,upper(other))>=dimension ;
+      },[&](const HexPlan::Box &other,unsigned i) {
+        grade(required,i,other.depth,box.depth,difference) ;
+      }) ;
     }
     return {required.begin(),required.end()} ;
   }
@@ -118,23 +140,22 @@ namespace FVMAdapt {
   /// Find divided leaf faces between descendants of one original hex.
   std::vector<FaceBalanceRequest> hexDividedFaces(const CellTopology &topology,const HexPlan &plan) {
     const LeafIndex index(plan) ;
-    const auto &element=referenceElement(Shape::hex) ;
     std::set<std::pair<int,int>> divided ;
     for(unsigned f=0;f<6;++f) {
       const FaceAxes axes(topology,topology.faceId(f)) ;
-      for(const auto &box:index.boxes) {
-        IndexPoint point ;
-        for(unsigned d=0;d<3;++d) point[d]=box.lower[d]+box.width()/2 ;
-        if(!probe(box.lower[axes.normal],box.width(),axes.high ? 1:-1,point[axes.normal])) continue ;
-        const auto other=index.at(point) ;
-        if(index.boxes[other].depth>=box.depth) continue ;
-        for(unsigned opposite=0;opposite<6;++opposite) {
-          const auto &vertices=element.boundaries[opposite] ;
-          bool match=true ;
-          for(unsigned v=0;v<vertices.vertexCount;++v)
-            match=match && (element.vertices[vertices.vertices[v]][axes.normal]==(axes.high ? 0:1)) ;
-          if(match) divided.emplace(other,opposite) ;
-        }
+      for(unsigned i=0;i<index.boxes.size();++i) {
+        const auto &box=index.boxes[i] ;
+        auto low=box.lower, high=upper(box) ;
+        low[axes.normal]=high[axes.normal]=axes.high ? high[axes.normal]:low[axes.normal] ;
+        if(low[axes.normal]==0 || low[axes.normal]==extent) continue ;
+        index.visit([&](const HexPlan::Box &other) {
+          return contactDimension(low,high,other.lower,upper(other))>=2 ;
+        },[&](const HexPlan::Box &other,unsigned j) {
+          if(i==j) return ;
+          const auto end=upper(other) ;
+          if(other.lower[axes.u]>low[axes.u] || end[axes.u]<high[axes.u] ||
+             other.lower[axes.v]>low[axes.v] || end[axes.v]<high[axes.v]) divided.emplace(i,f) ;
+        }) ;
       }
     }
     std::vector<FaceBalanceRequest> out ;
@@ -153,9 +174,14 @@ namespace FVMAdapt {
       while(t.faceId(f)!=face) ++f ;
       std::set<int> divided ;
       for(const auto &box:from.boxes) if(ff.incident(box)) {
-        const auto low=ff.lower(box) ;
-        const auto other=to.at(tf.point(low[0]+box.width()/2,low[1]+box.width()/2)) ;
-        if(to.boxes[other].depth<box.depth) divided.insert(other) ;
+        const auto low=ff.lower(box), high=ff.upper(box) ;
+        to.visit([&](const HexPlan::Box &other) {
+          return tf.incident(other) && contactDimension(low,high,tf.lower(other),tf.upper(other))==2 ;
+        },[&](const HexPlan::Box &other,unsigned i) {
+          const auto otherLow=tf.lower(other), otherHigh=tf.upper(other) ;
+          if(low[0]>otherLow[0] || high[0]<otherHigh[0] || low[1]>otherLow[1] || high[1]<otherHigh[1])
+            divided.insert(i) ;
+        }) ;
       }
       for(int leaf:divided) out.push_back({int(t.id()),leaf,int(f)}) ;
     } ;
@@ -169,7 +195,7 @@ namespace FVMAdapt {
     const FaceAxes axes(topology,face) ;
     std::vector<FaceLeaf> result ;
     for(unsigned i = 0; i < boxes.size(); ++i)
-      if(axes.incident(boxes[i])) result.push_back({axes.lower(boxes[i]),boxes[i].width(),int(i)}) ;
+      if(axes.incident(boxes[i])) result.push_back({axes.lower(boxes[i]),boxes[i].width(axes.u),int(i)}) ;
     return result ;
   }
 
@@ -185,10 +211,10 @@ namespace FVMAdapt {
       unsigned axis = 0 ;
       for(unsigned d = 0; d < 3; ++d) {
         if(a[d] != b[d]) axis = d ;
-        else touches = touches && (a[d] ? box.lower[d]+box.width() == extent : box.lower[d] == 0) ;
+        else touches = touches && (a[d] ? box.lower[d]+box.width(d) == extent : box.lower[d] == 0) ;
       }
       if(!touches) continue ;
-      auto lo = box.lower[axis], hi = lo+box.width() ;
+      auto lo = box.lower[axis], hi = lo+box.width(axis) ;
       const bool forward = (topology.vertexId(e.edges[edge][0]) < topology.vertexId(e.edges[edge][1])) == (a[axis] < b[axis]) ;
       if(!forward) { const auto old = lo ; lo = extent-hi ; hi = extent-old ; }
       const auto lg = std::gcd(lo,extent), hg = std::gcd(hi,extent) ;
@@ -221,17 +247,20 @@ namespace FVMAdapt {
     const LeafIndex a(lp), b(rp) ;
     const FaceAxes af(left,face), bf(right,face) ;
     std::set<int> ar, br ;
+    const int dimension=3-contactAxes(grading) ;
     const auto visit = [&](const LeafIndex &from, const FaceAxes &ff, std::set<int> &own,
                            const LeafIndex &to, const FaceAxes &tf, std::set<int> &other) {
       for(const auto &box : from.boxes) if(ff.incident(box)) {
-        const auto low = ff.lower(box) ;
-        for(int x = -1; x <= 1; ++x) for(int y = -1; y <= 1; ++y) {
-          if(unsigned((x != 0)+(y != 0)) >= contactAxes(grading)) continue ;
-          std::uint32_t u, v ;
-          if(!probe(low[0],box.width(),x,u) || !probe(low[1],box.width(),y,v)) continue ;
-          to.grade(other,tf.point(u,v),box.depth,difference) ;
-          if(grading != NeighborGrading::faces) from.grade(own,ff.point(u,v),box.depth,difference) ;
-        }
+        const auto low=ff.lower(box), high=ff.upper(box) ;
+        const auto contacts=[&](const LeafIndex &target,const FaceAxes &axes,std::set<int> &required) {
+          target.visit([&](const HexPlan::Box &neighbor) {
+            return axes.incident(neighbor) && contactDimension(low,high,axes.lower(neighbor),axes.upper(neighbor))>=dimension ;
+          },[&](const HexPlan::Box &neighbor,unsigned i) {
+            grade(required,i,neighbor.depth,box.depth,difference) ;
+          }) ;
+        } ;
+        contacts(to,tf,other) ;
+        if(grading != NeighborGrading::faces) contacts(from,ff,own) ;
       }
     } ;
     visit(a,af,ar,b,bf,br) ; visit(b,bf,br,a,af,ar) ;
@@ -262,9 +291,10 @@ namespace FVMAdapt {
         collectNew(collectNew,newCell) ;
         ++oldIndex ;
       } else {
-        if(!(oldPlan.centers(oldCell) == newPlan.centers(newCell))) throw std::invalid_argument("new cell has no ancestral donors") ;
+        if(oldPlan.directions(oldCell)!=newPlan.directions(newCell) || !(oldPlan.centers(oldCell) == newPlan.centers(newCell)))
+          throw std::invalid_argument("new cell has no ancestral donors") ;
         const auto a = oldPlan.children(oldCell), b = newPlan.children(newCell) ;
-        for(unsigned i = 0; i < 8; ++i) self(self,a[i],b[i]) ;
+        for(unsigned i = 0; i < a.size(); ++i) self(self,a[i],b[i]) ;
       }
     } ;
     visit(visit,0,0) ;

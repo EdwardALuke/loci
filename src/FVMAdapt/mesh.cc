@@ -21,6 +21,7 @@
 
 #include <FVMAdapt/mesh.h>
 #include <FVMAdapt/parametric/native_cell.h>
+#include <FVMAdapt/parametric/hex_plan.h>
 #include "library/parametric/exact_geometry.h"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,15 @@ namespace FVMAdapt {
       for(unsigned v = 0; v < boundary.vertexCount; ++v)
         result[orientedVertex(boundary.shape,topology.faceOrientation(face),v)] = topology.vertexId(boundary.vertices[v]) ;
       return result ;
+    }
+
+    /// Shared original faces have the same vertices and opposite outward directions.
+    void checkSharedFace(EntityId face, const CellTopology &left, const CellTopology &right) {
+      const auto lf = faceIndex(left,face), rf = faceIndex(right,face) ;
+      const auto count = referenceElement(left.shape()).boundaries[lf].vertexCount ;
+      if(faceVertices(left,lf) != faceVertices(right,rf) ||
+         (left.faceOrientation(lf) < count) == (right.faceOrientation(rf) < count))
+        throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
     }
 
     /// Shared-face points and completed segments, indexed once for all emitted loops.
@@ -163,9 +173,11 @@ namespace FVMAdapt {
         for(unsigned i = 0; i < nodes_.size(); ++i) if(used[i]) nodes.push_back(nodes_[i]) ;
         std::sort(nodes.begin(),nodes.end(),[](const Entry *a, const Entry *b) { return a->second.key < b->second.key ; }) ;
         IndexedMeshFaces result ; result.nodes.reserve(nodes.size()) ;
+        result.coordinates.reserve(nodes.size()) ;
         std::vector<int> numbers(nodes_.size(),-1) ;
         for(const auto *node : nodes) {
           numbers[node->second.index] = result.nodes.size() ; result.nodes.push_back(node->second.key) ;
+          result.coordinates.push_back(node->first) ;
         }
         for(auto &face : faces)
           for(std::size_t i = 2; i < face.size(); ++i) face[i] = numbers[face[i]] ;
@@ -176,6 +188,26 @@ namespace FVMAdapt {
         return result ;
       }
     } ;
+
+    /// Complete common-frame divisions in the original left face's outward direction.
+    IndexedMeshFaces indexedFaceDivisions(EntityId face, const CellTopology &left,
+        const std::vector<BoundaryMatch> &matches, const std::vector<VertexKey> &edgeNodes, bool neighbor) {
+      const unsigned original = faceIndex(left,face) ;
+      const auto &boundary = referenceElement(left.shape()).boundaries[original] ;
+      FacePoints points(left,original) ;
+      for(const auto &match : matches) points.add(match.vertices) ;
+      points.addBoundaryNodes(edgeNodes) ; points.index() ;
+
+      const bool reversed = left.faceOrientation(original) >= boundary.vertexCount ;
+      std::vector<std::vector<int>> faces ; faces.reserve(matches.size()) ;
+      for(const auto &match : matches) {
+        const auto loop = points.completeLoop(match.vertices,reversed) ;
+        std::vector<int> row{int(match.first.child),neighbor ? int(match.second.child) : -1} ;
+        row.reserve(2+loop.size()) ; row.insert(row.end(),loop.begin(),loop.end()) ;
+        faces.push_back(std::move(row)) ;
+      }
+      return points.finish(std::move(faces)) ;
+    }
 
     /// Expand an indexed result only for callers needing repeated vertex keys.
     std::vector<ParametricFace> expandFaces(const IndexedMeshFaces &indexed) {
@@ -188,11 +220,8 @@ namespace FVMAdapt {
       return faces ;
     }
 
-    /// A leaf touching the shared face only at a vertex or along an edge.
-    struct FaceContact { int leaf ; std::vector<ReferencePoint> points ; } ;
-
     /// Collect contacts not represented by positive-area faces, in shared face coordinates.
-    std::vector<FaceContact> faceContacts(const CellTopology &topology, const AffineSubdivision &history,
+    std::vector<NativeFaceContact> faceContacts(const CellTopology &topology, const AffineSubdivision &history,
         unsigned boundary, const std::vector<BoundaryUse> &cover, int offset) {
       // Native tensor children touching an original face always have a face on it.
       if(topology.shape() == Shape::hex) return {} ;
@@ -202,7 +231,7 @@ namespace FVMAdapt {
       for(const auto &use : cover) covered.insert(leaves.at(use.face.child)) ;
       const auto shape = referenceElement(topology.shape()).boundaries[boundary].shape ;
       const auto orientation = topology.faceOrientation(boundary) ;
-      std::vector<FaceContact> contacts ; std::vector<TreeNodeId> pending{0} ;
+      std::vector<NativeFaceContact> contacts ; std::vector<TreeNodeId> pending{0} ;
       while(!pending.empty()) {
         const auto id = pending.back() ; pending.pop_back() ;
         if(covered.count(id)) continue ;
@@ -233,19 +262,6 @@ namespace FVMAdapt {
       return contacts ;
     }
 
-    /// Match neighboring accepted covers in their shared face coordinates.
-    std::vector<BoundaryMatch> sharedFaceMatches(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
-        const CellTopology &right, const AffineSubdivision &rh,
-        std::vector<BoundaryUse> &first, std::vector<BoundaryUse> &second) {
-      const auto lf = faceIndex(left,face), rf = faceIndex(right,face) ;
-      const auto &boundary = referenceElement(left.shape()).boundaries[lf] ;
-      if(faceVertices(left,lf) != faceVertices(right,rf) ||
-         (left.faceOrientation(lf) < boundary.vertexCount) == (right.faceOrientation(rf) < boundary.vertexCount))
-        throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
-      first = boundaryCover(left,lh,lf) ; second = boundaryCover(right,rh,rf) ;
-      return matchBoundaryCovers(boundary.shape,first,second,meshLimits.faces) ;
-    }
-
     /// Require shared coordinates to fit the module's signed-int node records.
     void checkFacePoint(const ReferencePoint &point) {
       for(const auto &coordinate : point) {
@@ -256,7 +272,7 @@ namespace FVMAdapt {
 
     /// Grade matched face, edge and vertex contacts without constructing output polygons.
     std::vector<int> gradeFaceContacts(const std::vector<BoundaryMatch> &matches,
-        const std::vector<FaceContact> &contacts, const std::vector<int> &depths,
+        const std::vector<NativeFaceContact> &contacts, const std::vector<int> &depths,
         int offset, unsigned difference, NeighborGrading grading) {
       std::set<int> required ;
       const auto grade = [&](const std::set<int> &cells) {
@@ -367,9 +383,8 @@ namespace FVMAdapt {
     }
 
     /// Reuse matched shared-face pieces to identify divided leaf faces and axes.
-    std::vector<FaceBalanceRequest> dividedFaceRequests(const CellTopology &left, const AffineSubdivision &lh,
-        const CellTopology &right, const AffineSubdivision &rh, const std::vector<BoundaryMatch> &matches,
-        const std::vector<BoundaryUse> &first, const std::vector<BoundaryUse> &second, bool directions) {
+    std::vector<FaceBalanceRequest> dividedFaceRequests(const CellTopology &left, const NativeFaceData &lf,
+        const CellTopology &right, const NativeFaceData &rf, const std::vector<BoundaryMatch> &matches, bool directions) {
       DividedFaces a,b ;
       for(const auto &m : matches) {
         ++a[{m.first.child,m.first.boundary}].count ;
@@ -382,8 +397,7 @@ namespace FVMAdapt {
           for(const auto &use : cover) uses.emplace(std::make_pair(use.face.child,use.face.boundary),&use) ;
           return uses ;
         } ;
-        const auto firstUses = index(first), secondUses = index(second) ;
-        const auto ll = lh.history().leafIds(), rl = rh.history().leafIds() ;
+        const auto firstUses = index(lf.cover), secondUses = index(rf.cover) ;
         const auto collect = [&](DividedFaces &parts, const BoundaryUse &side, Shape shape,
                                  const std::vector<ReferencePoint> &points) {
           auto &part = parts.at({side.face.child,side.face.boundary}) ;
@@ -393,9 +407,9 @@ namespace FVMAdapt {
         } ;
         for(const auto &m : matches) {
           collect(a,*firstUses.at({m.first.child,m.first.boundary}),
-                  lh.node(ll.at(m.first.child)).cell.shape,m.vertices) ;
+                  lf.shapes.at(m.first.child),m.vertices) ;
           collect(b,*secondUses.at({m.second.child,m.second.boundary}),
-                  rh.node(rl.at(m.second.child)).cell.shape,m.vertices) ;
+                  rf.shapes.at(m.second.child),m.vertices) ;
         }
       }
       auto out = dividedFaceRequests(left.id(),a,directions) ;
@@ -630,36 +644,59 @@ namespace FVMAdapt {
   /// Active leaf faces covered by multiple neighboring pieces, locally or across an original face.
   std::vector<FaceBalanceRequest> parametricDividedFaces(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
       const CellTopology &right, const AffineSubdivision &rh,bool directions) {
-    std::vector<BoundaryUse> first,second ;
-    const auto matches = sharedFaceMatches(face,left,lh,right,rh,first,second) ;
-    return dividedFaceRequests(left,lh,right,rh,matches,first,second,directions) ;
+    const auto first=nativeFaceData(face,left,lh), second=nativeFaceData(face,right,rh) ;
+    checkSharedFace(face,left,right) ;
+    const auto shape=left.faceShape(faceIndex(left,face)) ;
+    const auto matches=matchBoundaryCovers(shape,first.cover,second.cover,meshLimits.faces) ;
+    return dividedFaceRequests(left,first,right,second,matches,directions) ;
   }
 
-  /// Grade accepted shared-face contacts and optionally report divided leaf faces.
-  std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const AffineSubdivision &lh,
-      const CellTopology &right, const AffineSubdivision &rh, unsigned difference, NeighborGrading grading,
-      bool divisions, bool directions) {
-    std::vector<BoundaryUse> first,second ;
-    const auto matches = sharedFaceMatches(face,left,lh,right,rh,first,second) ;
-    auto depths = leafDepths(lh) ; const auto other = leafDepths(rh) ;
-    const auto maximum = std::size_t(std::numeric_limits<int>::max()) ;
-    if(other.size() > maximum || depths.size() > maximum-other.size())
+  /// Collect native face coverage without retaining the cell's physical maps.
+  NativeFaceData nativeFaceData(EntityId face,const CellTopology &topology,const AffineSubdivision &history) {
+    NativeFaceData result ;
+    const auto boundary=faceIndex(topology,face) ;
+    result.cover=boundaryCover(topology,history,boundary) ;
+    result.depths=leafDepths(history) ;
+    for(auto leaf:history.history().leafIds()) result.shapes.push_back(history.node(leaf).cell.shape) ;
+    result.contacts=faceContacts(topology,history,boundary,result.cover,0) ;
+    return result ;
+  }
+
+  /// Grade accepted shared-face contacts and optionally retain their common divisions.
+  std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face,const CellTopology &left,const NativeFaceData &first,
+      const CellTopology &right,const NativeFaceData &second,unsigned difference,NeighborGrading grading,
+      bool divisions,bool directions,std::vector<BoundaryMatch> *matchedFaces) {
+    checkSharedFace(face,left,right) ;
+    const auto shape=left.faceShape(faceIndex(left,face)) ;
+    auto matches=matchBoundaryCovers(shape,first.cover,second.cover,meshLimits.faces) ;
+    auto depths=first.depths ;
+    const auto maximum=std::size_t(std::numeric_limits<int>::max()) ;
+    if(depths.size()>maximum || second.depths.size()>maximum-depths.size())
       throw std::length_error("too many shared-face leaves") ;
-    const int offset = depths.size() ; depths.insert(depths.end(),other.begin(),other.end()) ;
-    std::vector<FaceContact> contacts ;
-    if(grading != NeighborGrading::faces) {
-      contacts = faceContacts(left,lh,faceIndex(left,face),first,0) ;
-      const auto otherContacts = faceContacts(right,rh,faceIndex(right,face),second,offset) ;
-      contacts.insert(contacts.end(),otherContacts.begin(),otherContacts.end()) ;
+    const int offset=depths.size() ;
+    depths.insert(depths.end(),second.depths.begin(),second.depths.end()) ;
+    std::vector<NativeFaceContact> contacts ;
+    if(grading!=NeighborGrading::faces) {
+      contacts=first.contacts ;
+      for(auto contact:second.contacts) { contact.leaf+=offset ; contacts.push_back(std::move(contact)) ; }
     }
     std::vector<FaceBalanceRequest> result ;
-    for(int leaf : gradeFaceContacts(matches,contacts,depths,offset,difference,grading))
-      result.push_back({int(leaf < offset ? left.id() : right.id()),leaf < offset ? leaf : leaf-offset,-1}) ;
+    for(int leaf:gradeFaceContacts(matches,contacts,depths,offset,difference,grading))
+      result.push_back({int(leaf<offset ? left.id():right.id()),leaf<offset ? leaf:leaf-offset,-1}) ;
     if(divisions || directions) {
-      const auto divided = dividedFaceRequests(left,lh,right,rh,matches,first,second,directions) ;
+      const auto divided=dividedFaceRequests(left,first,right,second,matches,directions) ;
       result.insert(result.end(),divided.begin(),divided.end()) ;
     }
+    if(matchedFaces) *matchedFaces=std::move(matches) ;
     return result ;
+  }
+
+  /// Describe general native cells, then use the shared face-query implementation.
+  std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face,const CellTopology &left,const AffineSubdivision &lh,
+      const CellTopology &right,const AffineSubdivision &rh,unsigned difference,NeighborGrading grading,
+      bool divisions,bool directions,std::vector<BoundaryMatch> *matchedFaces) {
+    return parametricFaceRequests(face,left,nativeFaceData(face,left,lh),right,nativeFaceData(face,right,rh),
+      difference,grading,divisions,directions,matchedFaces) ;
   }
 
   /// Original-edge rows in leaf order, with canonical directed coordinates.
@@ -739,6 +776,7 @@ namespace FVMAdapt {
     auto indexed = indexedInteriorFaces(topology,history,boundaryNodes,meshLimits) ;
     const auto numbers = leafNumbers(history) ;
     IndexedMeshFaces result ; result.nodes = std::move(indexed.nodes) ;
+    result.coordinates = std::move(indexed.coordinates) ;
     result.faces.reserve(indexed.faces.size()) ;
     for(const auto &face : indexed.faces) {
       std::vector<int> row{numbers.at(face.sides[0].leaf),numbers.at(face.sides[1].leaf)} ;
@@ -764,24 +802,59 @@ namespace FVMAdapt {
     const auto first = boundaryCover(left,lh,original) ; std::vector<BoundaryUse> second ;
     if(right) {
       const unsigned other = faceIndex(*right,face) ;
-      if(faceVertices(left,original) != faceVertices(*right,other) ||
-         (left.faceOrientation(original) < boundary.vertexCount) == (right->faceOrientation(other) < boundary.vertexCount))
-        throw std::invalid_argument("shared parametric face connectivity or orientation differs") ;
+      checkSharedFace(face,left,*right) ;
       second = boundaryCover(*right,*rh,other) ;
     }
     const auto matches = matchBoundaryCovers(boundary.shape,first,right ? second : first,meshLimits.faces) ;
-    FacePoints points(left,original) ;
-    for(const auto &match : matches) points.add(match.vertices) ;
-    points.addBoundaryNodes(edgeNodes) ; points.index() ;
-    const bool reversed = left.faceOrientation(original) >= boundary.vertexCount ;
-    std::vector<std::vector<int>> faces ; faces.reserve(matches.size()) ;
-    for(const auto &match : matches) {
-      const auto loop = points.completeLoop(match.vertices,reversed) ;
-      std::vector<int> row{int(match.first.child),right ? int(match.second.child) : -1} ;
-      row.reserve(2+loop.size()) ; row.insert(row.end(),loop.begin(),loop.end()) ;
-      faces.push_back(std::move(row)) ;
+    return indexedFaceDivisions(face,left,matches,edgeNodes,right != nullptr) ;
+  }
+
+  /// Complete retained interior divisions using the same ordering as direct construction.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left, const CellTopology &right,
+      const std::vector<BoundaryMatch> &divisions, const std::vector<VertexKey> &edgeNodes) {
+    return indexedFacePieces(face,left,divisions,edgeNodes,&right) ;
+  }
+
+  /// Complete retained native divisions without requiring expanded cell histories.
+  IndexedMeshFaces indexedFacePieces(EntityId face,const CellTopology &left,
+      const std::vector<BoundaryMatch> &divisions,const std::vector<VertexKey> &edgeNodes,const CellTopology *right) {
+    if(divisions.empty()) throw std::invalid_argument("native face divisions are empty") ;
+    if(right) checkSharedFace(face,left,*right) ;
+    return indexedFaceDivisions(face,left,divisions,edgeNodes,right!=nullptr) ;
+  }
+
+  /// Keep tensor divisions as rectangles through point indexing and edge completion.
+  IndexedMeshFaces indexedFacePieces(EntityId face,const CellTopology &left,
+      std::vector<GridRectangle> divisions,const std::vector<VertexKey> &edgeNodes,const CellTopology *right) {
+    if(divisions.empty()) throw std::invalid_argument("native face divisions are empty") ;
+    if(right) checkSharedFace(face,left,*right) ;
+    const unsigned original=faceIndex(left,face) ;
+    if(left.faceShape(original)!=Shape::quad)
+      throw std::invalid_argument("rectangle output requires a quadrilateral face") ;
+    const bool reversed=left.faceOrientation(original)>=4 ;
+    for(auto &piece:divisions) piece.reversed=reversed ;
+    auto indexed=indexedRectangles(left,divisions,edgeNodes,false,meshLimits,original) ;
+    if(indexed) {
+      IndexedMeshFaces result ; result.nodes=std::move(indexed->nodes) ;
+      result.coordinates=std::move(indexed->coordinates) ;
+      result.faces.reserve(indexed->faces.size()) ;
+      for(const auto &piece:indexed->faces) {
+        std::vector<int> row{int(piece.sides[0].leaf),right ? int(piece.sides[1].leaf):-1} ;
+        row.insert(row.end(),piece.vertices.begin(),piece.vertices.end()) ;
+        result.faces.push_back(std::move(row)) ;
+      }
+      return result ;
     }
-    return points.finish(std::move(faces)) ;
+
+    // Supplied non-dyadic points require the general exact segment completion.
+    std::vector<BoundaryMatch> polygons ; polygons.reserve(divisions.size()) ;
+    for(const auto &piece:divisions) {
+      const Fraction u0(piece.lower[0],HexPlan::extent),u1(piece.upper[0],HexPlan::extent),
+        v0(piece.lower[1],HexPlan::extent),v1(piece.upper[1],HexPlan::extent) ;
+      polygons.push_back({{{{u0,v0,0}},{{u1,v0,0}},{{u1,v1,0}},{{u0,v1,0}}},
+        {unsigned(piece.sides[0].leaf),original},{unsigned(piece.sides[1].leaf),0},reversed,!reversed}) ;
+    }
+    return indexedFaceDivisions(face,left,polygons,edgeNodes,right!=nullptr) ;
   }
 
   /// Expanded original-face polygons from the same indexed construction.

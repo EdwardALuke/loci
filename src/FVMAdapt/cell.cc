@@ -901,7 +901,13 @@ namespace FVMAdapt {
   std::vector<FacePatch> parametricNativeFacePatches(const std::vector<VertexKey> &nodes,
       const std::vector<std::vector<int>> &faces,const CellTopology &topology,
       const AffineSubdivision &cell,const EntityId *originalFace) {
-    const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ;
+    return parametricNativeFacePatches(nodes,faces,topology,cell.history().cellMap(0),originalFace) ;
+  }
+
+  /// Native patch identity and area depend only on source geometry and output polygons.
+  std::vector<FacePatch> parametricNativeFacePatches(const std::vector<VertexKey> &nodes,
+      const std::vector<std::vector<int>> &faces,const CellTopology &topology,
+      std::shared_ptr<const GeometryMap> geometry,const EntityId *originalFace) {
     unsigned boundary=0 ;
     if(originalFace) {
       while(boundary<topology.faceCount() && topology.faceId(boundary)!=*originalFace) ++boundary ;

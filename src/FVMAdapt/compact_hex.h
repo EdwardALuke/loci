@@ -9,8 +9,11 @@
 namespace Loci {
 namespace FVMAdapt {
   struct GeometricRefinement ;
+  struct CellRefinementOptions ;
+  struct NativeFaceData ;
+  class ParametricCell ;
 
-  /// Module-owned hex source, compact cell plan and accepted shared-face choices.
+  /// Hex source, compact cell plan and accepted corner-face choices.
   /// Working geometry is constructed locally and never retained here.
   struct CompactHexCell {
     struct InteriorFace {
@@ -24,6 +27,7 @@ namespace FVMAdapt {
     /// Curved source geometry; null retains the inexpensive corner-only source.
     std::shared_ptr<const CubicHexMap> cubic ;
     HistoryLimits limits ;
+    std::uint64_t geometryRevision = 0 ;
     HexPlan plan ;
     std::array<FacePlan,6> faces ;
     /// Only divided interior faces need records; ordinals follow child-face order.
@@ -32,7 +36,14 @@ namespace FVMAdapt {
     explicit CompactHexCell(const ParametricCorner &cell) ;
 
     /// Unsplit hex from validated source topology and coordinates.
-    CompactHexCell(CellTopology topology, std::vector<Point> corners, HistoryLimits limits, std::shared_ptr<const CubicHexMap> cubic = {}) ;
+    CompactHexCell(CellTopology topology, std::vector<Point> corners, HistoryLimits limits,
+        std::shared_ptr<const CubicHexMap> cubic = {}, bool native = false) ;
+
+    bool nativeCell() const { return native_ ; }
+
+    /// Compact canonical midpoint tensor histories; other accepted constructions remain general.
+    static std::optional<CompactHexCell> fromNative(const CellTopology &topology,const std::vector<Point> &corners,
+        const AffineSubdivision &cell) ;
 
     /// Temporary source evaluator; curved sources retain their shared edge maps.
     std::shared_ptr<const GeometryMap> sourceMap() const ;
@@ -45,8 +56,14 @@ namespace FVMAdapt {
     bool edit(const std::vector<ParametricLeafRequest> &requests,int levels,CenterMethod method,const std::array<const FacePlan *,6> &incoming,
         const GeometricRefinement *selection,double minEdgeLength = 0) ;
 
+    bool editNative(const std::vector<ParametricLeafRequest> &requests,const CellRefinementOptions &options,
+        const GeometricRefinement *selection) ;
+
+    /// Allowed reference directions; verify that active leaves span any protected extrusion axis.
+    unsigned nativeDirections(int axis) const ;
+
     /// Build temporary geometry within the working-history allocation limits.
-    ParametricCorner expand() const ;
+    ParametricCell expand() const ;
 
     ParametricRecord record() const ;
 
@@ -87,15 +104,39 @@ namespace FVMAdapt {
 
     std::vector<ParametricOutputFace> facePieces(EntityId face,const std::vector<ParametricNodeKey> &required,
         const CompactHexCell *right = nullptr) const ;
+
+    NativeFaceData nativeFaceData(EntityId face) const ;
+
+    /// Active boundary rectangles in canonical original-face coordinates.
+    std::vector<GridRectangle> nativeFaceRectangles(EntityId face) const ;
+
+    IndexedMeshFaces nativeCellFaces(const std::vector<VertexKey> &boundaryNodes) const ;
+
+    std::vector<FaceBalanceRequest> nativeDividedFaces(bool directions = false) const ;
+
+    std::vector<FaceBalanceRequest> nativeFaceRequests(EntityId face,const CompactHexCell &right,
+        unsigned difference,NeighborGrading grading,bool divisions,bool directions,
+        std::vector<GridRectangle> *matchedFaces = nullptr) const ;
   private:
+    bool native_ = false ;
+
+    ParametricCorner expandCorner() const ;
+
+    AffineSubdivision expandNative() const ;
+
     void validate() const ;
   } ;
 
+  /// Midpoint tensor directions, zero for no cuts, or no value for another construction.
+  std::optional<unsigned> nativeSplitDirections(const SplitOperation &request) ;
+
   /// Resolve persistent requests against accepted hex constructions without expanding geometry.
-  std::vector<ParametricLeafRequest> hexRequests(const ParametricRecord &record,const HexPlan &plan,EntityId root,const HistoryLimits &limits) ;
+  std::vector<ParametricLeafRequest> hexRequests(const ParametricRecord &record,const HexPlan &plan,EntityId root,
+      const HistoryLimits &limits,std::uint64_t revision = 0) ;
 
   /// Cell tags to persistent requests using active leaves and accepted reference constructions.
-  ParametricRecord hexTagRequests(const HexPlan &plan,EntityId root,const HistoryLimits &limits,const std::vector<char> &tags) ;
+  ParametricRecord hexTagRequests(const HexPlan &plan,EntityId root,const HistoryLimits &limits,
+      const std::vector<char> &tags,std::uint64_t revision = 0) ;
 
   std::vector<FaceBalanceRequest> hexFaceRequests(EntityId face, const CellTopology &leftTopology, const HexPlan &leftPlan,
       const CellTopology &rightTopology, const HexPlan &rightPlan, unsigned difference, NeighborGrading grading) ;

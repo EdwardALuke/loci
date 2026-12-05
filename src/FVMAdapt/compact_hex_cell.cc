@@ -1,6 +1,7 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 // Cell refinement and cell-interior output from compact hex plans.
 #include "compact_hex.h"
+#include "cell_data.h"
 #include <FVMAdapt/cell.h>
 #include "library/parametric/face_plan_io.h"
 #include "library/parametric/geometry_validity.h"
@@ -42,7 +43,7 @@ namespace FVMAdapt {
       for(auto i=path.rbegin();i!=path.rend();++i) {
         const auto parent=plan.parent(*i) ;
         const auto siblings=plan.children(parent) ;
-        map=placedChild(std::move(map),plan.construction(parent),std::find(siblings.begin(),siblings.end(),*i)-siblings.begin()) ;
+        map=placedChild(std::move(map),plan.construction(parent),*i-siblings.front()) ;
       }
       return map ;
     }
@@ -529,6 +530,7 @@ namespace FVMAdapt {
   /// Merge face requirements and apply cell refinement or coarsening requests.
   bool CompactHexCell::edit(const std::vector<ParametricLeafRequest> &requests,int levels,CenterMethod method,
       const std::array<const FacePlan *,6> &incoming,const GeometricRefinement *selection,double minEdgeLength) {
+    require(!nativeCell(),"corner edits require a corner hex") ;
     std::unique_ptr<HexBoundary> boundary ;
     bool changed=false ;
     // Merge neighboring face requirements before applying local cell requests.
@@ -602,6 +604,101 @@ namespace FVMAdapt {
       }
     }
     if(boundary && changed) boundary->save(*this) ;
+    return changed ;
+  }
+
+  /// Edit midpoint tensor plans directly; physical maps borrow the unchanged source geometry.
+  bool CompactHexCell::editNative(const std::vector<ParametricLeafRequest> &requests,const CellRefinementOptions &options,
+      const GeometricRefinement *selection) {
+    require(nativeCell(),"native edits require a native hex") ;
+    require(options.center==CenterMethod::reference,"native cuts support only reference centers") ;
+    require(options.levels>=1 && options.levels<=30,"parametricRefinementLevels must be in [1,30]") ;
+    require(std::isfinite(options.minEdgeLength) && options.minEdgeLength>=0,"refinement requires a nonnegative finite minEdgeLength") ;
+    if(selection && selection->select) {
+      require(std::isfinite(selection->minEdgeLength) && selection->minEdgeLength>=0,"geometric refinement requires a nonnegative finite minEdgeLength") ;
+      if(options.automatic)
+        require(std::isfinite(options.aspectRatio) && options.aspectRatio>1,"automatic geometric refinement requires an aspect ratio greater than one") ;
+    }
+    const auto source=sourceMap() ;
+    const unsigned allowed=nativeDirections(options.extrusionAxis) ;
+    std::size_t retained=1 ;
+    for(std::size_t i=0;i<plan.splitCount();++i) retained+=plan.split(i).children.size() ;
+    if(retained>limits.maxNodes) throw std::length_error("compact hex node limit exceeded") ;
+
+    const auto refine=[&](HexPlan::Cell leaf,unsigned directions) {
+      require(!(directions&~allowed),"parametric split divides the protected extrusion direction") ;
+      if(!directions) return false ;
+      const bool fresh=!plan.accepted(leaf,directions) ;
+      unsigned count=1 ; for(unsigned d=0;d<3;++d) if(directions&(1u<<d)) count*=2 ;
+      if(fresh) {
+        if(plan.depth(leaf)>=limits.maxDepth) throw std::length_error("compact hex depth limit exceeded") ;
+        if(plan.splitCount()>=limits.maxSplits || count>limits.maxNodes-retained)
+          throw std::length_error("compact hex history limit exceeded") ;
+      }
+      refineHex(plan,*source,leaf,directions,limits.jacobian) ;
+      if(fresh) retained+=count ;
+      return true ;
+    } ;
+
+    std::vector<Point> points ; points.reserve(8) ;
+    const auto &hex=referenceElement(Shape::hex) ;
+    const auto leafGeometry=[&](HexPlan::Cell leaf) {
+      const HexCellMap map(*source,plan,leaf) ; points.clear() ;
+      for(unsigned v=0;v<8;++v) points.push_back(map.position(hex.vertices[v])) ;
+      double shortest=std::numeric_limits<double>::max() ;
+      for(unsigned e=0;e<12;++e) {
+        const auto &a=points[hex.edges[e][0]], &b=points[hex.edges[e][1]] ;
+        double full=0,plane=0 ;
+        for(unsigned d=0;d<3;++d) {
+          const double square=(b[d]-a[d])*(b[d]-a[d]) ; full+=square ;
+          if(int(d)!=options.extrusionAxis) plane+=square ;
+        }
+        if(options.extrusionAxis>=0 && plane<=1e-24*full) continue ;
+        shortest=std::min(shortest,std::sqrt(plane)) ;
+      }
+      return shortest ;
+    } ;
+    const auto selectedDirections=[&](HexPlan::Cell leaf,double cutoff) {
+      if(!options.automatic) return allowed ;
+      const auto request=automaticSplit(HexCellMap(*source,plan,leaf),options.aspectRatio,cutoff,allowed) ;
+      return request ? *nativeSplitDirections(*request):0u ;
+    } ;
+
+    bool changed=false ;
+    for(const auto &request:requests) {
+      if(request.action==ParametricAction::coarsen) {
+        plan.coarsen(request.cell) ; changed=true ;
+      } else if(request.action==ParametricAction::split) {
+        const auto directions=nativeSplitDirections(request.split) ;
+        require(bool(directions),"compact hex requires midpoint tensor cuts") ;
+        changed=refine(request.cell,*directions) || changed ;
+      } else {
+        std::vector<HexPlan::Cell> leaves{HexPlan::Cell(request.cell)} ;
+        for(int level=0;level<options.levels;++level) {
+          std::vector<HexPlan::Cell> next ;
+          for(auto leaf:leaves) {
+            if(!options.automatic && options.minEdgeLength>0 && leafGeometry(leaf)<2*options.minEdgeLength) continue ;
+            if(!refine(leaf,selectedDirections(leaf,options.minEdgeLength))) continue ;
+            changed=true ;
+            if(level+1<options.levels) {
+              const auto children=plan.children(leaf) ; next.insert(next.end(),children.begin(),children.end()) ;
+            }
+          }
+          leaves.swap(next) ;
+        }
+      }
+    }
+    if(selection && selection->select) {
+      auto pending=plan.leaves() ;
+      while(!pending.empty()) {
+        const auto leaf=pending.back() ; pending.pop_back() ;
+        const double shortest=leafGeometry(leaf), cutoff=selection->minEdgeLength ;
+        if(!selection->select(points,shortest) || (!options.automatic && shortest<2*cutoff)) continue ;
+        if(!refine(leaf,selectedDirections(leaf,cutoff))) continue ;
+        changed=true ;
+        const auto children=plan.children(leaf) ; pending.insert(pending.end(),children.begin(),children.end()) ;
+      }
+    }
     return changed ;
   }
 

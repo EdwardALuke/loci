@@ -29,7 +29,7 @@ LIB_NAME = fvmadaptfunc
 # Distributed queries remain here; library/parametric contains the local geometry kernel.
 GRID_FILES = spacing_source.cc xml_region.cc cell_boundary.cc \
              mesh.cc cell_history.cc cell_data.cc \
-             compact_hex.cc compact_hex_queries.cc compact_hex_cell.cc compact_hex_face.cc \
+             compact_hex.cc compact_hex_queries.cc compact_hex_cell.cc compact_hex_face.cc compact_hex_native.cc \
              cell.cc corner_refinement.cc mixed_faces.cc \
              refinement_driver.cc plan_io.cc
 MODULE_FILES = $(filter-out $(GRID_FILES),$(call loci_compile_files,))

@@ -167,6 +167,8 @@ namespace FVMAdapt {
   struct IndexedMeshFaces {
     std::vector<VertexKey> nodes ;
     std::vector<std::vector<int>> faces ;
+    /// One per node: root-cell coordinates for interior faces, canonical face coordinates for shared faces.
+    std::vector<ReferencePoint> coordinates ;
   } ;
 
   /// Recover a standard element or a closed polygon shell from outward face loops.
@@ -178,6 +180,22 @@ namespace FVMAdapt {
   std::vector<int> encodeParametricTopology(const CellTopology &topology) ;
 
   CellTopology decodeParametricTopology(const std::vector<int> &record) ;
+
+  /// A leaf touching an original face only along an edge or at a point.
+  struct NativeFaceContact {
+    int leaf ;
+    std::vector<ReferencePoint> points ;
+  } ;
+
+  /// Native coverage and leaf metadata for one shared-face query. No geometry is retained.
+  struct NativeFaceData {
+    std::vector<BoundaryUse> cover ;
+    std::vector<int> depths ;
+    std::vector<Shape> shapes ;
+    std::vector<NativeFaceContact> contacts ;
+  } ;
+
+  NativeFaceData nativeFaceData(EntityId face, const CellTopology &, const AffineSubdivision &) ;
 
   /// Results shared by the local grading and original-edge/vertex rules.
   struct LocalCellQueries {
@@ -195,9 +213,15 @@ namespace FVMAdapt {
 
   /// Leaf refinement requests (face == -1) for unequal levels across a shared face.
   /// divisions or directions also appends divided leaf faces from the same matched cover.
+  /// matchedFaces optionally retains the common divisions for output after grading converges.
   std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const AffineSubdivision &leftHistory,
       const CellTopology &right, const AffineSubdivision &rightHistory, unsigned difference, NeighborGrading grading,
-      bool divisions = false, bool directions = false) ;
+      bool divisions = false, bool directions = false, std::vector<BoundaryMatch> *matchedFaces = nullptr) ;
+
+  /// Match native face descriptions from either compact or general cell histories.
+  std::vector<FaceBalanceRequest> parametricFaceRequests(EntityId face, const CellTopology &left, const NativeFaceData &leftFace,
+      const CellTopology &right, const NativeFaceData &rightFace, unsigned difference, NeighborGrading grading,
+      bool divisions = false, bool directions = false, std::vector<BoundaryMatch> *matchedFaces = nullptr) ;
 
   /// Rows [edge ID, cell ID, leaf index, depth, lower numerator/denominator, upper numerator/denominator].
   ParametricTrace parametricEdgeTrace(const CellTopology &topology, const AffineSubdivision &history) ;
@@ -226,6 +250,20 @@ namespace FVMAdapt {
   IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left,
       const AffineSubdivision &leftHistory, const std::vector<VertexKey> &edgeNodes,
       const CellTopology *right = nullptr, const AffineSubdivision *rightHistory = nullptr) ;
+
+  /// Complete retained interior-face divisions with agreed original-edge points.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left, const CellTopology &right,
+      const std::vector<BoundaryMatch> &divisions, const std::vector<VertexKey> &edgeNodes) ;
+
+  /// Complete accepted divisions on a boundary or shared original face.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left,
+      const std::vector<BoundaryMatch> &divisions, const std::vector<VertexKey> &edgeNodes,
+      const CellTopology *right = nullptr) ;
+
+  /// Complete compact shared rectangles; arbitrary supplied points use exact polygon completion.
+  IndexedMeshFaces indexedFacePieces(EntityId face, const CellTopology &left,
+      std::vector<GridRectangle> divisions, const std::vector<VertexKey> &edgeNodes,
+      const CellTopology *right = nullptr) ;
 
   /// Interior polygons; supply agreed original face and edge nodes.
   std::vector<ParametricFace> parametricCellFaces(const CellTopology &topology,

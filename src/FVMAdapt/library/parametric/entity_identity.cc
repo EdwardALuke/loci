@@ -94,6 +94,46 @@ namespace FVMAdapt {
       return true ;
     }
 
+    struct TensorOwner {
+      unsigned dimension=0, index=0 ;
+    } ;
+
+    /// Fixed coordinates select an entity in the existing quad or hex reference tables.
+    TensorOwner tensorOwner(Shape shape,const ReferencePoint &point) {
+      static const auto owners=[] {
+        std::array<std::array<TensorOwner,27>,2> result{} ;
+        for(unsigned s=0;s<2;++s) {
+          const auto &element=referenceElement(s ? Shape::hex:Shape::quad) ;
+          const auto add=[&](unsigned first,unsigned last,unsigned dimension,unsigned index) {
+            unsigned code=0, place=1 ;
+            for(unsigned d=0;d<element.dimension;++d) {
+              const auto a=element.vertices[first][d], b=element.vertices[last][d] ;
+              code+=place*(a==b ? unsigned(a):2) ; place*=3 ;
+            }
+            result[s][code]={dimension,index} ;
+          } ;
+          for(unsigned v=0;v<element.vertexCount;++v) add(v,v,0,v) ;
+          for(unsigned e=0;e<element.edgeCount;++e)
+            add(element.edges[e][0],element.edges[e][1],1,e) ;
+          if(s) for(unsigned f=0;f<element.boundaryCount;++f) {
+            const auto &face=element.boundaries[f] ;
+            add(face.vertices[0],face.vertices[2],2,f) ;
+          }
+          unsigned interior=0 ;
+          for(unsigned d=0;d<element.dimension;++d) interior=3*interior+2 ;
+          result[s][interior]={element.dimension,0} ;
+        }
+        return result ;
+      }() ;
+      unsigned code=0, place=1 ;
+      for(unsigned d=0;d<referenceElement(shape).dimension;++d) {
+        const auto &value=point[d].rational() ;
+        // Each coordinate is zero, one, or interior (2).
+        code+=place*(value==0 ? 0:value==1 ? 1:2) ; place*=3 ;
+      }
+      return owners[shape==Shape::hex][code] ;
+    }
+
   }
 
   bool operator==(const VertexKey &a, const VertexKey &b) {
@@ -242,6 +282,19 @@ namespace FVMAdapt {
     if(!containsExact(shape(),point))
       throw std::invalid_argument("vertex is outside the original reference cell") ;
     const ReferenceElement &element = referenceElement(shape()) ;
+    if(shape()==Shape::hex || shape()==Shape::quad) {
+      const auto owner=tensorOwner(shape(),point) ;
+      const unsigned index=owner.index ;
+      if(owner.dimension==0) return {EntityKind::vertex,vertices_[index],{}} ;
+      if(owner.dimension==1) {
+        Fraction coordinate ; edgeCoordinate(shape(),index,point,coordinate) ;
+        if(edgeOrientations_[index]) coordinate=1-coordinate ;
+        return {EntityKind::edge,edges_[index],{{coordinate,0,0}}} ;
+      }
+      if(owner.dimension==element.dimension) return {EntityKind::cell,id_,point} ;
+      return {EntityKind::face,faces_[index],orientReferencePoint(Shape::quad,faceOrientations_[index],
+        boundaryCoordinates(shape(),index,point))} ;
+    }
     for(unsigned vertex = 0; vertex < element.vertexCount; ++vertex)
       if(point == referenceVertex(shape(),vertex))
         return {EntityKind::vertex,vertices_[vertex],{{0,0,0}}} ;
@@ -264,11 +317,14 @@ namespace FVMAdapt {
   /// Recover this cell's reference coordinates from a shared vertex key.
   bool CellTopology::locateVertex(const VertexKey &key, ReferencePoint &point) const {
     const ReferenceElement &element = referenceElement(shape()) ;
+    const bool tensor=shape()==Shape::hex || shape()==Shape::quad ;
     ReferencePoint located ;
     switch(key.kind) {
     case EntityKind::vertex: {
       const auto found = std::find(vertices_.begin(),vertices_.end(),key.entity) ;
       if(found == vertices_.end()) return false ;
+      if(tensor && key.point!=ReferencePoint{})
+        throw std::invalid_argument("vertex key is not canonical for its entity") ;
       located = referenceVertex(shape(),unsigned(found-vertices_.begin())) ;
       break ;
     }
@@ -277,6 +333,9 @@ namespace FVMAdapt {
       if(found == edges_.end()) return false ;
       const unsigned edge = unsigned(found-edges_.begin()) ;
       const Fraction coordinate = orientReferencePoint(Shape::segment,edgeOrientations_[edge],key.point)[0] ;
+      // Edge endpoints belong to vertices, not to the edge itself.
+      if(tensor && (coordinate.rational()==0 || coordinate.rational()==1))
+        throw std::invalid_argument("vertex key is not canonical for its entity") ;
       const ReferencePoint first = referenceVertex(shape(),element.edges[edge][0]) ;
       const ReferencePoint second = referenceVertex(shape(),element.edges[edge][1]) ;
       for(unsigned d = 0; d < 3; ++d)
@@ -289,17 +348,27 @@ namespace FVMAdapt {
       const unsigned face = unsigned(found-faces_.begin()) ;
       const Shape shape = element.boundaries[face].shape ;
       const ReferencePoint local = orientReferencePoint(shape,inverseOrientation(shape,faceOrientations_[face]),key.point) ;
+      if(tensor && (local[0].rational()==0 || local[0].rational()==1 ||
+          local[1].rational()==0 || local[1].rational()==1))
+        throw std::invalid_argument("vertex key is not canonical for its entity") ;
       located = boundaryReferencePoint(this->shape(),face,local) ;
       break ;
     }
     case EntityKind::cell:
       if(key.entity != id_) return false ;
       located = key.point ;
+      if(tensor) {
+        if(!containsExact(shape(),located))
+          throw std::invalid_argument("vertex is outside the original reference cell") ;
+        for(unsigned d=0;d<element.dimension;++d)
+          if(located[d].rational()==0 || located[d].rational()==1)
+            throw std::invalid_argument("vertex key is not canonical for its entity") ;
+      }
       break ;
     default:
       throw std::invalid_argument("unknown vertex entity kind") ;
     }
-    if(vertexKey(located) != key)
+    if(!tensor && vertexKey(located) != key)
       throw std::invalid_argument("vertex key is not canonical for its entity") ;
     point = located ;
     return true ;
@@ -340,6 +409,17 @@ namespace FVMAdapt {
   VertexKey FaceTopology::vertexKey(const ReferencePoint &point) const {
     if(!containsExact(shape_,point)) throw std::invalid_argument("vertex is outside the original reference face") ;
     const auto count = vertexCount() ;
+    if(shape_==Shape::quad) {
+      const auto owner=tensorOwner(shape_,point) ;
+      const unsigned index=owner.index ;
+      if(owner.dimension==0) return {EntityKind::vertex,vertices_[index],{}} ;
+      if(owner.dimension==1) {
+        Fraction coordinate ; edgeCoordinate(shape_,index,point,coordinate) ;
+        if(vertices_[index]>vertices_[(index+1)%count]) coordinate=1-coordinate ;
+        return {EntityKind::edge,edges_[index],{{coordinate,0,0}}} ;
+      }
+      return {EntityKind::face,id_,point} ;
+    }
     for(unsigned v = 0; v < count; ++v)
       if(point == referenceVertex(shape_,v)) return {EntityKind::vertex,vertices_[v],{}} ;
     for(unsigned e = 0; e < count; ++e) {

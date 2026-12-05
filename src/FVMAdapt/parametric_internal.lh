@@ -51,6 +51,8 @@ $type candidateParametricError store<std::string> ;
 $type parametricBalanced param<bool> ;
 /// Original-edge divisions of the balanced candidate.
 $type candidateParametricEdgeTrace store<Loci::FineFaces> ;
+/// Common native pieces on interior original faces, retained from successful balancing.
+$type candidateParametricFaceDivisions store<Loci::FineFaces> ;
 /// Quality calculations completed and met the selected acceptance policy.
 $type parametricQualityAccepted param<bool> ;
 

@@ -29,6 +29,14 @@ namespace FVMAdapt {
     Loci::FineFaces nodes, faces ;
   } ;
 
+  /// Shared-face requests and native divisions from the same candidate cells.
+  struct SharedFaceQueries {
+    std::vector<FaceBalanceRequest> requests ;
+    /// Encoded rectangles or reference polygons, valid for this adaptation only.
+    /// Empty when the neighboring split families do not use native divisions.
+    Loci::FineFaces divisions ;
+  } ;
+
   /// Index face vertices without changing face order or loop orientation.
   IndexedFaces indexOutputFaces(const std::vector<ParametricOutputFace> &faces) ;
 
@@ -44,10 +52,16 @@ namespace FVMAdapt {
     } ;
 
     std::vector<Owner> owners_ ;
+
+    /// Look up a validated nine-integer node row.
+    int find(const int *row) const ;
   public:
     void add(const Loci::FineFaces &record,int offset) ;
 
     int at(const ParametricNodeKey &key) const ;
+
+    /// Number encoded nodes directly; original vertices retain their input IDs.
+    std::vector<int> number(const Loci::FineFaces &nodes) const ;
   } ;
 
   /// Cell-local controls; neighbor policies and stopping conditions belong to the rules.
@@ -83,15 +97,18 @@ namespace FVMAdapt {
     std::shared_ptr<const Data> data_ ;
     friend class ParametricCellDataConverter ;
 
-    /// Apply isotropic hex splits and coarsening on an independent plan; nullopt for other representations or split families.
+    /// Edit a compact hex; nullopt when the request needs a general construction.
     /// Requests name this state's cells; incoming face plans are borrowed for this call and merged before cell edits.
     /// Geometric selection then refines descendants to its cutoff. changed is true only when the candidate differs.
-    std::optional<ParametricCellData> tryEditCompactHex(const std::vector<ParametricLeafRequest> &requests,int refinementLevels = 1,
-        CenterMethod method = CenterMethod::reference,const IncomingFacePlans &incoming = {},
-        bool *changed = nullptr,const GeometricRefinement *selection = nullptr,double minEdgeLength = 0) const ;
+    std::optional<ParametricCellData> tryEditCompactHex(const std::vector<ParametricLeafRequest> &requests,
+        const CellRefinementOptions &options,const IncomingFacePlans &incoming = {},
+        bool *changed = nullptr,const GeometricRefinement *selection = nullptr) const ;
 
     /// Compact plan, or an empty plan for an original hex; null for other representations.
     const HexPlan *hexPlan() const ;
+
+    /// Native midpoint hex stored as source geometry and a compact plan.
+    bool nativeHex() const ;
   public:
     // Accepted state and temporary working geometry.
     ParametricCellData() = default ;
@@ -169,6 +186,11 @@ namespace FVMAdapt {
         const CellTopology &rightTopology, unsigned difference, NeighborGrading grading,
         bool divisions = false, bool directions = false) const ;
 
+    /// Retain native shared-face divisions alongside their grading requests.
+    SharedFaceQueries faceQueries(EntityId face, const CellTopology &leftTopology, const ParametricCellData &rightCell,
+        const CellTopology &rightTopology, unsigned difference, NeighborGrading grading,
+        bool divisions = false, bool directions = false) const ;
+
     /// Active divided-face queries; compact hexes read split topology without physical geometry.
     std::vector<FaceBalanceRequest> dividedFaces(EntityId face,const CellTopology &leftTopology,const ParametricCellData &rightCell,
         const CellTopology &rightTopology,bool directions = false) const ;
@@ -205,12 +227,19 @@ namespace FVMAdapt {
     /// True for retained native subdivisions, without expanding other cell forms.
     bool nativeOutput() const ;
 
-    /// Native interior output with each node encoded once.
-    IndexedFaces indexedCellFaces(const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes) const ;
+    /// Native interior output, optionally with owned-node positions in node-record order.
+    IndexedFaces indexedCellFaces(const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes,
+        std::vector<Point> *ownedPositions = nullptr) const ;
 
-    /// Native shared-face output with each node encoded once.
+    /// Native shared-face output, optionally with owned-node positions in node-record order.
     IndexedFaces indexedFacePieces(EntityId face,const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes,
-        const ParametricCellData *right = nullptr,const std::vector<int> *rightTopology = nullptr) const ;
+        const ParametricCellData *right = nullptr,const std::vector<int> *rightTopology = nullptr,
+        std::vector<Point> *ownedPositions = nullptr) const ;
+
+    /// Complete retained native interior-face divisions without rebuilding their covers.
+    IndexedFaces indexedFacePieces(EntityId face,const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes,
+        const Loci::FineFaces &divisions,const ParametricCellData &right,const std::vector<int> &rightTopology,
+        std::vector<Point> *ownedPositions = nullptr) const ;
 
     /// Evaluate supplied canonical node records on the native root map.
     std::vector<Point> nativePositions(const std::vector<int> &topology,const Loci::FineFaces &nodes) const ;

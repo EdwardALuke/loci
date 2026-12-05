@@ -3,6 +3,7 @@
 #define LOCI_FVMADAPT_HEX_PLAN_H
 
 #include "geometry_center.h"
+#include "history_types.h"
 #include "vertex_volume_split.h"
 #include <cstdint>
 #include <limits>
@@ -18,21 +19,34 @@ namespace FVMAdapt {
     bool operator==(const HexCenters &other) const { return faces == other.faces && cell == other.cell ; }
   } ;
 
-  /// One root's eight-child subdivisions. Source geometry and mesh ownership belong to the caller.
+  /// One root's corner or midpoint directional subdivisions. Geometry belongs to the caller.
   /// Coarsening retains accepted centers and child identities. An empty plan allocates no storage.
   class HexPlan {
   public:
     using Cell = std::uint32_t ;
     static constexpr Cell root = 0 ;
-    static constexpr unsigned maxDepth = 30 ;
+    static constexpr unsigned maxDepth = 30 ; ///< Total splits along one parent-to-child path.
     static constexpr std::uint32_t extent = 1u << maxDepth ;
     /// Integer boxes describe adjacency, not physical positions or selected centers.
-    struct LeafBox {
-      Cell cell ;
-      std::array<std::uint32_t,3> lower ;
-      unsigned depth ;
+    struct Box {
+      Cell cell = root ;
+      std::array<std::uint32_t,3> lower{} ;
+      std::array<std::uint32_t,3> widths{{extent,extent,extent}} ;
+      unsigned depth = 0 ;
 
-      std::uint32_t width() const { return extent >> depth ; }
+      std::uint32_t width(unsigned axis) const { return widths[axis] ; }
+    private:
+      std::array<unsigned char,8> orientation{{0,1,2,3,4,5,6,7}} ;
+      friend class HexPlan ;
+    } ;
+
+    /// One retained construction; selected identifies the parent's current choice.
+    struct SplitInfo {
+      Cell parent ;
+      NodeRange children ;
+      unsigned directions ; ///< Zero for corner splitting; otherwise X=1, Y=2, Z=4.
+      bool selected ; ///< Current choice, even when the parent has been coarsened.
+      bool active ; ///< This split currently selects its children.
     } ;
   private:
     static constexpr std::uint32_t absent = std::numeric_limits<std::uint32_t>::max() ;
@@ -42,17 +56,23 @@ namespace FVMAdapt {
       std::array<std::uint32_t,8> children ;
       /// Optional coordinates; midpoint centers need no record.
       std::uint32_t centers ;
+      /// Other retained construction of this parent; a lone construction links to itself.
+      std::uint32_t alternate ;
+      unsigned char directions ;
       bool active ;
     } ;
 
     struct Data {
       std::vector<Split> splits ;
       std::vector<HexCenters> centers ;
+      std::uint32_t rootSplit = absent ;
     } ;
 
     std::unique_ptr<Data> data_ ;
 
     std::uint32_t splitId(Cell cell) const ;
+    std::uint32_t findSplit(Cell cell, unsigned directions) const ;
+    void refine(Cell cell, unsigned directions, const HexCenters &centers, JacobianCheckLimits limits) ;
     friend class HexCellMap ;
   public:
     HexPlan() = default ;
@@ -75,11 +95,17 @@ namespace FVMAdapt {
     /// Reachable through the selected ancestor splits.
     bool active(Cell cell) const ;
 
+    /// Valid retained cell ID, including dormant children.
+    bool contains(Cell cell) const ;
+
     /// Active cell with no selected children.
     bool leaf(Cell cell) const ;
 
     /// A split is retained for this cell, including after coarsening.
     bool accepted(Cell cell) const { return splitId(cell) != absent ; }
+
+    /// A specific pattern is retained for this cell, including unselected alternatives.
+    bool accepted(Cell cell, unsigned directions) const ;
 
     Cell parent(Cell cell) const ;
 
@@ -89,30 +115,46 @@ namespace FVMAdapt {
     std::vector<Cell> leaves() const ;
 
     /// Boxes in leaf order, within [0,extent) on each axis.
-    std::vector<LeafBox> leafBoxes() const ;
+    std::vector<Box> leafBoxes() const ;
+
+    Box rootBox() const { return {} ; }
+
+    /// Follow one retained child from a box obtained through this plan's traversal.
+    Box childBox(const Box &parent, unsigned ordinal) const ;
 
     /// Active leaf containing an integer point in the adjacency boxes.
     Cell findLeaf(const std::array<std::uint32_t,3> &point) const ;
 
     std::size_t leafCount() const ;
 
-    /// Accepted children, including dormant ones; throws for a cell never split.
-    std::array<Cell,8> children(Cell cell) const ;
+    /// Currently selected retained children, including dormant ones.
+    NodeRange children(Cell cell) const ;
+
+    /// Selected retained pattern: zero for corners; otherwise X=1, Y=2, Z=4.
+    unsigned directions(Cell cell) const ;
 
     HexCenters centers(Cell cell) const ;
 
     /// Certify the reference subdivision before appending. Existing subdivisions reuse their centers.
     /// The caller checks physical geometry and supplies agreed shared-face centers before this operation.
-    /// Reactivation selects eight leaves; it does not restore their deeper selections.
+    /// Reactivation selects leaves; it does not restore their deeper selections.
     void refine(Cell cell, const HexCenters &centers = {}, JacobianCheckLimits limits = {}) ;
 
-    /// Collapse eight active leaves. Reject incomplete families without changing the plan.
+    /// Bisect the selected reference axes. Reusing a pattern restores its accepted child IDs.
+    void refine(Cell cell, unsigned directions) ;
+
+    /// Collapse a complete family of active leaves without discarding accepted constructions.
     void coarsen(Cell cell) ;
 
     /// Parent of an accepted split, in creation order.
     Cell splitParent(std::size_t index) const ;
 
-    /// Temporary child placements from the accepted centers; no geometry is retained in the plan.
+    /// Retained constructions in creation order, including unselected alternatives.
+    SplitInfo split(std::size_t index) const ;
+
+    HexCenters splitCenters(std::size_t index) const ;
+
+    /// Recreate a selected corner construction; directional splits use their axis mask.
     VertexVolumeSplit construction(Cell cell) const ;
 
     std::size_t splitCount() const { return data_ ? data_->splits.size() : 0 ; }
@@ -155,6 +197,10 @@ namespace FVMAdapt {
   /// This does not perform neighbor agreement, balancing, or certify global injectivity.
   void refineHex(HexPlan &plan, const GeometryMap &source, HexPlan::Cell cell,
                  const HexCenters &centers, JacobianCheckLimits limits = {}) ;
+
+  /// Validate physical children before accepting a midpoint directional split.
+  void refineHex(HexPlan &plan, const GeometryMap &source, HexPlan::Cell cell,
+                 unsigned directions, JacobianCheckLimits limits = {}) ;
 
   /// Choose centers only for new splits; reactivation keeps the accepted construction.
   void refineHex(HexPlan &plan, const GeometryMap &source, HexPlan::Cell cell,
