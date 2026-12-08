@@ -494,6 +494,46 @@ namespace FVMAdapt {
         return selected ;
       }
 
+      /// Name each interior surface by its parent cell path and first child-face occurrence.
+      std::map<unsigned,std::vector<long long>> surfaceNames() const {
+        std::map<unsigned,std::vector<long long>> names ;
+        for(unsigned split=0;split<saved.plan.splitCount();++split) {
+          const auto parent=saved.plan.splitParent(split) ;
+          std::vector<unsigned> path ;
+          for(auto cell=parent;cell!=HexPlan::root;cell=saved.plan.parent(cell))
+            path.push_back(cell-saved.plan.children(saved.plan.parent(cell)).front()) ;
+          std::vector<long long> name{4,static_cast<long long>(saved.topology.id()),static_cast<long long>(path.size())} ;
+          name.insert(name.end(),path.rbegin(),path.rend()) ;
+
+          unsigned ordinal=0 ;
+          for(auto child:saved.plan.children(parent)) for(auto use:cells[child].faces) {
+            const auto &face=faces[use.face] ;
+            if(face.exterior || face.parent!=absent || names.count(use.face)) continue ;
+            auto key=name ; key.push_back(ordinal++) ;
+            names.emplace(use.face,std::move(key)) ;
+          }
+        }
+        return names ;
+      }
+
+      /// Describe active interior faces using their retained maps and logical face paths.
+      std::vector<FacePatch> patches() {
+        const auto selected=prepareFaces() ;
+        const auto names=surfaceNames() ;
+        std::vector<FacePatch> result ; result.reserve(selected.size()) ;
+        for(auto id:selected) {
+          std::vector<unsigned> path ;
+          auto root=id ;
+          while(faces[root].parent!=absent) {
+            path.push_back(faces[root].corner) ; root=faces[root].parent ;
+          }
+          FacePatch patch ; patch.surface=names.at(root) ;
+          patch.orientation=faces[id].covers[0].reverse ? -1:1 ;
+          result.push_back(detail::cornerFacePatch(std::move(patch),path,*faceGeometry(id))) ;
+        }
+        return result ;
+      }
+
       /// Collect cell-owned nodes needed by the active interior faces.
       std::vector<ParametricNodeKey> nodes() {
         const auto selected=prepareFaces() ; std::vector<unsigned char> used(keys.size(),0) ; std::size_t count=0 ;
@@ -729,6 +769,11 @@ namespace FVMAdapt {
   std::vector<ParametricOutputFace> CompactHexCell::cellFaces(const std::vector<ParametricNodeKey> &required) const {
     if(plan.leaf(0)) return {} ;
     return HexBoundary(*this,required).output(required) ;
+  }
+
+  std::vector<FacePatch> CompactHexCell::cellPatches() const {
+    if(plan.leaf(0)) return {} ;
+    return HexBoundary(*this).patches() ;
   }
 }
 }

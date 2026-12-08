@@ -3,6 +3,7 @@
 #define LOCI_FVMADAPT_CORNER_REFINEMENT_H
 
 #include "mesh.h"
+#include "face_patch.h"
 #include "parametric/corner_boundary.h"
 #include "parametric/corner_subdivision.h"
 
@@ -14,6 +15,13 @@ namespace FVMAdapt {
   std::shared_ptr<const GeometryMap> sourceFaceGeometry(const CellTopology &,unsigned,const std::vector<Point> &,const GeometryMap * = nullptr) ;
   /// Extra nearly straight face corners require a piecewise surface representation.
   bool needsFacePatches(const CellTopology &,const std::vector<Point> &) ;
+
+  namespace detail {
+    /// Fill logical bounds and mapped area. Child ordinals run from leaf to root.
+    /// The caller supplies the surface identity, root sector and output orientation.
+    FacePatch cornerFacePatch(FacePatch,const std::vector<unsigned> &leafToRoot,
+        const GeometryMap &,MeasureOptions = {}) ;
+  }
 
   /// Vertex-based splits of a standard mapped cell and its accepted boundary constructions.
   /// Shared source faces are reconciled by the module before acceptance.

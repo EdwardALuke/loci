@@ -417,6 +417,32 @@ namespace FVMAdapt {
     return result ;
   }
 
+  namespace detail {
+    FacePatch cornerFacePatch(FacePatch patch,const std::vector<unsigned> &leafToRoot,
+        const GeometryMap &geometry,MeasureOptions options) {
+      using Pair=std::array<long long,2> ;
+      constexpr long long extent=1LL<<30 ;
+      std::array<Pair,4> corners{{{{0,0}},{{extent,0}},{{extent,extent}},{{0,extent}}}} ;
+      const auto midpoint=[](Pair a,Pair b) { return Pair{{a[0]+(b[0]-a[0])/2,a[1]+(b[1]-a[1])/2}} ; } ;
+
+      // Logical bounds follow the accepted tree, independently of physical center placement.
+      for(auto it=leafToRoot.rbegin();it!=leafToRoot.rend();++it) {
+        if(patch.sector<0) { patch.sector=*it ; continue ; }
+        const auto old=corners ;
+        const unsigned c=*it ;
+        require(c<4 && std::abs(old[0][0]-old[2][0])>=2 && std::abs(old[0][1]-old[2][1])>=2,"corner patch exceeds coordinate depth") ;
+        corners={{old[c],midpoint(old[c],old[(c+1)%4]),midpoint(old[0],old[2]),midpoint(old[c],old[(c+3)%4])}} ;
+      }
+      patch.bounds={{std::min(corners[0][0],corners[2][0]),std::min(corners[0][1],corners[2][1]),
+                     std::max(corners[0][0],corners[2][0]),std::max(corners[0][1],corners[2][1])}} ;
+      patch.mappedArea=true ;
+      const auto measure=geometryMeasure(geometry,options) ;
+      require(measure.converged && measure.measure>0,"corner face area integration did not converge") ;
+      patch.area=measure.measure ;
+      return patch ;
+    }
+  }
+
   namespace {
     // Other incident cells may require edge points absent from this cell's face histories.
     void addOriginalEdgePoints(ParametricCell &cell,const std::vector<ParametricNodeKey> &points) {
@@ -570,24 +596,9 @@ namespace FVMAdapt {
           const auto &siblings=b.faces[face.parent].splits.at(face.parentSplit).children ;
           path.push_back(std::find(siblings.begin(),siblings.end(),root)-siblings.begin()) ; root=face.parent ;
         }
-        using Pair=std::array<long long,2> ; constexpr long long extent=1LL<<30 ;
-        std::array<Pair,4> corners{{{{0,0}},{{extent,0}},{{extent,extent}},{{0,extent}}}} ;
         FacePatch patch ; patch.surface=names.at(root) ; patch.sector=b.faces[root].vertices.size()==4 ? 0:-int(b.faces[root].vertices.size()) ;
-        const auto midpoint=[](Pair a,Pair d) { return Pair{{a[0]+(d[0]-a[0])/2,a[1]+(d[1]-a[1])/2}} ; } ;
-        // Integer coordinates encode the accepted tree, independently of physical center placement.
-        for(auto it=path.rbegin();it!=path.rend();++it) {
-          if(patch.sector<0) { patch.sector=*it ; continue ; }
-          const auto old=corners ;
-          const unsigned c=*it ;
-          require(c<4 && std::abs(old[0][0]-old[2][0])>=2 && std::abs(old[0][1]-old[2][1])>=2,"corner patch exceeds coordinate depth") ;
-          corners={{old[c],midpoint(old[c],old[(c+1)%4]),midpoint(old[0],old[2]),midpoint(old[c],old[(c+3)%4])}} ;
-        }
-        patch.bounds={{std::min(corners[0][0],corners[2][0]),std::min(corners[0][1],corners[2][1]),
-                       std::max(corners[0][0],corners[2][0]),std::max(corners[0][1],corners[2][1])}} ;
-        patch.orientation=reverse ? -1:1 ; patch.mappedArea=true ;
-        const auto measure=geometryMeasure(*cell.cornerFaceGeometry(id),cell.cornerGeometry().options.assessment.measure) ;
-        require(measure.converged && measure.measure>0,"corner face area integration did not converge") ; patch.area=measure.measure ;
-        return patch ;
+        patch.orientation=reverse ? -1:1 ;
+        return detail::cornerFacePatch(std::move(patch),path,*cell.cornerFaceGeometry(id),cell.cornerGeometry().options.assessment.measure) ;
       }
 
       std::vector<ParametricOutputFace> faces(EntityId sourceFace,bool interior,const std::vector<ParametricNodeKey> &required={},bool neighbor=false,

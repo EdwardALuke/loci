@@ -796,6 +796,7 @@ namespace FVMAdapt {
       const auto output=indexedCellFaces(topology,{}) ;
       return nativePatches(topology,output.nodes,output.faces) ;
     }
+    if(compactHex()) return data_->hex()->cellPatches() ;
     const auto cell=workingCell() ;
     const auto faces=parametricCellFaces(decodeParametricTopology(topology),*cell,{},true) ;
     std::vector<FacePatch> patches ; patches.reserve(faces.size()) ;
@@ -811,6 +812,8 @@ namespace FVMAdapt {
       const auto output=indexedFacePieces(face,topology,{},right,rightTopology) ;
       return nativePatches(topology,output.nodes,output.faces,&face) ;
     }
+    if(compactHex() && !nativeHex() && (!right || (right->compactHex() && !right->nativeHex())))
+      return data_->hex()->facePatches(face,right ? right->data_->hex():nullptr) ;
     const auto left=decodeParametricTopology(topology) ;
     const auto other=rightTopology ? std::make_optional(decodeParametricTopology(*rightTopology)) : std::nullopt ;
     const auto leftCell=workingCell(),rightCell=right ? right->workingCell():nullptr ;

@@ -96,6 +96,9 @@ namespace FVMAdapt {
 
     std::vector<ParametricOutputFace> cellFaces(const std::vector<ParametricNodeKey> &required) const ;
 
+    /// Interior patches in output-face order, without expanding accepted cell geometry.
+    std::vector<FacePatch> cellPatches() const ;
+
     /// Original-face nodes, optionally with positions in the same order, without expanding cell geometry.
     std::vector<ParametricNodeKey> faceNodes(EntityId face,const CompactHexCell *right = nullptr,
         std::vector<Point> *positions = nullptr) const ;
@@ -104,6 +107,9 @@ namespace FVMAdapt {
 
     std::vector<ParametricOutputFace> facePieces(EntityId face,const std::vector<ParametricNodeKey> &required,
         const CompactHexCell *right = nullptr) const ;
+
+    /// Original-face patches from the incident cells' agreed face divisions.
+    std::vector<FacePatch> facePatches(EntityId face,const CompactHexCell *right = nullptr) const ;
 
     NativeFaceData nativeFaceData(EntityId face) const ;
 

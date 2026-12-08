@@ -91,6 +91,14 @@ namespace FVMAdapt {
         return geometry.position(p) ;
       }
 
+      /// Compose accepted face placements with the unchanged original-face map.
+      std::shared_ptr<const GeometryMap> faceGeometry(unsigned id) const {
+        const auto &face=faces[id] ;
+        if(face.parent==absent) return source ;
+        auto placement=std::make_shared<CornerMap>(quadChildMap(face.corner,faces[face.parent].center)) ;
+        return std::make_shared<RestrictedMap>(faceGeometry(face.parent),std::move(placement)) ;
+      }
+
       /// Allocate a temporary vertex with coordinates on its owning geometry.
       unsigned addPoint(unsigned face,const Point &p) {
         const unsigned id = locations.size() ;
@@ -292,6 +300,23 @@ namespace FVMAdapt {
         return selected ;
       }
 
+      /// Describe shared patches in the same order and orientation as output polygons.
+      std::vector<FacePatch> patches(bool neighbor) {
+        const auto selected=prepareFaces(neighbor) ;
+        std::vector<FacePatch> result ; result.reserve(selected.size()) ;
+        for(auto id:selected) {
+          std::vector<unsigned> path ;
+          for(auto face=id;faces[face].parent!=absent;face=faces[face].parent)
+            path.push_back(faces[face].corner) ;
+          const auto &covers=faces[id].covers ;
+          const auto &left=covers.front().right ? covers.back():covers.front() ;
+          FacePatch patch ; patch.surface=detail::originalFaceSurface(owner) ;
+          patch.orientation=left.reverse ? -1:1 ;
+          result.push_back(detail::cornerFacePatch(std::move(patch),path,*faceGeometry(id))) ;
+        }
+        return result ;
+      }
+
       /// Build shared-face polygons with incident leaves and required edge nodes.
       std::vector<ParametricOutputFace> output(bool neighbor,const std::vector<ParametricNodeKey> &required = {}) {
         const auto selected = prepareFaces(neighbor) ;
@@ -362,6 +387,10 @@ namespace FVMAdapt {
   /// Construct polygons shared by the incident hex cells.
   std::vector<ParametricOutputFace> CompactHexCell::facePieces(EntityId face,const std::vector<ParametricNodeKey> &required,const CompactHexCell *right) const {
     return FaceOutput(face,*this,right,required).output(right != nullptr,required) ;
+  }
+
+  std::vector<FacePatch> CompactHexCell::facePatches(EntityId face,const CompactHexCell *right) const {
+    return FaceOutput(face,*this,right).patches(right!=nullptr) ;
   }
 }
 }
