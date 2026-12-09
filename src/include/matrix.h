@@ -137,19 +137,19 @@ namespace Loci {
     }
     const T & restrict operator[](size_t j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
     const T & restrict operator[](unsigned int j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
     const T & restrict operator[](unsigned char j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
@@ -174,19 +174,19 @@ namespace Loci {
     }
     const_Mat_partial<T> operator[](size_t idx) const {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return const_Mat_partial<T>(ptr,size,idx) ;
     }
     const_Mat_partial<T> operator[](unsigned int idx) const {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size) ;
 #endif
       return const_Mat_partial<T>(ptr,size,idx) ;
     }
     const_Mat_partial<T> operator[](unsigned char idx) const {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return const_Mat_partial<T>(ptr,size,idx) ;
     }
@@ -284,19 +284,19 @@ namespace Loci {
     }
     T &operator[](size_t j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
     T &operator[](unsigned int j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
     T &operator[](unsigned char j) {
 #ifdef BOUNDS_CHECK
-      warn(j>=size || j < 0) ;
+      warn(j>=size ) ;
 #endif
       return ptr[j*size + i] ;
     }
@@ -460,42 +460,42 @@ namespace Loci {
 
     Mat_partial<T> operator[](size_t idx) restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
 
     Mat_partial<T> operator[](size_t idx) const restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
 
     Mat_partial<T> operator[](unsigned int idx) restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
 
     Mat_partial<T> operator[](unsigned int idx) const restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
 
     Mat_partial<T> operator[](unsigned char idx) restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
 
     Mat_partial<T> operator[](unsigned char idx) const restrict {
 #ifdef BOUNDS_CHECK
-      warn(idx >= size || idx < 0) ;
+      warn(idx >= size ) ;
 #endif
       return Mat_partial<T>(ptr,size,idx) ;
     }
