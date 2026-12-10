@@ -1623,6 +1623,44 @@ solution<-EulerIntegrate(R,u) over sequence ([11,20])
 Note, we have provided these advanced examples in the heat solver
 directory under the file {\tt "heat2.loci"}.
 
+\subsection{Note on parametric rules and specialization}
+
+Note that when a rule outputs a parametric variable, then Loci assumes
+the rule is parametric.  That means that the argument used in the
+parametric variable is just a placeholder for substitution when
+generating the final schedule.  This can sometimes cause unexpected
+behavior.  For example, consider the case that we have a parametric
+rule for computing {\tt cellIntegrate(X)} as described above but we
+want to only change how integrations are computed for a specific
+variable, say pressure.  One might be tempted to use a priority
+override rule such as:
+\begin{verbatim}
+$rule pointwise(geometric::cellIntegrate(pressure)<-(il,ir)->pressure) {
+   $cellIntegrate(pressure) = 1./(1./($ir->$pressure - 1./$il->$pressure) ;
+}
+\end{verbatim}
+However, now one finds that the this rule overrides other variables
+including, for example, {\tt cellIntegrate(temperature)}.  This is
+because the rule is parametric and the pressure is treated as the
+substitution variable, i.e. no different from {\tt X}.  The problem is
+that by default the rule is parametric: it is treated as a
+generalization class of rules, not a specific rule.  To get the
+expected behavior, you need to specify that this rule is not
+parametric, in other words it is a specialized instance of the rule.
+This is accomplished by adding the specialized rule modifier, for
+example:
+\begin{verbatim}
+$rule pointwise(geometric::cellIntegrate(pressure)<-(il,ir)->pressure),
+  specialized {
+   $cellIntegrate(pressure) = 1./(1./($ir->$pressure - 1./$il->$pressure) ;
+}
+\end{verbatim}
+Now with the specialized modifier, Loci treats this like an explicit
+rule so no substitution of the parametric variable argument will be
+performed.  Thus this will override the specific instantiation of {\tt
+  cellIntegrate(pressure)} rather than the generic override for any
+given argument.
+
 %\subsection{Other Tricks}
 
 %\subsection{Advanced Exercises}
