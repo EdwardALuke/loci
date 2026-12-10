@@ -3,10 +3,10 @@
 #include "compact_hex.h"
 #include <FVMAdapt/cell.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
-#include "library/parametric/record_io.h"
-#include "library/parametric/face_plan_io.h"
-#include "library/parametric/geometry_validity.h"
-#include "library/parametric/subdivision_internal.h"
+#include "parametric/record_io.h"
+#include "parametric/face_plan_io.h"
+#include "parametric/geometry_validity.h"
+#include "parametric/subdivision_internal.h"
 
 namespace Loci {
 namespace FVMAdapt {

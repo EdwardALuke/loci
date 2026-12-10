@@ -275,9 +275,17 @@ $rule pointwise(parametricGeometryPos <- pos,parametricNodeDisplacement), constr
   $parametricGeometryPos=$pos+$parametricNodeDisplacement ;
 }
 
+/// Supplied canonical cubic controls on original edges; empty means unspecified.
+$type parametricInputEdgeControls store<Loci::FineNodes> ;
+/// Invalid supplied controls on this original edge.
+$type parametricInputEdgeError store<std::string> ;
+/// Every supplied endpoint pair identifies an original edge.
+$type parametricGeometryPairsValid param<bool> ;
+
 $rule pointwise(parametricInputEdgeControls,parametricInputEdgeError <- edge2node->(fileNumber(pos),parametricGeometryRows,parametricGeometryPos,parametricGeometryRowError)),
   constraint(edge2node->pos) {
-  $parametricInputEdgeControls.clear() ; $parametricInputEdgeError.clear() ;
+  $parametricInputEdgeControls.clear() ;
+  $parametricInputEdgeError.clear() ;
   const bool reverse=$edge2node[1]->$fileNumber(pos)<$edge2node[0]->$fileNumber(pos) ;
   for(unsigned i=0;i<2;++i) {
     if(!$edge2node[i]->$parametricGeometryRowError.empty())
@@ -285,6 +293,7 @@ $rule pointwise(parametricInputEdgeControls,parametricInputEdgeError <- edge2nod
     if(!finiteGeometryVector($edge2node[i]->$parametricGeometryPos))
       $parametricInputEdgeError="displaced node position must be finite" ;
   }
+
   const auto &rows=$edge2node[reverse ? 1:0]->$parametricGeometryRows ;
   const int other=$edge2node[reverse ? 0:1]->$fileNumber(pos) ;
   const auto found=std::lower_bound(rows.begin(),rows.end(),other,
@@ -295,9 +304,11 @@ $rule pointwise(parametricInputEdgeControls,parametricInputEdgeError <- edge2nod
     vect3d first,second ;
     for(unsigned d=0;d<3;++d) {
       const long double delta=static_cast<long double>(b[d])-a[d] ;
-      first[d]=a[d]+delta/3 ; second[d]=a[d]+2*delta/3 ;
+      first[d]=a[d]+delta/3 ;
+      second[d]=a[d]+2*delta/3 ;
     }
-    first+=found->first ; second+=found->second ;
+    first+=found->first ;
+    second+=found->second ;
     $parametricInputEdgeControls={first,second} ;
     if(!finiteGeometryVector(first) || !finiteGeometryVector(second))
       $parametricInputEdgeError="displaced edge controls must be finite" ;
@@ -331,11 +342,15 @@ $rule pointwise(parametricCellHistory <- parametricHistoryInput), constraint(geo
     for(int cell:cells) $parametricCellHistory[cell].clear() ;
   } else {
     const auto dist=Loci::exec_current_fact_db->get_distribute_info() ;
-    Loci::store<P::ParametricRecord> saved ; saved=*$parametricHistoryInput ;
+    Loci::store<P::ParametricRecord> saved ;
+    saved=*$parametricHistoryInput ;
     if(dist==0) { for(int cell:cells) $parametricCellHistory[cell]=saved[cell] ; }
     else {
-      Loci::store<P::ParametricRecord> local ; local.allocate(cells) ; auto rep=local.Rep() ;
-      Loci::File2LocalOrder(rep,cells,saved.Rep(),0,dist,MPI_COMM_WORLD) ; local=rep ;
+      Loci::store<P::ParametricRecord> local ;
+      local.allocate(cells) ;
+      auto rep=local.Rep() ;
+      Loci::File2LocalOrder(rep,cells,saved.Rep(),0,dist,MPI_COMM_WORLD) ;
+      local=rep ;
       for(int cell:cells) $parametricCellHistory[cell]=local[cell] ;
     }
   }
@@ -347,28 +362,41 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
   (lower,upper,boundary_map)->face2edge->edge2node->fileNumber(pos),parametricGeometryPairsValid,
   parametricMaxDepth,parametricMaxNodes,parametricSplitFamily,parametricExtrusionAxis,parametricEdgeDisplacementsInput),
   constraint(geom_cells,parametricReadSource) {
-  $initialParametricHistory = $parametricCellHistory ; $initialParametricCell = P::ParametricCellData() ; $parametricInitialError.clear() ; $parametricTopology.clear() ;
+  $initialParametricHistory = $parametricCellHistory ;
+  $initialParametricCell = P::ParametricCellData() ;
+  $parametricInitialError.clear() ;
+  $parametricTopology.clear() ;
+
   try {
     if(!$parametricGeometryPairsValid) throw std::invalid_argument("cubic geometry names a pair that is not a source edge") ;
-    std::vector<P::EntityId> faceIds, edgeIds ; std::vector<std::vector<P::EntityId>> loops ;
-    std::vector<std::array<P::EntityId,2>> ends ; std::map<P::EntityId,P::Point> positions ;
+
+    std::vector<P::EntityId> faceIds, edgeIds ;
+    std::vector<std::vector<P::EntityId>> loops ;
+    std::vector<std::array<P::EntityId,2>> ends ;
+    std::map<P::EntityId,P::Point> positions ;
     std::map<P::EntityId,std::vector<P::Point>> edgeControls ;
     const auto addFace = [&](int face, bool reverse) {
-      faceIds.push_back($*fileNumber(face2node)[face]) ; std::vector<P::EntityId> loop ;
+      faceIds.push_back($*fileNumber(face2node)[face]) ;
+      std::vector<P::EntityId> loop ;
       for(int node: $*face2node[face]) {
         if(!$*parametricGeometryRowError[node].empty()) throw std::invalid_argument($*parametricGeometryRowError[node]) ;
-        const auto id = $*fileNumber(pos)[node] ; const auto &p = $*parametricGeometryPos[node] ;
+        const auto id = $*fileNumber(pos)[node] ;
+        const auto &p = $*parametricGeometryPos[node] ;
         if(!finiteGeometryVector(p)) throw std::invalid_argument("displaced node position must be finite") ;
-        loop.push_back(id) ; positions[id] = {{p.x,p.y,p.z} } ;
+        loop.push_back(id) ;
+        positions[id] = {{p.x,p.y,p.z} } ;
       }
-      if(reverse) std::reverse(loop.begin(),loop.end()) ; loops.push_back(std::move(loop)) ;
+      if(reverse) std::reverse(loop.begin(),loop.end()) ;
+      loops.push_back(std::move(loop)) ;
+
       for(int edge: $*face2edge[face]) {
         if(!$*parametricInputEdgeError[edge].empty()) throw std::invalid_argument($*parametricInputEdgeError[edge]) ;
         edgeIds.push_back($*fileNumber(edge2node)[edge]) ;
         ends.push_back({P::EntityId($*fileNumber(pos)[$*edge2node[edge][0]]),P::EntityId($*fileNumber(pos)[$*edge2node[edge][1]])}) ;
         const auto &controls=$*parametricInputEdgeControls[edge] ;
         if(!controls.empty()) {
-          auto &row=edgeControls[$*fileNumber(edge2node)[edge]] ; row.clear() ;
+          auto &row=edgeControls[$*fileNumber(edge2node)[edge]] ;
+          row.clear() ;
           for(const auto &p:controls) row.push_back({p.x,p.y,p.z}) ;
         }
       }
@@ -376,9 +404,12 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
     for(int face: $lower) addFace(face,true) ;
     for(int face: $upper) addFace(face,false) ;
     for(int face: $boundary_map) addFace(face,false) ;
+
     const auto topology = P::parametricCellTopology($fileNumber(geom_cells),faceIds,loops,edgeIds,ends) ;
-    $parametricTopology = P::encodeParametricTopology(topology) ; std::vector<P::Point> corners ;
+    $parametricTopology = P::encodeParametricTopology(topology) ;
+    std::vector<P::Point> corners ;
     for(unsigned v = 0; v < topology.vertexCount(); ++v) corners.push_back(positions.at(topology.vertexId(v))) ;
+
     P::ParametricEdgeControls controls ;
     if($parametricEdgeDisplacementsInput!=0) {
       controls.resize(topology.edgeCount()) ;
@@ -387,6 +418,7 @@ $rule pointwise(parametricTopology,initialParametricHistory,initialParametricCel
         if(found!=edgeControls.end()) controls[e]=found->second ;
       }
     }
+
     $initialParametricCell = P::ParametricCellData::initial(topology,corners,$parametricCellHistory,
       $parametricMaxDepth,$parametricMaxNodes,$parametricSplitFamily,$parametricExtrusionAxis,controls) ;
     $initialParametricHistory = $initialParametricCell.record() ;
@@ -401,23 +433,32 @@ $rule unit(parametricSourceEdgeGeometry), constraint(edge2node->pos) {
 $rule apply((lower,upper,boundary_map)->face2edge->parametricSourceEdgeGeometry <- initialParametricCell,parametricInitialError,parametricTopology,
   (lower,upper,boundary_map)->face2edge->fileNumber(edge2node))[ParametricMerge], constraint(geom_cells) {
   if(!$parametricInitialError.empty()) return ;
-  std::map<P::EntityId,P::EdgeGeometryData> curves ; bool failed=false ;
+
+  std::map<P::EntityId,P::EdgeGeometryData> curves ;
+  bool failed=false ;
   try {
     const auto topology=P::decodeParametricTopology($parametricTopology) ;
     const auto controls=$initialParametricCell.sourceEdgeControls(topology) ;
     for(unsigned e=0;e<topology.edgeCount();++e) {
-      auto &curve=curves[topology.edgeId(e)] ; curve.assigned=true ; curve.controls=controls[e] ;
+      auto &curve=curves[topology.edgeId(e)] ;
+      curve.assigned=true ;
+      curve.controls=controls[e] ;
     }
   } catch(const std::exception &) { failed=true ; }
+
   std::set<int> visited ;
   const auto contribute=[&](int face) {
     for(int edge:$*face2edge[face]) if(visited.insert(edge).second) {
-      P::EdgeGeometryData value ; const auto found=curves.find($*fileNumber(edge2node)[edge]) ;
-      if(failed || found==curves.end()) value.failed=true ; else value=found->second ;
+      P::EdgeGeometryData value ;
+      const auto found=curves.find($*fileNumber(edge2node)[edge]) ;
+      if(failed || found==curves.end()) value.failed=true ;
+      else value=found->second ;
       join($*parametricSourceEdgeGeometry[edge],value) ;
     }
   } ;
-  for(int face:$lower) contribute(face) ; for(int face:$upper) contribute(face) ; for(int face:$boundary_map) contribute(face) ;
+  for(int face:$lower) contribute(face) ;
+  for(int face:$upper) contribute(face) ;
+  for(int face:$boundary_map) contribute(face) ;
 }
 
 /// Input leaf counts for file-order marking.

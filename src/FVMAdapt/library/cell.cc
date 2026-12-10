@@ -6,7 +6,7 @@
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include <FVMAdapt/parametric/geometry_measure.h>
-#include "library/parametric/record_io.h"
+#include "parametric/record_io.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -614,17 +614,26 @@ namespace FVMAdapt {
   namespace {
     /// Wrap exact reference node keys for the common mesh-output interface.
     std::vector<ParametricNodeKey> outputKeys(const std::vector<VertexKey> &keys) {
-      std::vector<ParametricNodeKey> out ; for(const auto &key:keys) out.push_back({key,-1}) ; return out ;
+      std::vector<ParametricNodeKey> result ;
+      for(const auto &key:keys) result.push_back({key,-1}) ;
+      return result ;
     }
 
     /// Extract exact reference keys, requiring nodes without retained local IDs.
     std::vector<VertexKey> referenceKeys(const std::vector<ParametricNodeKey> &keys) {
-      std::vector<VertexKey> out ; for(const auto &key:keys) { require(key.local<0,"native output received a center-based node") ; out.push_back(key.reference) ; } return out ;
+      std::vector<VertexKey> result ;
+      for(const auto &key:keys) {
+        require(key.local<0,"native output received a center-based node") ;
+        result.push_back(key.reference) ;
+      }
+      return result ;
     }
 
     /// Convert native subdivision polygons to the common mesh-output form.
     std::vector<ParametricOutputFace> outputFaces(const std::vector<ParametricFace> &faces) {
-      std::vector<ParametricOutputFace> out ; for(const auto &f:faces) out.push_back({outputKeys(f.vertices),f.left,f.right}) ; return out ;
+      std::vector<ParametricOutputFace> result ;
+      for(const auto &face:faces) result.push_back({outputKeys(face.vertices),face.left,face.right}) ;
+      return result ;
     }
 
     /// Identify a normalized plane in the original cell's reference coordinates.
@@ -872,22 +881,24 @@ namespace FVMAdapt {
   }
 
   /// Own vertices in leaf order; excludes hanging vertices introduced by neighbors.
-  std::vector<std::vector<ParametricNodeKey>> parametricLeafVertices(const CellTopology &t,const ParametricCell &c) {
-    if(c.source()) {
+  std::vector<std::vector<ParametricNodeKey>> parametricLeafVertices(const CellTopology &topology,const ParametricCell &cell) {
+    if(cell.source()) {
       std::vector<ParametricNodeKey> vertices ;
-      for(unsigned v=0;v<t.vertexCount();++v) vertices.push_back({{EntityKind::vertex,t.vertexId(v),{{0,0,0}}},-1}) ;
+      for(unsigned v=0;v<topology.vertexCount();++v) vertices.push_back({{EntityKind::vertex,topology.vertexId(v),{{0,0,0}}},-1}) ;
       return {vertices} ;
     }
-    if(c.hasCornerGeometry()) return cornerLeafVertices(c) ;
+    if(cell.hasCornerGeometry()) return cornerLeafVertices(cell) ;
+
     std::vector<std::vector<ParametricNodeKey>> result ;
-    if(const auto *native=c.native()) {
-      for(auto leaf:c.leafIds()) {
-        const auto &child=native->node(leaf).cell ; result.emplace_back() ;
+    if(const auto *native=cell.native()) {
+      for(auto leaf:cell.leafIds()) {
+        const auto &child=native->node(leaf).cell ;
+        result.emplace_back() ;
         for(unsigned v=0;v<referenceElement(child.shape).vertexCount;++v)
-          result.back().push_back({t.vertexKey(child.placement.apply(referenceVertex(child.shape,v))),-1}) ;
+          result.back().push_back({topology.vertexKey(child.placement.apply(referenceVertex(child.shape,v))),-1}) ;
       }
     } else {
-      const ExtrudedView view(t,*c.extruded()) ;
+      const ExtrudedView view(topology,*cell.extruded()) ;
       for(auto leaf:view.leaves) {
         result.emplace_back() ;
         for(unsigned layer=0;layer<2;++layer) for(const auto &vertex:view.tree.node(leaf).corners)
@@ -1017,108 +1028,139 @@ namespace FVMAdapt {
   }
 
   /// List the generated nodes owned by the original cell interior.
-  std::vector<ParametricNodeKey> parametricCellNodes(const CellTopology &t,const ParametricCell &c) {
-    if(c.source()) return {} ;
-    if(const auto *p=c.native()) return outputKeys(parametricCellNodes(t,*p)) ;
-    if(c.hasCornerGeometry()) return cornerNodes(c,EntityKind::cell,t.id()) ;
+  std::vector<ParametricNodeKey> parametricCellNodes(const CellTopology &topology,const ParametricCell &cell) {
+    if(cell.source()) return {} ;
+    if(const auto *native=cell.native()) return outputKeys(parametricCellNodes(topology,*native)) ;
+    if(cell.hasCornerGeometry()) return cornerNodes(cell,EntityKind::cell,topology.id()) ;
     return {} ;
   }
 
   /// Original-face nodes, optionally with physical positions in the same order.
-  std::vector<ParametricNodeKey> parametricFaceNodes(EntityId face,const CellTopology &t,const ParametricCell &c,
-      const CellTopology *r,const ParametricCell *rc,std::vector<Point> *positions) {
+  std::vector<ParametricNodeKey> parametricFaceNodes(EntityId face,const CellTopology &topology,const ParametricCell &cell,
+      const CellTopology *rightTopology,const ParametricCell *rightCell,std::vector<Point> *positions) {
     if(positions) positions->clear() ;
-    if(c.source() && (!rc || rc->source())) return {} ;
-    if(c.source() || (rc && rc->source())) {
-      auto left=c ; left.expand() ; if(!rc) return parametricFaceNodes(face,t,left,nullptr,nullptr,positions) ;
-      auto right=*rc ; right.expand() ; return parametricFaceNodes(face,t,left,r,&right,positions) ;
+    if(cell.source() && (!rightCell || rightCell->source())) return {} ;
+    if(cell.source() || (rightCell && rightCell->source())) {
+      auto left=cell ;
+      left.expand() ;
+      if(!rightCell) return parametricFaceNodes(face,topology,left,nullptr,nullptr,positions) ;
+
+      auto right=*rightCell ;
+      right.expand() ;
+      return parametricFaceNodes(face,topology,left,rightTopology,&right,positions) ;
     }
-    if(mixedFace(c,rc)) return mixedFaceNodes(face,t,c,*r,*rc,positions) ;
-    if(const auto *p=c.native()) {
-      require(!rc || rc->native(),"mixed native and center-based boundaries are unsupported") ;
-      auto keys=outputKeys(parametricFaceNodes(face,t,*p,r,rc ? rc->native():nullptr)) ;
+    if(mixedFace(cell,rightCell)) return mixedFaceNodes(face,topology,cell,*rightTopology,*rightCell,positions) ;
+
+    if(const auto *native=cell.native()) {
+      require(!rightCell || rightCell->native(),"mixed native and center-based boundaries are unsupported") ;
+      auto keys=outputKeys(parametricFaceNodes(face,topology,*native,rightTopology,rightCell ? rightCell->native():nullptr)) ;
       if(positions) {
-        positions->reserve(keys.size()) ; const auto geometry=c.history().geometry().map(c.history().node(0).map) ;
+        positions->reserve(keys.size()) ;
+        const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ;
         for(const auto &key:keys) {
-          ReferencePoint q ; require(t.locateVertex(key.reference,q),"face point is outside source topology") ;
-          positions->push_back(geometry->evaluate(approximate(q)).position) ;
+          ReferencePoint point ;
+          require(topology.locateVertex(key.reference,point),"face point is outside source topology") ;
+          positions->push_back(geometry->evaluate(approximate(point)).position) ;
         }
       }
       return keys ;
     }
-    if(c.hasCornerGeometry()) {
-      require(!rc || rc->hasCornerGeometry(),"mixed corner and other split families are unsupported") ;
-      auto keys=cornerNodes(c,EntityKind::face,face,rc) ;
-      if(positions) { auto merged=c ; if(rc) merged.mergeFace(face,parametricFacePlan(face,*rc)) ; *positions=cornerPositions(merged,keys) ; }
+    if(cell.hasCornerGeometry()) {
+      require(!rightCell || rightCell->hasCornerGeometry(),"mixed corner and other split families are unsupported") ;
+      auto keys=cornerNodes(cell,EntityKind::face,face,rightCell) ;
+      if(positions) {
+        auto merged=cell ;
+        if(rightCell) merged.mergeFace(face,parametricFacePlan(face,*rightCell)) ;
+        *positions=cornerPositions(merged,keys) ;
+      }
       return keys ;
     }
-    require(!rc || rc->extruded(),"mixed native and center-based boundaries are unsupported") ;
-    const ExtrudedView v(t,*c.extruded()) ; const int layer=v.cap(face) ;
+
+    require(!rightCell || rightCell->extruded(),"mixed native and center-based boundaries are unsupported") ;
+    const ExtrudedView view(topology,*cell.extruded()) ;
+    const int layer=view.cap(face) ;
     if(layer<0) return {} ;
-    require(!rc,"center-based extrusion end faces must be boundary faces") ;
-    std::vector<ParametricNodeKey> keys ; keys.reserve(v.interior.size()) ;
-    if(positions) positions->reserve(v.interior.size()) ;
-    for(const auto &p:v.interior) {
-      keys.push_back(v.key(p,layer)) ;
-      if(positions) positions->push_back(v.position(keys.back().local,layer)) ;
+    require(!rightCell,"center-based extrusion end faces must be boundary faces") ;
+
+    std::vector<ParametricNodeKey> keys ;
+    keys.reserve(view.interior.size()) ;
+    if(positions) positions->reserve(view.interior.size()) ;
+    for(const auto &point:view.interior) {
+      keys.push_back(view.key(point,layer)) ;
+      if(positions) positions->push_back(view.position(keys.back().local,layer)) ;
     }
     return keys ;
   }
 
   /// Positions for original-face-owned nodes, in parametricFaceNodes order.
-  std::vector<Point> parametricFacePositions(EntityId face,const CellTopology &t,const ParametricCell &c,const CellTopology *r,const ParametricCell *rc) {
-    std::vector<Point> positions ; parametricFaceNodes(face,t,c,r,rc,&positions) ; return positions ;
+  std::vector<Point> parametricFacePositions(EntityId face,const CellTopology &topology,const ParametricCell &cell,
+      const CellTopology *rightTopology,const ParametricCell *rightCell) {
+    std::vector<Point> positions ;
+    parametricFaceNodes(face,topology,cell,rightTopology,rightCell,&positions) ;
+    return positions ;
   }
 
   /// Interior polygons, optionally with retained-surface identity and physical area.
-  std::vector<ParametricOutputFace> parametricCellFaces(const CellTopology &t,const ParametricCell &c,const std::vector<ParametricNodeKey> &points,bool patches) {
-    if(c.source()) return {} ;
-    if(const auto *p=c.native()) {
-      auto faces=outputFaces(parametricCellFaces(t,*p,referenceKeys(points))) ;
-      if(patches) parametricNativeFacePatches(faces,t,*p) ;
+  std::vector<ParametricOutputFace> parametricCellFaces(const CellTopology &topology,const ParametricCell &cell,
+      const std::vector<ParametricNodeKey> &points,bool patches) {
+    if(cell.source()) return {} ;
+    if(const auto *native=cell.native()) {
+      auto faces=outputFaces(parametricCellFaces(topology,*native,referenceKeys(points))) ;
+      if(patches) parametricNativeFacePatches(faces,topology,*native) ;
       return faces ;
     }
-    if(c.hasCornerGeometry()) {
-      auto faces=cornerCellFaces(c,points,patches) ; mixedCornerFaces(c,points,faces) ; return faces ;
+    if(cell.hasCornerGeometry()) {
+      auto faces=cornerCellFaces(cell,points,patches) ;
+      mixedCornerFaces(cell,points,faces) ;
+      return faces ;
     }
-    return ExtrudedView(t,*c.extruded()).internal() ;
+    return ExtrudedView(topology,*cell.extruded()).internal() ;
   }
 
   /// Build reconciled polygons on an original face for the incident cell forms.
-  std::vector<ParametricOutputFace> parametricFacePieces(EntityId face,const CellTopology &t,const ParametricCell &c,const std::vector<ParametricNodeKey> &points,
-      const CellTopology *r,const ParametricCell *rc,bool patches) {
-    require(bool(r)==bool(rc),"parametric neighbor needs topology and history") ;
-    if(c.source() && (!rc || rc->source())) {
-      auto out=sourceFace(face,*c.source(),points,bool(rc),patches) ;
-      if(rc) {
-        const auto other=sourceFace(face,*rc->source(),points,true,false) ;
-        auto a=out.vertices,b=other.vertices ; std::reverse(b.begin(),b.end()) ;
-        const auto first=std::find(b.begin(),b.end(),a.front()) ;
-        require(first!=b.end(),"shared source face vertices differ") ; std::rotate(b.begin(),first,b.end()) ;
-        require(a==b,"shared source face connectivity or orientation differs") ;
+  std::vector<ParametricOutputFace> parametricFacePieces(EntityId face,const CellTopology &topology,const ParametricCell &cell,
+      const std::vector<ParametricNodeKey> &points,const CellTopology *rightTopology,const ParametricCell *rightCell,bool patches) {
+    require(bool(rightTopology)==bool(rightCell),"parametric neighbor needs topology and history") ;
+    if(cell.source() && (!rightCell || rightCell->source())) {
+      auto output=sourceFace(face,*cell.source(),points,bool(rightCell),patches) ;
+      if(rightCell) {
+        const auto other=sourceFace(face,*rightCell->source(),points,true,false) ;
+        auto leftVertices=output.vertices,rightVertices=other.vertices ;
+        std::reverse(rightVertices.begin(),rightVertices.end()) ;
+        const auto first=std::find(rightVertices.begin(),rightVertices.end(),leftVertices.front()) ;
+        require(first!=rightVertices.end(),"shared source face vertices differ") ;
+        std::rotate(rightVertices.begin(),first,rightVertices.end()) ;
+        require(leftVertices==rightVertices,"shared source face connectivity or orientation differs") ;
       }
-      return {std::move(out)} ;
+      return {std::move(output)} ;
     }
-    if(c.source() || (rc && rc->source())) {
-      auto left=c ; left.expand() ; if(!rc) return parametricFacePieces(face,t,left,points,nullptr,nullptr,patches) ;
-      auto right=*rc ; right.expand() ; return parametricFacePieces(face,t,left,points,r,&right,patches) ;
+    if(cell.source() || (rightCell && rightCell->source())) {
+      auto left=cell ;
+      left.expand() ;
+      if(!rightCell) return parametricFacePieces(face,topology,left,points,nullptr,nullptr,patches) ;
+
+      auto right=*rightCell ;
+      right.expand() ;
+      return parametricFacePieces(face,topology,left,points,rightTopology,&right,patches) ;
     }
-    if(mixedFace(c,rc)) return mixedFacePieces(face,t,c,*r,*rc,points,patches) ;
-    if(const auto *p=c.native()) {
-      require(!rc || rc->native(),"mixed native and center-based boundaries are unsupported") ;
-      auto faces=outputFaces(parametricFacePieces(face,t,*p,referenceKeys(points),r,rc ? rc->native():nullptr)) ;
-      if(patches) parametricNativeFacePatches(faces,t,*p,&face) ;
+    if(mixedFace(cell,rightCell)) return mixedFacePieces(face,topology,cell,*rightTopology,*rightCell,points,patches) ;
+
+    if(const auto *native=cell.native()) {
+      require(!rightCell || rightCell->native(),"mixed native and center-based boundaries are unsupported") ;
+      auto faces=outputFaces(parametricFacePieces(face,topology,*native,referenceKeys(points),rightTopology,rightCell ? rightCell->native():nullptr)) ;
+      if(patches) parametricNativeFacePatches(faces,topology,*native,&face) ;
       return faces ;
     }
-    if(c.hasCornerGeometry()) {
-      require(!rc || rc->hasCornerGeometry(),"mixed corner and other split families are unsupported") ;
-      return cornerFacePieces(face,c,points,rc,patches) ;
+    if(cell.hasCornerGeometry()) {
+      require(!rightCell || rightCell->hasCornerGeometry(),"mixed corner and other split families are unsupported") ;
+      return cornerFacePieces(face,cell,points,rightCell,patches) ;
     }
-    require(!rc || rc->extruded(),"mixed native and center-based boundaries are unsupported") ;
-    ExtrudedView left(t,*c.extruded()) ;
+
+    require(!rightCell || rightCell->extruded(),"mixed native and center-based boundaries are unsupported") ;
+    ExtrudedView left(topology,*cell.extruded()) ;
     const int layer=left.cap(face) ;
     if(layer>=0) {
-      require(!rc,"center-based extrusion end faces must be boundary faces") ;
+      require(!rightCell,"center-based extrusion end faces must be boundary faces") ;
       left.addBoundaryPoints(points) ;
       return left.caps(layer) ;
     }
@@ -1132,11 +1174,11 @@ namespace FVMAdapt {
       cuts.insert(left.coordinate(edge,use.use.begin)) ;
       cuts.insert(left.coordinate(edge,use.use.end)) ;
     }
-    if(rc) {
-      const ExtrudedView right(*r,*rc->extruded()) ;
+    if(rightCell) {
+      const ExtrudedView right(*rightTopology,*rightCell->extruded()) ;
       const unsigned rightEdge=right.side(face) ;
       rightUses=right.sideUses(rightEdge) ;
-      require(left.layout.planes==right.layout.planes && c.extruded()->axis==rc->extruded()->axis,"neighbor extrusion planes differ") ;
+      require(left.layout.planes==right.layout.planes && cell.extruded()->axis==rightCell->extruded()->axis,"neighbor extrusion planes differ") ;
       for(auto &use:rightUses) {
         use.use.begin=right.coordinate(rightEdge,use.use.begin) ;
         use.use.end=right.coordinate(rightEdge,use.use.end) ;
@@ -1161,7 +1203,7 @@ namespace FVMAdapt {
           rightLeaf=use.leaf ;
         }
       }
-      require(leftLeaf>=0 && (!rc || rightLeaf>=0),"extrusion side coverage is incomplete") ;
+      require(leftLeaf>=0 && (!rightCell || rightLeaf>=0),"extrusion side coverage is incomplete") ;
 
       const auto x=left.coordinate(edge,*begin),y=left.coordinate(edge,*end) ;
       const auto lo=std::min(x,y),hi=std::max(x,y) ;
@@ -1177,12 +1219,18 @@ namespace FVMAdapt {
 
   /// Physical positions in the supplied original-cell-owned output-key order.
   std::vector<Point> parametricCellPositions(const ParametricCell &cell,const std::vector<ParametricNodeKey> &keys) {
-    if(cell.source()) { require(keys.empty(),"original cell has no interior nodes") ; return {} ; }
+    if(cell.source()) {
+      require(keys.empty(),"original cell has no interior nodes") ;
+      return {} ;
+    }
     if(cell.hasCornerGeometry()) return cornerPositions(cell,keys) ;
-    const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ; std::vector<Point> out ;
-    for(const auto &key:keys) out.push_back(geometry->evaluate(approximate(key.reference.point)).position) ;
-    return out ;
+
+    const auto geometry=cell.history().geometry().map(cell.history().node(0).map) ;
+    std::vector<Point> positions ;
+    for(const auto &key:keys) positions.push_back(geometry->evaluate(approximate(key.reference.point)).position) ;
+    return positions ;
   }
+
   namespace {
     /// Collect corner-cell leaves touching an original face at vertices or edges.
     std::set<int> cornerContacts(const std::vector<ParametricOutputFace> &faces,const std::vector<int> &depth,

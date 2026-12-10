@@ -21,8 +21,8 @@
 
 #include <FVMAdapt/cell_boundary.h>
 #include <FVMAdapt/parametric/hex_plan.h>
-#include "library/parametric/exact_geometry.h"
-#include "library/parametric/subdivision_internal.h"
+#include "parametric/exact_geometry.h"
+#include "parametric/subdivision_internal.h"
 
 #include <algorithm>
 #include <iterator>

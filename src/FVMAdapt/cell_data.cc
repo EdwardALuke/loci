@@ -1,7 +1,7 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
-#include "mixed_faces.h"
+#include "library/mixed_faces.h"
 #include "cell_data.h"
-#include "compact_hex.h"
+#include "library/compact_hex.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

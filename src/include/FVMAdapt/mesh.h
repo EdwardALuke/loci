@@ -30,11 +30,10 @@
 namespace Loci {
 namespace FVMAdapt {
 
+  // Source geometry and connectivity.
+
   /// Source-cell admission, preserving nonzero edges and faces when boundary derivatives are singular.
   bool validParametricSource(const CornerMap &geometry, JacobianCheckLimits limits = {}) ;
-
-  /// Serialized accepted history or persistent refinement requests.
-  typedef std::vector<unsigned char> ParametricRecord ;
 
   /// Two cubic controls per edge, ordered by increasing vertex ID. Empty rows mean straight edges.
   /// An empty table leaves saved source curves unchanged.
@@ -64,7 +63,20 @@ namespace FVMAdapt {
   /// Compare complete accepted corner or cubic source geometry in reference order.
   bool sameParametricSource(const GeometryMap &first,const GeometryMap &second) ;
 
-  NeighborGrading parametricGrading(const std::string &name) ;
+  /// Recover a standard element or a closed polygon shell from outward face loops.
+  CellTopology parametricCellTopology(EntityId cell, const std::vector<EntityId> &faces,
+      const std::vector<std::vector<EntityId>> &outwardFaces,
+      const std::vector<EntityId> &edges, const std::vector<std::array<EntityId,2>> &edgeEnds) ;
+
+  /// Original IDs and either a standard shape or explicit face/edge connectivity. IDs fit nonnegative int.
+  std::vector<int> encodeParametricTopology(const CellTopology &topology) ;
+
+  CellTopology decodeParametricTopology(const std::vector<int> &record) ;
+
+  // Saved history.
+
+  /// Serialized accepted history or persistent refinement requests.
+  typedef std::vector<unsigned char> ParametricRecord ;
 
   /// Module bounds: depth in [0,30], positive retained-node count, 64 MiB per root.
   HistoryLimits parametricHistoryLimits(int maxDepth, int maxNodes) ;
@@ -82,6 +94,8 @@ namespace FVMAdapt {
   /// Initialize an empty record, or verify a saved history against the original native geometry.
   std::vector<unsigned char> initialParametricHistory(const CellTopology &topology, const std::vector<Point> &corners,
       const std::vector<unsigned char> &record, HistoryLimits limits = {},const ParametricEdgeControls &controls = {}) ;
+
+  // Change requests.
 
   /// Explicit native cut, family-specific isotropic refinement, or complete-family merge.
   enum class ParametricAction { split, isotropic, coarsen } ;
@@ -107,6 +121,10 @@ namespace FVMAdapt {
   std::vector<unsigned char> encodeParametricRequests(const RefinementHistory &history, const std::vector<CellKey> &cells) ;
 
   std::vector<ParametricLeafRequest> decodeParametricRequests(const std::vector<unsigned char> &record, const RefinementHistory &history) ;
+
+  // Balancing.
+
+  NeighborGrading parametricGrading(const std::string &name) ;
 
   /// Native midpoint grading split. axis == -1 refines in 3D; 0/1/2 preserves a straight X/Y/Z extrusion.
   /// Extrusion mode requires hexes or prisms with matching end faces and no transverse shear.
@@ -154,32 +172,6 @@ namespace FVMAdapt {
 
   std::vector<FaceBalanceRequest> parametricDividedFaces(EntityId face, const CellTopology &leftTopology, const AffineSubdivision &leftHistory,
       const CellTopology &rightTopology, const AffineSubdivision &rightHistory, bool directions = false) ;
-
-  /// An emitted polygon, oriented from left to right; cell indices use history().leafIds().
-  /// right == -1 denotes an original boundary; the caller supplies its boundary tag.
-  struct ParametricFace {
-    std::vector<VertexKey> vertices ;
-    int left, right ;
-  } ;
-
-  /// Sorted distinct node keys and face rows [left leaf, right leaf, node indices...].
-  /// Only points used by the emitted faces are retained.
-  struct IndexedMeshFaces {
-    std::vector<VertexKey> nodes ;
-    std::vector<std::vector<int>> faces ;
-    /// One per node: root-cell coordinates for interior faces, canonical face coordinates for shared faces.
-    std::vector<ReferencePoint> coordinates ;
-  } ;
-
-  /// Recover a standard element or a closed polygon shell from outward face loops.
-  CellTopology parametricCellTopology(EntityId cell, const std::vector<EntityId> &faces,
-      const std::vector<std::vector<EntityId>> &outwardFaces,
-      const std::vector<EntityId> &edges, const std::vector<std::array<EntityId,2>> &edgeEnds) ;
-
-  /// Original IDs and either a standard shape or explicit face/edge connectivity. IDs fit nonnegative int.
-  std::vector<int> encodeParametricTopology(const CellTopology &topology) ;
-
-  CellTopology decodeParametricTopology(const std::vector<int> &record) ;
 
   /// A leaf touching an original face only along an edge or at a point.
   struct NativeFaceContact {
@@ -234,6 +226,24 @@ namespace FVMAdapt {
 
   std::vector<int> parametricVertexRequests(const CellTopology &topology, const AffineSubdivision &history,
       const std::map<EntityId,int> &depths, unsigned difference) ;
+
+  // Mesh output.
+
+  /// An emitted polygon, oriented from left to right; cell indices use history().leafIds().
+  /// right == -1 denotes an original boundary; the caller supplies its boundary tag.
+  struct ParametricFace {
+    std::vector<VertexKey> vertices ;
+    int left, right ;
+  } ;
+
+  /// Sorted distinct node keys and face rows [left leaf, right leaf, node indices...].
+  /// Only points used by the emitted faces are retained.
+  struct IndexedMeshFaces {
+    std::vector<VertexKey> nodes ;
+    std::vector<std::vector<int>> faces ;
+    /// One per node: root-cell coordinates for interior faces, canonical face coordinates for shared faces.
+    std::vector<ReferencePoint> coordinates ;
+  } ;
 
   /// Sorted unique nodes owned by the original cell or face, including matching-cut intersections.
   std::vector<VertexKey> parametricCellNodes(const CellTopology &topology, const AffineSubdivision &history) ;

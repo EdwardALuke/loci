@@ -314,17 +314,23 @@ $rule pointwise(nextParametricCell{parametricBalance},nextParametricError{parame
     std::set<int> visitedEdges ;
     std::vector<P::FaceBalanceRequest> dividedFaces ;
     const auto collectFace = [&](int face) {
-      if(!$*parametricFaceError{parametricBalance}[face].empty()) throw std::invalid_argument($*parametricFaceError{parametricBalance}[face]) ;
-      if($*parametricFacePlan{parametricBalance}[face].failed) throw std::invalid_argument("shared face plans have invalid or conflicting divisions") ;
+      if(!$*parametricFaceError{parametricBalance}[face].empty())
+        throw std::invalid_argument($*parametricFaceError{parametricBalance}[face]) ;
+      if($*parametricFacePlan{parametricBalance}[face].failed)
+        throw std::invalid_argument("shared face plans have invalid or conflicting divisions") ;
+
       const auto &plan=$*parametricFacePlan{parametricBalance}[face].plan ;
       const P::EntityId id=$*fileNumber(face2node)[face] ;
       if(cell.needsFaceMerge(id,plan)) sharedFacePlans.push_back({id,plan}) ;
+
       for(const auto &request: $*parametricFaceRequests{parametricBalance}[face]) if(P::EntityId(request.root)==topology.id()) {
         if(request.face<0) leavesToRefine.insert(request.leaf) ;
         else dividedFaces.push_back(request) ;
       }
+
       for(int edge: $*face2edge[face]) if(visitedEdges.insert(edge).second) {
-        const auto edgeRequests = P::parametricEdgeRequests(topology.id(),$*parametricEdgeTrace{parametricBalance}[edge],controls.levelDifference,controls.grading) ;
+        const auto edgeRequests = P::parametricEdgeRequests(topology.id(),$*parametricEdgeTrace{parametricBalance}[edge],
+          controls.levelDifference,controls.grading) ;
         leavesToRefine.insert(edgeRequests.begin(),edgeRequests.end()) ;
       }
     } ;

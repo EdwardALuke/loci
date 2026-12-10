@@ -2,7 +2,7 @@
 // Shared-face nodes and polygons from compact hex plans.
 #include "compact_hex.h"
 #include <FVMAdapt/cell.h>
-#include "library/parametric/face_plan_io.h"
+#include "parametric/face_plan_io.h"
 #include <set>
 
 namespace Loci {

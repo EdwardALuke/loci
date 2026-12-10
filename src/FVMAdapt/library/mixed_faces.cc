@@ -1,6 +1,6 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 #include "mixed_faces.h"
-#include "library/parametric/face_plan_io.h"
+#include "parametric/face_plan_io.h"
 #include <FVMAdapt/parametric/geometry_measure.h>
 #include <algorithm>
 #include <functional>

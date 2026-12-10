@@ -4,8 +4,8 @@
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/surface_map.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
-#include "library/parametric/record_io.h"
-#include "library/parametric/exact_geometry.h"
+#include "parametric/record_io.h"
+#include "parametric/exact_geometry.h"
 #include <functional>
 #include <set>
 

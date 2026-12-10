@@ -1,10 +1,9 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 // Cell refinement and cell-interior output from compact hex plans.
 #include "compact_hex.h"
-#include "cell_data.h"
 #include <FVMAdapt/cell.h>
-#include "library/parametric/face_plan_io.h"
-#include "library/parametric/geometry_validity.h"
+#include "parametric/face_plan_io.h"
+#include "parametric/geometry_validity.h"
 #include <set>
 
 namespace Loci {
@@ -257,9 +256,13 @@ namespace FVMAdapt {
 
       /// Assign original-edge identities and exact edge coordinates to midpoint nodes.
       void edgeKeys(unsigned id,unsigned start,EntityId owner,Fraction lo,Fraction hi) {
-        const auto &e=edges[id] ; if(e.middle==absent) return ; const auto mid=(lo+hi)/Fraction(2) ;
-        keys[e.middle]={{EntityKind::edge,owner,{{mid,0,0}}},-1} ; const bool reverse=e.vertices[0]!=start ;
-        edgeKeys(e.children[reverse ? 1:0],start,owner,lo,mid) ; edgeKeys(e.children[reverse ? 0:1],e.middle,owner,mid,hi) ;
+        const auto &edge=edges[id] ;
+        if(edge.middle==absent) return ;
+        const auto mid=(lo+hi)/Fraction(2) ;
+        keys[edge.middle]={{EntityKind::edge,owner,{{mid,0,0}}},-1} ;
+        const bool reverse=edge.vertices[0]!=start ;
+        edgeKeys(edge.children[reverse ? 1:0],start,owner,lo,mid) ;
+        edgeKeys(edge.children[reverse ? 0:1],edge.middle,owner,mid,hi) ;
       }
 
       /// Assign an original-face-owned node its local face ID.
@@ -269,66 +272,107 @@ namespace FVMAdapt {
 
       /// Assign face-owned IDs along an internal face edge.
       void faceEdgeKeys(unsigned id,unsigned start,EntityId owner,int &next) {
-        const auto &e=edges[id] ; if(e.middle==absent) return ; facePoint(e.middle,owner,next) ; const bool reverse=e.vertices[0]!=start ;
-        faceEdgeKeys(e.children[reverse ? 1:0],start,owner,next) ; faceEdgeKeys(e.children[reverse ? 0:1],e.middle,owner,next) ;
+        const auto &edge=edges[id] ;
+        if(edge.middle==absent) return ;
+        facePoint(edge.middle,owner,next) ;
+        const bool reverse=edge.vertices[0]!=start ;
+        faceEdgeKeys(edge.children[reverse ? 1:0],start,owner,next) ;
+        faceEdgeKeys(edge.children[reverse ? 0:1],edge.middle,owner,next) ;
       }
 
       /// Assign face-owned IDs in retained subdivision order.
       void faceKeys(unsigned id,EntityId owner,int &next) {
-        const auto &f=faces[id] ; for(unsigned e=0;e<4;++e) faceEdgeKeys(f.edges[e],f.vertices[e],owner,next) ;
-        if(f.centerVertex==absent) return ;
-        facePoint(f.centerVertex,owner,next) ; for(auto child:f.children) faceKeys(child,owner,next) ;
+        const auto &face=faces[id] ;
+        for(unsigned e=0;e<4;++e) faceEdgeKeys(face.edges[e],face.vertices[e],owner,next) ;
+        if(face.centerVertex==absent) return ;
+        facePoint(face.centerVertex,owner,next) ;
+        for(auto child:face.children) faceKeys(child,owner,next) ;
       }
 
       /// Reconstruct temporary incidence for the retained hex cells and face divisions.
       explicit HexBoundary(const CompactHexCell &state,const std::vector<ParametricNodeKey> &required={},bool forOutput=true)
         : saved(state),source(state.sourceMap()) {
-        const auto &hex=referenceElement(Shape::hex) ; const auto &t=saved.topology ; Cell root ;
-        for(unsigned v=0;v<8;++v) { root.vertices[v]=addPoint({absent,0,hex.vertices[v]}) ; keys[v]={{EntityKind::vertex,t.vertexId(v),{}},-1} ; }
+        const auto &hex=referenceElement(Shape::hex) ;
+        const auto &topology=saved.topology ;
+        Cell root ;
+        for(unsigned v=0;v<8;++v) {
+          root.vertices[v]=addPoint({absent,0,hex.vertices[v]}) ;
+          keys[v]={{EntityKind::vertex,topology.vertexId(v),{}},-1} ;
+        }
         for(unsigned f=0;f<6;++f) {
           sourceFaces[f]=saved.faceMap(f) ;
-          Face face ; face.exterior=true ; face.boundary=f ; const auto &boundary=hex.boundaries[f] ;
-          for(unsigned v=0;v<4;++v) face.vertices[orientedVertex(Shape::quad,t.faceOrientation(f),v)]=boundary.vertices[v] ;
-          root.faces[f]={addFace(face),t.faceOrientation(f)} ;
+          Face face ;
+          face.exterior=true ;
+          face.boundary=f ;
+          const auto &boundary=hex.boundaries[f] ;
+          for(unsigned v=0;v<4;++v) face.vertices[orientedVertex(Shape::quad,topology.faceOrientation(f),v)]=boundary.vertices[v] ;
+          root.faces[f]={addFace(face),topology.faceOrientation(f)} ;
         }
-        cells.push_back(root) ; for(unsigned f=0;f<6;++f) readFacePlan(f,saved.faces[f]) ;
-        std::size_t next=0 ;
+        cells.push_back(root) ;
+
+        // Restore accepted cell and face divisions, including dormant splits.
+        for(unsigned f=0;f<6;++f) readFacePlan(f,saved.faces[f]) ;
+        std::size_t nextInterior=0 ;
         for(unsigned i=0;i<saved.plan.splitCount();++i) {
           buildChildren(i) ;
-          if(next<saved.interior.size() && saved.interior[next].split==i) {
+          if(nextInterior<saved.interior.size() && saved.interior[nextInterior].split==i) {
             std::vector<unsigned> internal ;
             for(auto child:saved.plan.children(saved.plan.splitParent(i))) for(auto use:cells[child].faces)
               if(faces[use.face].parent==absent && !faces[use.face].exterior &&
                  std::find(internal.begin(),internal.end(),use.face)==internal.end()) internal.push_back(use.face) ;
-            while(next<saved.interior.size() && saved.interior[next].split==i) {
-              readFacePlan(internal.at(saved.interior[next].face),saved.interior[next].plan) ; ++next ;
+            while(nextInterior<saved.interior.size() && saved.interior[nextInterior].split==i) {
+              readFacePlan(internal.at(saved.interior[nextInterior].face),saved.interior[nextInterior].plan) ;
+              ++nextInterior ;
             }
           }
         }
-        require(next==saved.interior.size(),"unused hex output face plan") ;
+        require(nextInterior==saved.interior.size(),"unused hex output face plan") ;
         if(!forOutput) return ;
+
         // Extra original-edge points can be required by cells meeting only along that edge.
         for(unsigned e=0;e<12;++e) {
-          const unsigned a=hex.edges[e][0],b=hex.edges[e][1] ; const bool reverse=t.vertexId(a)>t.vertexId(b) ;
-          const auto edgeOwner=t.edgeId(e) ; const auto id=edgeIds.at(std::minmax(a,b)) ;
+          const unsigned a=hex.edges[e][0],b=hex.edges[e][1] ;
+          const bool reverse=topology.vertexId(a)>topology.vertexId(b) ;
+          const auto edgeOwner=topology.edgeId(e) ;
+          const auto id=edgeIds.at(std::minmax(a,b)) ;
           for(const auto &key:required) if(key.reference.kind==EntityKind::edge && key.reference.entity==edgeOwner) {
-            auto current=id,start=reverse ? b:a ; Fraction lo=0,hi=1 ; const auto target=key.reference.point[0] ;
+            auto current=id,start=reverse ? b:a ;
+            Fraction lo=0,hi=1 ;
+            const auto target=key.reference.point[0] ;
             require(target>lo && target<hi,"original edge point is outside its edge") ;
             for(unsigned depth=0;;++depth) {
-              require(depth<31,"corner edge point exceeds supported depth") ; const auto mid=splitEdge(current) ; const auto value=(lo+hi)/Fraction(2) ;
+              require(depth<31,"corner edge point exceeds supported depth") ;
+              const auto mid=splitEdge(current) ;
+              const auto value=(lo+hi)/Fraction(2) ;
               if(value==target) break ;
-              const auto edge=edges[current] ; const bool flipped=edge.vertices[0]!=start ;
-              if(target<value) { current=edge.children[flipped ? 1:0] ; hi=value ; }
-              else { current=edge.children[flipped ? 0:1] ; start=mid ; lo=value ; }
+              const auto edge=edges[current] ;
+              const bool flipped=edge.vertices[0]!=start ;
+              if(target<value) {
+                current=edge.children[flipped ? 1:0] ;
+                hi=value ;
+              } else {
+                current=edge.children[flipped ? 0:1] ;
+                start=mid ;
+                lo=value ;
+              }
             }
           }
           edgeKeys(id,reverse ? b:a,edgeOwner,0,1) ;
         }
-        for(unsigned f=0;f<6;++f) { int ordinal=0 ; faceKeys(f,t.faceId(f),ordinal) ; }
+
+        // Number face-owned nodes and mark faces used by active leaves.
+        for(unsigned f=0;f<6;++f) {
+          int ordinal=0 ;
+          faceKeys(f,topology.faceId(f),ordinal) ;
+        }
         const auto leaves=saved.plan.leaves() ;
         for(unsigned i=0;i<leaves.size();++i) for(auto use:cells[leaves[i]].faces) {
-          faces[use.face].covers.push_back({int(i),use.orientation>=4}) ; auto f=use.face ;
-          while(faces[f].parent!=absent) { f=faces[f].parent ; faces[f].active=true ; }
+          faces[use.face].covers.push_back({int(i),use.orientation>=4}) ;
+          auto ancestor=use.face ;
+          while(faces[ancestor].parent!=absent) {
+            ancestor=faces[ancestor].parent ;
+            faces[ancestor].active=true ;
+          }
         }
       }
 

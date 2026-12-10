@@ -68,6 +68,7 @@ namespace Loci {
 
   /// Input, geometry and balancing controls for online adaptation.
   struct RefinementOptions {
+    // Original geometry and quality.
     /// Optional store<vector3d<double>> of offsets from original node positions.
     /// File rows cover all original nodes; zero entries leave nodes unchanged.
     /// Null retains saved offsets, or means zero on first initialization.
@@ -78,15 +79,21 @@ namespace Loci {
     /// Supplied geometry must match saved geometry on replay.
     storeRepP edgeDisplacements = 0 ;
     FVMAdapt::MeshQualityOptions quality ; ///< Optional physical-mesh quality acceptance.
+
+    // Marking inputs.
     std::string sourceFile ; ///< Optional spacing source file; choose this or regionFile.
     std::string regionFile ; ///< Optional XML region, recursively refined using minEdgeLength.
     std::string tagLocation = "cells" ; ///< "cells" or "nodes" of the current mesh, in file order.
+
+    // Split construction and balancing.
     std::string splitFamily = "native" ; ///< "native", "corner", "mixed" (native hex/prism, corner otherwise), or "extruded".
     /// Corner/extruded splits also accept "weighted" and "integrated"; curved pyramid corner splits require "reference".
     std::string centerMethod = "reference" ;
     std::string grading = "vertices" ; ///< Grade shared faces, edges or vertices.
     std::string faceBalance = "none" ; ///< "none", "majority", or "opposite" (also includes majority).
     bool directionalBalance = false ; ///< Native hex/prism balance splits follow active divided-face directions.
+
+    // Split size and direction.
     bool automaticSplit = false ; ///< Choose native hex/prism directions from leaf edge lengths.
     double splitAspectRatio = 2 ; ///< Split only long directions when this ratio is exceeded.
     /// Half-edge cutoff in grid units for tagged and geometric requests; zero disables it.
@@ -94,11 +101,15 @@ namespace Loci {
     /// Explicit cuts and balancing may refine further.
     double minEdgeLength = 0 ;
     int extrusionAxis = -1 ; ///< -1 for 3D; 0/1/2 protects an X/Y/Z extrusion.
+
+    // Refinement limits.
     int maxDepth = 10 ; ///< Maximum split depth, at most thirty.
     int maxNodes = 1000000 ; ///< Retained tree nodes per original cell.
     int levelDifference = 1 ; ///< Allowed depth difference across the selected contacts.
     int maxRounds = 32 ; ///< Maximum neighbor-grading rounds.
     int refinementLevels = 1 ; ///< Subdivision levels requested by each refine tag; coarsen tags merge one level.
+
+    // Optional outputs.
     bool faceHistory = false ; ///< Record old/new face donors and physical area fractions.
     bool cellState = false ; ///< Return refinementDepth, rootCellFileNumber and cellChange.
     bool edgeLengths = false ; ///< Return maxEdgeLength and maxEdgeLengthXY from leaf edge endpoints.

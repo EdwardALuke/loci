@@ -14,6 +14,14 @@
 namespace Loci {
 namespace FVMAdapt {
 
+  /// Cell-local controls; neighbor policies and stopping conditions belong to the rules.
+  struct CellRefinementOptions {
+    CenterMethod center = CenterMethod::reference ;
+    int levels = 1, extrusionAxis = -1 ;
+    bool automatic = false ;
+    double aspectRatio = 2, minEdgeLength = 0 ;
+  } ;
+
   /// A planar subdivision extended between two fixed planes along a physical axis.
   struct ExtrudedSubdivision {
     Shape shape ;

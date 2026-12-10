@@ -22,7 +22,7 @@
 #include <FVMAdapt/mesh.h>
 #include <FVMAdapt/parametric/native_cell.h>
 #include <FVMAdapt/parametric/hex_plan.h>
-#include "library/parametric/exact_geometry.h"
+#include "parametric/exact_geometry.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>

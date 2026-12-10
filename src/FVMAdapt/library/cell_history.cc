@@ -4,7 +4,7 @@
 #include "compact_hex.h"
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include <FVMAdapt/parametric/planar_subdivision.h>
-#include "library/parametric/record_io.h"
+#include "parametric/record_io.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>

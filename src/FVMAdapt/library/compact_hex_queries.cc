@@ -16,6 +16,7 @@ namespace FVMAdapt {
     unsigned contactAxes(NeighborGrading grading) {
       return grading == NeighborGrading::faces ? 1 : grading == NeighborGrading::edges ? 2 : 3 ;
     }
+
     // Translate retained plan-node IDs to the current output leaf order.
     struct LeafIndex {
       const HexPlan &plan ;
@@ -82,6 +83,7 @@ namespace FVMAdapt {
       for(unsigned d = 0; d < 3; ++d) p[d] = v[d] ? extent-1 : 0 ;
       return p ;
     }
+
     // Canonical face coordinates use the same vertex orientation as shared face plans.
     struct FaceAxes {
       unsigned normal, u, v ;

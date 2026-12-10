@@ -64,14 +64,6 @@ namespace FVMAdapt {
     std::vector<int> number(const Loci::FineFaces &nodes) const ;
   } ;
 
-  /// Cell-local controls; neighbor policies and stopping conditions belong to the rules.
-  struct CellRefinementOptions {
-    CenterMethod center = CenterMethod::reference ;
-    int levels = 1, extrusionAxis = -1 ;
-    bool automatic = false ;
-    double aspectRatio = 2, minEdgeLength = 0 ;
-  } ;
-
   /// Parsed controls shared by every cell in one adaptation query.
   struct AdaptationControls {
     CellRefinementOptions refinement ;

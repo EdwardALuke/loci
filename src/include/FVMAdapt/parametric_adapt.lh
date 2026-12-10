@@ -1,10 +1,15 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 
-#include <FVMAdapt/cell.h>
 #include <FVMAdapt/defines.h>
 #include <FVMAdapt/quality.h>
 #include <FVMAdapt/gridInterface.h>
 #include <string>
+#include <vector>
+
+namespace {
+  /// Serialized cell histories and change requests.
+  typedef std::vector<unsigned char> RefinementBytes ;
+}
 
 /// Optional node offsets in original-node file order, in grid units.
 $type parametricNodeDisplacementsInput blackbox<Loci::storeRepP> ;
@@ -14,9 +19,9 @@ $type parametricEdgeDisplacementsInput blackbox<Loci::storeRepP> ;
 $type parametricGeometryPos store<vect3d> ;
 /// Accepted history on each original cell; empty initializes from source geometry.
 /// Preserve the original geometry and file numbering across adaptations.
-$type parametricCellHistory store<Loci::FVMAdapt::ParametricRecord> ;
+$type parametricCellHistory store<RefinementBytes> ;
 /// Serialized splits or complete-family merges; empty means no request.
-$type parametricRequests store<Loci::FVMAdapt::ParametricRecord> ;
+$type parametricRequests store<RefinementBytes> ;
 /// Maximum refinement depth; default ten, at most thirty.
 $type parametricMaxDepth param<int> ;
 /// Maximum retained tree nodes per original cell; default one million.
@@ -71,7 +76,7 @@ $type parametricQualityReport param<Loci::FVMAdapt::MeshQualityReport> ;
 /// Per-original-cell rejection reason; empty on cells without a local failure.
 $type parametricError store<std::string> ;
 /// Accepted history after grading, or the preceding history if any rank rejects.
-$type balancedParametricHistory store<Loci::FVMAdapt::ParametricRecord> ;
+$type balancedParametricHistory store<RefinementBytes> ;
 /// Single donor leaf index for refinement/unchanged cells; -1 for a merge. Entries are in output leaf order.
 /// Indices refer to the selected donor history; the input history is used by default.
 $type parametricParentLeaf store<std::vector<int> > ;

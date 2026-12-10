@@ -17,12 +17,6 @@ $type parametricRegion blackbox<Loci::FVMAdapt::XMLRegionP> ;
 $type parametricSources blackbox<std::vector<Loci::FVMAdapt::SpacingSource> > ;
 /// Control or geometric-input failure, checked before applying cell requests.
 $type parametricInputError blackbox<std::string> ;
-/// Supplied canonical cubic controls on original edges; empty means unspecified.
-$type parametricInputEdgeControls store<Loci::FineNodes> ;
-/// Invalid supplied controls on this original edge.
-$type parametricInputEdgeError store<std::string> ;
-/// Every supplied endpoint pair identifies an original edge.
-$type parametricGeometryPairsValid param<bool> ;
 /// Source geometry agreed from accepted cell histories, including on restart.
 $type parametricSourceEdgeGeometry store<Loci::FVMAdapt::EdgeGeometryData> ;
 
