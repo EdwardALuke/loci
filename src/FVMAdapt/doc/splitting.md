@@ -8,9 +8,9 @@ The figures use idealized reference shapes to expose topology. They do not
 imply that physical mesh cells are regular or orthogonal. Local directions need
 not align with physical axes.
 
-The isotropic construction illustrated below is the `corner` split family:
-one child surrounds each original vertex. The `native` patterns described
-later use different children, even when they also split isotropically.
+The isotropic construction illustrated below creates one child around each
+original vertex. This is the `corner` split family. Standard cells also support
+the other patterns described later.
 
 ## Isotropic Face Splitting
 
@@ -164,15 +164,13 @@ shapes.
 | n | `2*n + 2` | `4*n` | `2*n` | General-cell child |
 
 All child faces are quadrilateral. Only the three-edge case has hexahedral
-connectivity: eight nodes and six quadrilateral faces. That topological
-description does not imply right angles. The
+connectivity: eight nodes and six quadrilateral faces. The
 [geometry description](@ref fvmadapt_reference_geometry) gives the requirements
 on the source cell.
 
-## Native Split Patterns
+## Splits for Standard Cells
 
-Standard elements also support cuts that preserve their shape or use a different
-set of children. These need not produce the same mesh as the construction above.
+The `native` family provides these splits for standard cells:
 
 | Parent | Available cuts and children |
 | --- | --- |
@@ -184,6 +182,25 @@ set of children. These need not produce the same mesh as the construction above.
 Triangle cuts include edge bisection and division into four triangles. These
 also supply the prism's base subdivision. Directional cuts can be away from
 the midpoint where supported.
+
+A hex cut in one local direction produces two hexes:
+
+<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_4_xi.svg"
+     alt="Hex split in one local direction into two hexes"
+     width="300">
+
+Cutting in two local directions produces four hexes:
+
+<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_6_xi_eta.svg"
+     alt="Hex split in two local directions into four hexes"
+     width="300">
+
+An axial prism split inserts a triangular face between its two ends, producing
+two prisms:
+
+<img src="figures/volume_cells/prism/anisotropic/prism_split_code_1_axial.svg"
+     alt="Triangular prism split along its axis into two prisms"
+     width="300">
 
 Neighbors using different patterns match their face pieces in the original
 face's local coordinates. Both sides use the resulting points and the same
@@ -221,12 +238,10 @@ The `native` family uses `corner` splitting when a source face requires triangul
 patches. This case requires full 3D refinement and straight edges.
 
 A minimum size can limit tagged and geometric refinement. Without automatic
-direction selection, a leaf is not split when half its shortest edge is below
-this size. Automatic hex/prism splitting checks each candidate direction
-separately, allowing longer directions to split. Edge lengths use endpoint
-distances, ignoring the protected extrusion direction. Explicit cuts and balancing
-may refine further.
+direction selection, a split stops when half the shortest edge is below this
+size. Automatic hex/prism splitting checks each direction separately. Edge
+lengths use endpoint distances and exclude the protected extrusion direction.
+Explicit cuts and balancing may refine further.
 
 Accepted split points remain in the [history](@ref fvmadapt_plans_and_balancing)
-for reuse after coarsening. A valid reference split does not by itself guarantee
-good [physical cell geometry](@ref fvmadapt_reference_geometry).
+for reuse after coarsening.

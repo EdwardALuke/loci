@@ -14,7 +14,7 @@ geometry:
 | --- | --- |
 | Triangle, tet | Linear |
 | Quad | Bilinear; the corners need not be coplanar |
-| Polygon with more than four vertices | Rational surface over a regular reference polygon |
+| Polygon with more than four vertices | Surface through the corners and straight boundary edges |
 | Hex | Trilinear |
 | Triangular prism | Linear over the triangle and along its axis |
 | Pyramid | Bilinear base joined to the apex |
@@ -82,7 +82,6 @@ positions inside the cell while matching its boundary surfaces. Both cells
 sharing a face use the same surface.
 
 Straight edges reduce these constructions to the ordinary corner maps.
-A curved pyramid's apex has a defined position but no single derivative.
 
 ## Keeping Geometry through Refinement
 
@@ -93,10 +92,10 @@ the original reference shape:
 point in child -> corresponding point in original shape -> physical position
 ```
 
-Further refinement and coarsening keep this relationship, including for children
-that have no standard element shape. Refitting a surface or volume through a
-child's corners or edges would generally change its interior. Piecewise faces
-retain their original patches as well.
+Further refinement and coarsening use the same original geometry, including for
+children that have no standard element shape. Rebuilding a child's geometry from
+only its corners could change its shape. Faces made of several patches retain
+those patches.
 
 General cells retain their shared face maps. In straight 2D refinement, each
 accepted triangle or quad has its own corner map.
@@ -118,10 +117,9 @@ point must lie on it.
 | Integrated | Area or volume centroid, located on the face or inside the cell |
 
 For a general cell, the reference center is its retained interior point.
-The weighted method uses mapped edge midpoints, endpoint chord lengths and
-corner-polygon area vectors; these approximate curved lengths and areas.
-Projection places a computed face center on the retained surface without
-reshaping it. Available methods depend on the cell and split; see
+The weighted method estimates edge lengths and face areas from the endpoints
+and face corners. A computed face center is placed on the saved surface without
+changing its shape. Available methods depend on the cell and split; see
 [splitting cells](@ref fvmadapt_geometric_splitting).
 
 ## General Cells
@@ -142,8 +140,8 @@ approximate the retained geometry. Children dividing a fixed mapped parent
 reproduce its volume within integration accuracy, but coarse and fine polygonal
 output meshes can have different volumes.
 
-Cubic source cells must pass a bounded check for local folding when created or
-read. An unresolved check rejects adaptation.
+FVMAdapt checks cubic source cells for folding when they are created or read.
+Adaptation is rejected if this check cannot establish valid geometry.
 
 Map validity and output quality are separate requirements. The output cells
 need positive volumes and acceptable face angles and skewness. A center method

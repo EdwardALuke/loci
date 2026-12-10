@@ -21,7 +21,7 @@ later reuse.
 
 ## The Sibling-Family Test
 
-Suppose a split tree object `P` has direct children `C0`, `C1`, and so on.
+Suppose a parent cell `P` has direct children `C0`, `C1`, and so on.
 For tag-based adaptation, FVMAdapt can collapse that split only when all of
 the following are true:
 
@@ -48,9 +48,9 @@ and 0.1 can be replaced by their parent, child 0. On a later adaptation cycle,
 children 0 through 7 can be replaced by the root if they all request coarsening
 and the balancing checks pass.
 
-One tag-based derefinement pass can collapse many families in different branches, but it
-collapses at most one level along a particular lineage. Successive
-adaptation cycles can therefore walk back through several refinement levels.
+One tag-based derefinement pass can collapse many families in different branches,
+but at most one level along each branch. Successive adaptation cycles can
+therefore walk back through several refinement levels.
 The original mesh cell is the root of the history and is the coarsest state to
 which that history can return.
 

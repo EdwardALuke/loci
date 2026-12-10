@@ -6,8 +6,7 @@ through cell tags, fine-cell tags, geometric source parameters, or XML regions.
 An upstream application may derive tags from solution data, but FVMAdapt starts
 from supplied refinement inputs.
 
-This page follows the refinement path. FVMAdapt also supports
-[derefinement](@ref fvmadapt_derefinement), which replaces an
+FVMAdapt also supports [derefinement](@ref fvmadapt_derefinement), which replaces an
 eligible family of fine cells with its parent in the refinement tree.
 
 The module has two cooperating layers:
@@ -27,19 +26,21 @@ cubic edges; the output consists of nodes and polygon faces.
 FVMAdapt determines the adapted topology before constructing the final
 mesh. This final mesh is referred to as the **fine mesh**. The refinement workflow is:
 
-1. **Describe the original geometry.** A geometry map converts local
-   coordinates into physical positions. A unit cube, for example, can
-   describe a distorted hex.
-2. **Apply the requested splits or merges.** Split cells in local coordinates
-   or restore a parent in place of its complete family of leaf children.
-3. **Match neighbors and balance levels.** Combine shared face and edge
-   divisions, adding cell splits where the grading rules require them.
-4. **Construct the output mesh.** Number its nodes, faces and cells, and use
+1. **Select refinement or coarsening.** Tags request refinement or coarsening.
+   Geometric inputs select refinement.
+2. **Update the cell histories.** Split cells in local coordinates or restore
+   a parent in place of its complete family of leaf children.
+3. **Combine shared divisions.** Map neighboring cells' face and edge divisions
+   into a common orientation and combine them.
+4. **Balance refinement levels.** Add required splits or undo coarsening.
+   Repeat steps 3 and 4 until no cell changes.
+5. **Construct the output mesh.** Number its nodes, faces and cells, and use
    the saved geometry to place the points. Keep the accepted history for
    subsequent adaptations.
 
-Physical geometry is also evaluated when choosing centers and checking splits.
-The final construction stage assembles the output mesh from the accepted result.
+A geometry map converts local coordinates into physical positions. A unit cube,
+for example, can describe a distorted hex. Physical geometry is also evaluated
+when choosing centers and checking splits.
 
 
 ## Why General Polyhedral Cells Matter

@@ -37,12 +37,13 @@ Changing the starting corner shifts the local numbers around the face.
 Changing the direction reverses their order. Neither change moves or rotates
 the physical face.
 
-For example, these orders describe the same four vertices:
+In the figure, both views describe the same physical face. Letters identify
+the vertices; numbers give their local positions. The shared order is
+`A B C D`, while the cell uses `C B A D`.
 
-```text
-shared face:       A B C D
-one cell's view:   C B A D
-```
+<img src="figures/numbering/face_orientation.svg"
+     alt="The same face with shared order A B C D and reversed cell-local order C B A D"
+     width="560">
 
 To *orient* a face subdivision means to translate it from one of these local views
 into another. This is necessary on a shared face because, for example, a split
@@ -55,8 +56,8 @@ same points and pieces of the face.
 ## Constructing the Output Mesh
 
 A new point belongs to the smallest original entity containing it: vertex,
-edge, face or cell interior. Shared reference coordinates or accepted point
-ordinals identify it within that entity. Both neighbors therefore name the
+edge, face or cell interior. Shared reference coordinates or saved local point
+numbers identify it within that entity. Both neighbors therefore name the
 same point, despite different local cell orientations.
 
 Output numbers identify points, faces and leaf cells in the current mesh.

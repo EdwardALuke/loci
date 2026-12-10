@@ -9,20 +9,19 @@ processor load balancing.
 
 Each original cell has a refinement history. It records the parent-and-child
 relationships, the accepted splits and their locations, and which descendants
-form the current mesh. The saved geometry places those descendants in physical
-space. The history describes the complete refinement below the original cell,
-not merely the changes requested in the latest cycle.
+form the current mesh. The history describes the complete refinement below the
+original cell, not merely the changes requested in the latest cycle.
 
-A plan is a stored description from which a subdivision can be reconstructed;
-it need not contain the complete output mesh.
+A saved plan records these histories and their geometry. Together with the
+original mesh, it can reconstruct the fine mesh without storing every output
+node, face and cell.
 
 Cell histories describe volume subdivision. Face and edge divisions describe
 the shared boundaries on which independently reconstructed cells must agree.
 An original face or edge provides the common reference even when neighboring
 cells describe it with different local numbering or orientation.
 
-Faces and edges created inside a split cell are consequences of the cell's
-subdivision. They do not each receive another independently stored mesh-wide plan.
+Splitting a cell also determines the new faces and edges inside it.
 
 ## A Cell History
 
@@ -44,9 +43,9 @@ root children. These are the cells used to construct the current mesh.
 The labels describe positions in the tree, not output mesh numbers.
 
 Coarsening children 0.0 and 0.1 makes their parent, child 0, a leaf again.
-Their accepted construction remains saved. Repeating the same split reuses
+Their split remains saved. Repeating the same split reuses
 its points rather than choosing new centers. Loading saved history likewise
-restores accepted choices.
+restores these choices.
 
 ## History and Mesh Correspondence {#fvmadapt_mesh_correspondence}
 
@@ -60,16 +59,16 @@ Face correspondence also records orientation and area fractions.
 
 ## Deriving Shared Face and Edge Divisions
 
-Each cell's subdivision determines how its boundary faces appear from that
-cell's local view. For an interior face, there is one contribution from each
-adjacent cell. The contributions are first mapped into the shared face's
-orientation, then combined:
+A cell's subdivision divides its boundary faces. Both cells sharing a face
+use the combined divisions. For compatible directional cuts of a quadrilateral
+face, first express both sides in the same orientation:
 
-```text
-left cell  --extract and orient-┐
-                                ├──> one shared-face subdivision
-right cell --extract and orient-┘
-```
+| First cell | Second cell | Shared result |
+| --- | --- | --- |
+| No cut | Cut A | Cut A |
+| Cut A | Same cut A, at the same location | Cut A |
+| Cut A | Cut B in the other local direction | Both cuts |
+| Coarse division | Same division with a deeper split | Coarse and deeper divisions |
 
 Edges shared by several faces also need one consistent set of divisions.
 Both sides must use the same accepted split points. Incompatible choices are
@@ -82,10 +81,9 @@ being split. Grading rules determine when further cell refinement is needed.
 
 ## What Balancing Enforces
 
-Refinement grading limits the difference in cell split depth across shared
-faces, edges or vertices. The default allows a difference of one level across
-vertices. Depth counts cell splits, not physical size ratios or separate
-directional depths.
+By default, cells meeting at a vertex may differ by at most one split level.
+Balancing can instead consider only shared faces or edges. Depth counts cell
+splits, not physical size ratios or separate directional depths.
 
 Optional policies also refine a cell when more than half its faces are divided,
 or when two divided faces share no vertex. The planar path counts edges.
@@ -105,7 +103,7 @@ combine shared face and edge requirements
         ↓
 check neighbor depths and enabled balancing policies
         ↓
-add required cell splits or restore a refused coarsening
+add required splits or undo a coarsening
         ↓
 has any cell changed?
         ├── yes: repeat the shared-boundary and grading checks
@@ -114,8 +112,8 @@ has any cell changed?
 
 A split in cell A can require its neighbor B to split. That split can then
 affect B's other neighbor C, which is why more than one pass may be needed.
-The kernel reconstructs and edits individual cell histories; the Loci rules
-combine shared-boundary requirements and coordinate the mesh-wide iteration.
+The C++ library updates individual cell histories. Loci rules combine neighboring
+requirements and repeat the checks across the mesh.
 A rejected candidate leaves the accepted histories intact.
 
 A balanced result provides compatible shared boundaries and the requested

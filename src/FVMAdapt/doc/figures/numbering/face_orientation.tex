@@ -1,0 +1,43 @@
+\documentclass[tikz,border=3mm]{standalone}
+\usetikzlibrary{arrows.meta,calc}
+
+\definecolor{fvmadaptedge}{HTML}{8A7E7E}
+\definecolor{externalface}{HTML}{8FB9E8}
+\definecolor{faceblue}{HTML}{2F6F9F}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm,line cap=round,line join=round,
+  direction/.style={draw=faceblue,line width=0.8pt,-{Latex[length=2mm]}}]
+  % Both panels keep the physical vertices in the same positions.
+  \foreach \shift in {0,5.3} {
+    \begin{scope}[xshift=\shift cm]
+      \coordinate (A) at (0,0);
+      \coordinate (B) at (2.4,0);
+      \coordinate (C) at (2.4,2.4);
+      \coordinate (D) at (0,2.4);
+      \fill[externalface,opacity=0.23] (A) -- (B) -- (C) -- (D) -- cycle;
+      \draw[fvmadaptedge,line width=1.2pt] (A) -- (B) -- (C) -- (D) -- cycle;
+      \foreach \vertex in {A,B,C,D}
+        \fill[fvmadaptedge] (\vertex) circle[radius=1.8pt];
+
+      \ifdim\shift pt=0pt
+        \node at (1.2,3.1) {Shared face};
+        \node[below left=4pt] at (A) {A (0)};
+        \node[below right=4pt] at (B) {B (1)};
+        \node[above right=4pt] at (C) {C (2)};
+        \node[above left=4pt] at (D) {D (3)};
+        \foreach \first/\last in {A/B,B/C,C/D,D/A}
+          \draw[direction] ($(\first)!0.35!(\last)$) -- ($(\first)!0.65!(\last)$);
+      \else
+        \node at (1.2,3.1) {Cell's view};
+        \node[below left=4pt] at (A) {A (2)};
+        \node[below right=4pt] at (B) {B (1)};
+        \node[above right=4pt] at (C) {C (0)};
+        \node[above left=4pt] at (D) {D (3)};
+        \foreach \first/\last in {C/B,B/A,A/D,D/C}
+          \draw[direction] ($(\first)!0.35!(\last)$) -- ($(\first)!0.65!(\last)$);
+      \fi
+    \end{scope}
+  }
+\end{tikzpicture}
+\end{document}
