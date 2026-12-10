@@ -1630,7 +1630,7 @@ the rule is parametric.  That means that the argument used in the
 parametric variable is just a placeholder for substitution when
 generating the final schedule.  This can sometimes cause unexpected
 behavior.  For example, consider the case that we have a parametric
-rule for computing {\tt cellIntegrate(X)} as describe above but we
+rule for computing {\tt cellIntegrate(X)} as described above but we
 want to only change how integrations are computed for a specific
 variable, say pressure.  One might be tempted to use a priority
 override rule such as:
@@ -1656,7 +1656,7 @@ $rule pointwise(geometric::cellIntegrate(pressure)<-(il,ir)->pressure),
 }
 \end{verbatim}
 Now with the specialized modifier, Loci treats this like an explicit
-rule so no substitution of the parametirc variable argument will be
+rule so no substitution of the parametric variable argument will be
 performed.  Thus this will override the specific instantiation of {\tt
   cellIntegrate(pressure)} rather than the generic override for any
 given argument.
