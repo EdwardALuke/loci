@@ -561,8 +561,7 @@ namespace FVMAdapt {
       }
 
       /// Describe active interior faces using their retained maps and logical face paths.
-      std::vector<FacePatch> patches() {
-        const auto selected=prepareFaces() ;
+      std::vector<FacePatch> patches(const std::vector<unsigned> &selected) const {
         const auto names=surfaceNames() ;
         std::vector<FacePatch> result ; result.reserve(selected.size()) ;
         for(auto id:selected) {
@@ -594,21 +593,55 @@ namespace FVMAdapt {
       }
 
       /// Build interior polygons with all required shared edge nodes.
-      std::vector<ParametricOutputFace> output(const std::vector<ParametricNodeKey> &required) {
-        const auto selected=prepareFaces() ;
+      CompactHexOutput output(const std::vector<unsigned> &selected,const std::vector<ParametricNodeKey> &required) {
         const std::set<ParametricNodeKey> needed(required.begin(),required.end()) ;
         for(unsigned e=0;e<edges.size();++e) if(edges[e].middle!=absent && needed.count(keys[edges[e].middle])) { edges[e].active=true ; splitParents(e) ; }
-        std::vector<ParametricOutputFace> result ; result.reserve(selected.size()) ;
+        std::vector<std::vector<int>> result ; result.reserve(selected.size()) ;
         for(auto id:selected) {
-          const auto &f=faces[id] ; ParametricOutputFace face{{},f.covers[0].leaf,f.covers[1].leaf} ;
-          const auto append=[&](unsigned vertex) { face.vertices.push_back(keys[vertex]) ; } ;
+          const auto &f=faces[id] ;
+          std::vector<int> face ; face.reserve(6) ;
+          face.push_back(f.covers[0].leaf) ; face.push_back(f.covers[1].leaf) ;
+          const auto append=[&](unsigned vertex) { face.push_back(vertex) ; } ;
           for(unsigned e=0;e<4;++e) visitEdgeVertices(f.edges[e],f.vertices[e],append) ;
-          if(f.covers[0].reverse) std::reverse(face.vertices.begin(),face.vertices.end()) ;
+          if(f.covers[0].reverse) std::reverse(face.begin()+2,face.end()) ;
           result.push_back(std::move(face)) ;
         }
-        return result ;
+        return detail::indexHexFaces(keys,std::move(result)) ;
       }
     } ;
+  }
+
+  /// Replace temporary vertex IDs with indices into a distinct, ordered node table.
+  CompactHexOutput detail::indexHexFaces(const std::vector<ParametricNodeKey> &keys,std::vector<std::vector<int>> faces) {
+    if(keys.size()>std::size_t(std::numeric_limits<int>::max()))
+      throw std::length_error("too many indexed output nodes") ;
+
+    std::vector<int> indices(keys.size(),-1) ; std::size_t count=0 ;
+    for(const auto &face:faces) for(std::size_t i=2;i<face.size();++i)
+      if(indices[face[i]]<0) { indices[face[i]]=0 ; ++count ; }
+    std::vector<unsigned> used ; used.reserve(count) ;
+    for(unsigned i=0;i<keys.size();++i) if(indices[i]==0) used.push_back(i) ;
+    std::sort(used.begin(),used.end(),[&](unsigned a,unsigned b) { return keys[a]<keys[b] ; }) ;
+
+    CompactHexOutput result ; result.nodes.reserve(used.size()) ;
+    for(auto vertex:used) {
+      if(result.nodes.empty() || !(keys[vertex]==result.nodes.back())) result.nodes.push_back(keys[vertex]) ;
+      indices[vertex]=int(result.nodes.size()-1) ;
+    }
+    for(auto &face:faces) for(std::size_t i=2;i<face.size();++i) face[i]=indices[face[i]] ;
+    result.faces=std::move(faces) ;
+    return result ;
+  }
+
+  /// Expand indexed rows without changing polygon order or orientation.
+  std::vector<ParametricOutputFace> detail::hexOutputFaces(CompactHexOutput output) {
+    std::vector<ParametricOutputFace> result ; result.reserve(output.faces.size()) ;
+    for(const auto &row:output.faces) {
+      ParametricOutputFace face{{},row[0],row[1]} ; face.vertices.reserve(row.size()-2) ;
+      for(std::size_t i=2;i<row.size();++i) face.vertices.push_back(output.nodes[row[i]]) ;
+      result.push_back(std::move(face)) ;
+    }
+    return result ;
   }
 
   /// Merge face requirements and apply cell refinement or coarsening requests.
@@ -798,6 +831,25 @@ namespace FVMAdapt {
     return nodes ;
   }
 
+  /// Share one interior connectivity construction across mesh and optional history output.
+  CompactHexOutput CompactHexCell::cellOutput(const std::vector<ParametricNodeKey> &required,
+      std::vector<Point> *positions,bool recordPatches) const {
+    if(positions) positions->clear() ;
+    if(plan.leaf(0)) return {} ;
+    HexBoundary view(*this,required) ;
+    const auto selected=view.prepareFaces() ;
+    auto result=view.output(selected,required) ;
+    if(positions) for(const auto &key:result.nodes)
+      if(key.reference.kind==EntityKind::cell) positions->push_back(view.position(key.local)) ;
+
+    if(recordPatches) try {
+      result.patches=view.patches(selected) ;
+    } catch(const std::exception &error) {
+      result.patchError=error.what() ;
+    }
+    return result ;
+  }
+
   /// Evaluate the physical positions of requested cell-owned nodes.
   std::vector<Point> CompactHexCell::cellPositions(const std::vector<ParametricNodeKey> &keys) const {
     if(keys.empty()) return {} ;
@@ -811,13 +863,13 @@ namespace FVMAdapt {
 
   /// Construct the active interior faces of one original hex.
   std::vector<ParametricOutputFace> CompactHexCell::cellFaces(const std::vector<ParametricNodeKey> &required) const {
-    if(plan.leaf(0)) return {} ;
-    return HexBoundary(*this,required).output(required) ;
+    return detail::hexOutputFaces(cellOutput(required)) ;
   }
 
   std::vector<FacePatch> CompactHexCell::cellPatches() const {
     if(plan.leaf(0)) return {} ;
-    return HexBoundary(*this).patches() ;
+    HexBoundary view(*this) ;
+    return view.patches(view.prepareFaces()) ;
   }
 }
 }

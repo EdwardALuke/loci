@@ -23,41 +23,56 @@ $type parametricFacePatchError store<std::string> ;
 
 /// Accepted internal face patches in fine_faces_cell order.
 $rule pointwise(fine_face_patches_cell,parametricCellPatchError<-parametricTopology,balancedParametricCell,
-parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces),
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,parametricOutputPatches,parametricOutputPatchError),
 conditional(parametricAccepted),constraint(faceHistoryEnabled,geom_cells) {
   $fine_face_patches_cell.clear() ;
   $parametricCellPatchError.clear() ;
   try {
-    $fine_face_patches_cell=$parametricIndexedOutput ?
-      $balancedParametricCell.nativePatches($parametricTopology,$parametricOutputPoints,$parametricOutputFaces):
-      $balancedParametricCell.cellPatches($parametricTopology) ;
+    if($parametricIndexedOutput && !$balancedParametricCell.nativeOutput()) {
+      $fine_face_patches_cell=$parametricOutputPatches ;
+      $parametricCellPatchError=$parametricOutputPatchError ;
+    } else {
+      $fine_face_patches_cell=$parametricIndexedOutput ?
+        $balancedParametricCell.nativePatches($parametricTopology,$parametricOutputPoints,$parametricOutputFaces):
+        $balancedParametricCell.cellPatches($parametricTopology) ;
+    }
   } catch(const std::exception& error) { $parametricCellPatchError=error.what() ; }
 }
 
 /// Accepted shared face patches in fine_faces order.
 $rule pointwise(fine_face_patches,parametricFacePatchError<-fileNumber(face2node),(cl,cr)->(parametricTopology,balancedParametricCell),
-parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces),
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,parametricOutputPatches,parametricOutputPatchError),
 conditional(parametricAccepted),constraint(faceHistoryEnabled,interior_faces) {
   $fine_face_patches.clear() ;
   $parametricFacePatchError.clear() ;
   try {
     const Loci::FVMAdapt::EntityId face=$fileNumber(face2node) ;
-    $fine_face_patches=$parametricIndexedOutput ?
-      $cl->$balancedParametricCell.nativePatches($cl->$parametricTopology,$parametricOutputPoints,$parametricOutputFaces,&face):
-      $cl->$balancedParametricCell.facePatches(face,$cl->$parametricTopology,&$cr->$balancedParametricCell,&$cr->$parametricTopology) ;
+    if($parametricIndexedOutput && !$cl->$balancedParametricCell.nativeOutput()) {
+      $fine_face_patches=$parametricOutputPatches ;
+      $parametricFacePatchError=$parametricOutputPatchError ;
+    } else {
+      $fine_face_patches=$parametricIndexedOutput ?
+        $cl->$balancedParametricCell.nativePatches($cl->$parametricTopology,$parametricOutputPoints,$parametricOutputFaces,&face):
+        $cl->$balancedParametricCell.facePatches(face,$cl->$parametricTopology,&$cr->$balancedParametricCell,&$cr->$parametricTopology) ;
+    }
   } catch(const std::exception& error) { $parametricFacePatchError=error.what() ; }
 }
 
 /// Accepted boundary patches in fine_faces order.
 $rule pointwise(fine_face_patches,parametricFacePatchError<-fileNumber(face2node),cl->(parametricTopology,balancedParametricCell),
-parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces),
+parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,parametricOutputPatches,parametricOutputPatchError),
 conditional(parametricAccepted),constraint(faceHistoryEnabled,boundary_faces) {
   $fine_face_patches.clear() ;
   $parametricFacePatchError.clear() ;
   try {
     const Loci::FVMAdapt::EntityId face=$fileNumber(face2node) ;
-    $fine_face_patches=$parametricIndexedOutput ?
-      $cl->$balancedParametricCell.nativePatches($cl->$parametricTopology,$parametricOutputPoints,$parametricOutputFaces,&face):
-      $cl->$balancedParametricCell.facePatches(face,$cl->$parametricTopology) ;
+    if($parametricIndexedOutput && !$cl->$balancedParametricCell.nativeOutput()) {
+      $fine_face_patches=$parametricOutputPatches ;
+      $parametricFacePatchError=$parametricOutputPatchError ;
+    } else {
+      $fine_face_patches=$parametricIndexedOutput ?
+        $cl->$balancedParametricCell.nativePatches($cl->$parametricTopology,$parametricOutputPoints,$parametricOutputFaces,&face):
+        $cl->$balancedParametricCell.facePatches(face,$cl->$parametricTopology) ;
+    }
   } catch(const std::exception& error) { $parametricFacePatchError=error.what() ; }
 }

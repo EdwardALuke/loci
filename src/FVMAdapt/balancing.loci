@@ -7,6 +7,7 @@
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include <FVMAdapt/parametric/hex_plan.h>
 #include <algorithm>
+#include <iostream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -418,16 +419,19 @@ $rule pointwise(balancedParametricCell,balancedParametricHistory,parametricError
   }
 }
 
-/// At successful convergence every cell is unchanged, so the current divisions describe the candidate.
-$rule pointwise(candidateParametricEdgeTrace <- parametricEdgeTrace{parametricBalance},
+/// Retain the candidate's edge nodes after balancing has finished with its intervals.
+$rule pointwise(candidateParametricEdgeNodeKeys <- parametricEdgeTrace{parametricBalance},fileNumber(edge2node),
   parametricAnyFailure{parametricBalance},finishParametricBalancing{parametricBalance}),
   conditional(finishParametricBalancing{parametricBalance}), constraint(edge2node->pos) {
-  if($parametricAnyFailure{parametricBalance}) $candidateParametricEdgeTrace.clear() ;
-  else $candidateParametricEdgeTrace=$parametricEdgeTrace{parametricBalance} ;
-}
-
-$rule pointwise(balancedParametricEdgeTrace <- candidateParametricEdgeTrace),conditional(parametricAccepted) {
-  $balancedParametricEdgeTrace=$candidateParametricEdgeTrace ;
+  $candidateParametricEdgeNodeKeys.clear() ;
+  if($parametricAnyFailure{parametricBalance}) return ;
+  try {
+    $candidateParametricEdgeNodeKeys=P::encodeParametricNodeKeys(
+      P::parametricEdgeNodes($fileNumber(edge2node),$parametricEdgeTrace{parametricBalance})) ;
+  } catch(const std::exception &error) {
+    std::cerr<<"Invalid adapted edge nodes at entity "<<_e_<<": "<<error.what()<<std::endl ;
+    Loci::Abort() ;
+  }
 }
 
 $rule pointwise(candidateParametricFaceDivisions <- parametricFaceDivisions{parametricBalance},

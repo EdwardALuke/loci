@@ -5,6 +5,7 @@
 #include <FVMAdapt/corner_refinement.h>
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/hex_plan.h>
+#include <string>
 
 namespace Loci {
 namespace FVMAdapt {
@@ -12,6 +13,23 @@ namespace FVMAdapt {
   struct CellRefinementOptions ;
   struct NativeFaceData ;
   class ParametricCell ;
+
+  /// Distinct node keys and face rows [left leaf, right leaf, node indices...].
+  struct CompactHexOutput {
+    std::vector<ParametricNodeKey> nodes ;
+    std::vector<std::vector<int>> faces ;
+    std::vector<FacePatch> patches ;
+    /// Optional patch failures are returned for the caller's history validation.
+    std::string patchError ;
+  } ;
+
+  namespace detail {
+    /// Index used temporary vertices in canonical key order.
+    CompactHexOutput indexHexFaces(const std::vector<ParametricNodeKey> &keys,std::vector<std::vector<int>> faces) ;
+
+    /// Expand indexed rows for callers that require per-face node keys.
+    std::vector<ParametricOutputFace> hexOutputFaces(CompactHexOutput output) ;
+  }
 
   /// Hex source, compact cell plan and accepted corner-face choices.
   /// Working geometry is constructed locally and never retained here.
@@ -88,6 +106,14 @@ namespace FVMAdapt {
     } ;
 
     std::vector<FaceLeaf> faceLeaves(EntityId face) const ;
+
+    /// Build interior output once. Positions follow the cell-owned nodes in the node table.
+    CompactHexOutput cellOutput(const std::vector<ParametricNodeKey> &required,
+        std::vector<Point> *positions = nullptr,bool recordPatches = false) const ;
+
+    /// Build shared output once. Positions follow the face-owned nodes in the node table.
+    CompactHexOutput faceOutput(EntityId face,const std::vector<ParametricNodeKey> &required,
+        const CompactHexCell *right = nullptr,std::vector<Point> *positions = nullptr,bool recordPatches = false) const ;
 
     /// Cell-interior nodes, optionally with positions in the same order, from accepted connectivity.
     std::vector<ParametricNodeKey> cellNodes(std::vector<Point> *positions = nullptr) const ;

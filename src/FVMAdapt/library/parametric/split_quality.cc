@@ -20,6 +20,7 @@
 //#############################################################################
 
 #include <FVMAdapt/parametric/split_quality.h>
+#include <FVMAdapt/parametric/hex_plan.h>
 #include "geometry_integration.h"
 
 #include <algorithm>
@@ -63,7 +64,13 @@ namespace FVMAdapt {
     ChildQuality assess(const GeometryMap &map, const SplitQualityOptions &options, SplitQuality &report,
                         bool parent, std::size_t child) {
       ChildQuality result ;
-      result.quality = geometryQuality(map,options.quality) ;
+      const auto *hex = dynamic_cast<const HexCellMap *>(&map) ;
+      const bool affine = hex && hex->affine() ;
+      // An affine hex has constant derivative metrics. Explicit samples retain their requested locations.
+      if(affine && options.quality.samples.empty()) {
+        auto samples = options.quality ; samples.samples.push_back({{.5,.5,.5}}) ;
+        result.quality = geometryQuality(map,samples) ;
+      } else result.quality = geometryQuality(map,options.quality) ;
       if(result.quality.status != GeometryQualityStatus::sampled) {
         if(!result.quality.invalidEvaluation) result.validity = geometryValidity(map) ;
         if(result.validity != GeometryValidity::valid) {
@@ -74,7 +81,7 @@ namespace FVMAdapt {
       }
       try {
         // Keep the map's piece boundaries and exact integration directions available.
-        result.measure = geometryMeasure(map,options.measure) ;
+        result.measure = affine ? detail::measureAffineHex(map) : geometryMeasure(map,options.measure) ;
         if(!result.measure.converged)
           problem(report,GeometryQualityStatus::unresolved,parent,child,"integration did not converge within its bounds") ;
       } catch(const std::bad_alloc &) { throw ; }

@@ -51,6 +51,9 @@ namespace Loci { namespace FVMAdapt { namespace detail {
   /// Origin and physical scales for a whole-domain centroid error check.
   struct MeasureScale { Point origin ; long double radius=0,magnitude=0 ; } ;
 
+  /// Volume and centroid from one evaluation. The caller must prove an affine map of the unit cube.
+  GeometryMeasure measureAffineHex(const GeometryMap &geometry) ;
+
   /// Sum positive pieces under one error tolerance and evaluation budget.
   /// A null scale selects the first centroid and the measured domain size.
   /// Initial-estimate budget failure throws; unresolved continuation returns converged=false.

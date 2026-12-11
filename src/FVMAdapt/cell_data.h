@@ -29,6 +29,14 @@ namespace FVMAdapt {
     Loci::FineFaces nodes, faces ;
   } ;
 
+  /// Corner output from one construction, with positions in owned-node order.
+  struct CornerOutput {
+    IndexedFaces mesh ;
+    std::vector<Point> positions ;
+    std::vector<FacePatch> patches ;
+    std::string patchError ; ///< Patch failure leaves the mesh output available.
+  } ;
+
   /// Shared-face requests and native divisions from the same candidate cells.
   struct SharedFaceQueries {
     std::vector<FaceBalanceRequest> requests ;
@@ -218,6 +226,13 @@ namespace FVMAdapt {
 
     /// True for retained native subdivisions, without expanding other cell forms.
     bool nativeOutput() const ;
+
+    /// Compact corner interior output, including patches only when requested.
+    CornerOutput cornerCellOutput(const std::vector<ParametricNodeKey> &requiredNodes,bool recordPatches = false) const ;
+
+    /// Compact corner shared-face output in the same order as facePieces().
+    CornerOutput cornerFaceOutput(EntityId face,const std::vector<ParametricNodeKey> &requiredNodes,
+        const ParametricCellData *right = nullptr,bool recordPatches = false) const ;
 
     /// Native interior output, optionally with owned-node positions in node-record order.
     IndexedFaces indexedCellFaces(const std::vector<int> &topology,const std::vector<ParametricNodeKey> &requiredNodes,

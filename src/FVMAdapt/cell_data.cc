@@ -831,6 +831,30 @@ namespace FVMAdapt {
     return data_->cell()->native()!=nullptr ;
   }
 
+  /// Encode one compact corner construction for the output rules.
+  CornerOutput ParametricCellData::cornerCellOutput(const std::vector<ParametricNodeKey> &required,bool recordPatches) const {
+    if(!compactHex() || nativeHex()) throw std::invalid_argument("corner output requires a compact corner hex") ;
+    CornerOutput result ;
+    auto output=data_->hex()->cellOutput(required,&result.positions,recordPatches) ;
+    result.mesh={encodeParametricNodeKeys(output.nodes),std::move(output.faces)} ;
+    result.patches=std::move(output.patches) ;
+    result.patchError=std::move(output.patchError) ;
+    return result ;
+  }
+
+  /// Keep shared connectivity, owned positions and optional patches together.
+  CornerOutput ParametricCellData::cornerFaceOutput(EntityId face,const std::vector<ParametricNodeKey> &required,
+      const ParametricCellData *right,bool recordPatches) const {
+    if(!compactHex() || nativeHex() || (right && (!right->compactHex() || right->nativeHex())))
+      throw std::invalid_argument("corner output requires compact corner hexes") ;
+    CornerOutput result ;
+    auto output=data_->hex()->faceOutput(face,required,right ? right->data_->hex():nullptr,&result.positions,recordPatches) ;
+    result.mesh={encodeParametricNodeKeys(output.nodes),std::move(output.faces)} ;
+    result.patches=std::move(output.patches) ;
+    result.patchError=std::move(output.patchError) ;
+    return result ;
+  }
+
   /// Retain the native producer's indices through the Loci node-record encoding.
   IndexedFaces ParametricCellData::indexedCellFaces(const std::vector<int> &topology,
       const std::vector<ParametricNodeKey> &required,std::vector<Point> *positions) const {

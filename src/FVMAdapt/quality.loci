@@ -98,15 +98,14 @@ $type qualityFaceError store<Q::MeshQualityReport> ;
 $type qualityCells store<std::vector<Q::CellMeasure> > ;
 $type qualityCellReport store<Q::MeshQualityReport> ;
 
-$rule pointwise(qualityEdgeKeys,qualityEdgePositions <- candidateParametricEdgeTrace,parametricSourceEdgeGeometry,parametricBalanced,
-  fileNumber(edge2node),edge2node->(parametricGeometryPos,fileNumber(pos))),
+$rule pointwise(qualityEdgeKeys,qualityEdgePositions <- candidateParametricEdgeNodeKeys,parametricSourceEdgeGeometry,parametricBalanced,
+  edge2node->(parametricGeometryPos,fileNumber(pos))),
   constraint(parametricQualityEnabled,edge2node->pos) {
   $qualityEdgeKeys.clear() ;
   $qualityEdgePositions.clear() ;
   if(!$parametricBalanced) return ;
-  const auto keys=Q::parametricEdgeNodes($fileNumber(edge2node),$candidateParametricEdgeTrace) ;
-  $qualityEdgeKeys=Q::encodeParametricNodeKeys(keys) ;
-  $qualityEdgePositions.clear() ;
+  $qualityEdgeKeys=$candidateParametricEdgeNodeKeys ;
+  const auto keys=Q::decodeParametricNodeKeys($qualityEdgeKeys) ;
   const bool reverse=$edge2node[1]->$fileNumber(pos)<$edge2node[0]->$fileNumber(pos) ;
   const auto a=$edge2node[reverse?1:0]->$parametricGeometryPos,b=$edge2node[reverse?0:1]->$parametricGeometryPos ;
   for(const auto &key:keys) {

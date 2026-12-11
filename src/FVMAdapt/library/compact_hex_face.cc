@@ -301,8 +301,7 @@ namespace FVMAdapt {
       }
 
       /// Describe shared patches in the same order and orientation as output polygons.
-      std::vector<FacePatch> patches(bool neighbor) {
-        const auto selected=prepareFaces(neighbor) ;
+      std::vector<FacePatch> patches(const std::vector<unsigned> &selected) const {
         std::vector<FacePatch> result ; result.reserve(selected.size()) ;
         for(auto id:selected) {
           std::vector<unsigned> path ;
@@ -318,23 +317,23 @@ namespace FVMAdapt {
       }
 
       /// Build shared-face polygons with incident leaves and required edge nodes.
-      std::vector<ParametricOutputFace> output(bool neighbor,const std::vector<ParametricNodeKey> &required = {}) {
-        const auto selected = prepareFaces(neighbor) ;
+      CompactHexOutput output(const std::vector<unsigned> &selected,bool neighbor,const std::vector<ParametricNodeKey> &required) {
         const std::set<ParametricNodeKey> needed(required.begin(),required.end()) ;
         for(unsigned e = 0; e < edges.size(); ++e) if(edges[e].middle != absent && needed.count(keys[edges[e].middle])) {
           edges[e].active = true ; splitParents(e) ;
         }
-        std::vector<ParametricOutputFace> result ; result.reserve(selected.size()) ;
+        std::vector<std::vector<int>> result ; result.reserve(selected.size()) ;
         for(auto id : selected) {
-          auto &face = faces[id] ;
-          if(face.covers.front().right) std::reverse(face.covers.begin(),face.covers.end()) ;
-          ParametricOutputFace output{{},face.covers[0].leaf,neighbor ? face.covers[1].leaf:-1} ;
-          const auto append = [&](unsigned vertex) { output.vertices.push_back(keys[vertex]) ; } ;
+          const auto &face = faces[id] ;
+          const unsigned left=face.covers.front().right ? 1:0 ;
+          std::vector<int> output ; output.reserve(6) ;
+          output.push_back(face.covers[left].leaf) ; output.push_back(neighbor ? face.covers[1-left].leaf:-1) ;
+          const auto append = [&](unsigned vertex) { output.push_back(vertex) ; } ;
           for(unsigned e = 0; e < 4; ++e) visitEdgeVertices(face.edges[e],face.vertices[e],append) ;
-          if(face.covers[0].reverse) std::reverse(output.vertices.begin(),output.vertices.end()) ;
+          if(face.covers[left].reverse) std::reverse(output.begin()+2,output.end()) ;
           result.push_back(std::move(output)) ;
         }
-        return result ;
+        return detail::indexHexFaces(keys,std::move(result)) ;
       }
 
       /// Collect face-owned nodes needed by the reconciled output polygons.
@@ -369,6 +368,27 @@ namespace FVMAdapt {
     } ;
   }
 
+  /// Share reconciled face connectivity across mesh and optional history output.
+  CompactHexOutput CompactHexCell::faceOutput(EntityId face,const std::vector<ParametricNodeKey> &required,
+      const CompactHexCell *right,std::vector<Point> *positions,bool recordPatches) const {
+    if(positions) positions->clear() ;
+    FaceOutput view(face,*this,right,required) ;
+    const auto selected=view.prepareFaces(right!=nullptr) ;
+    auto result=view.output(selected,right!=nullptr,required) ;
+    if(positions) for(const auto &key:result.nodes) if(key.reference.kind==EntityKind::face) {
+      const auto vertex=view.localNodes.at(key.local) ;
+      const auto &location=view.locations[vertex] ;
+      positions->push_back(view.position(location.face,location.point,*view.source)) ;
+    }
+
+    if(recordPatches) try {
+      result.patches=view.patches(selected) ;
+    } catch(const std::exception &error) {
+      result.patchError=error.what() ;
+    }
+    return result ;
+  }
+
   /// Return shared-face output nodes, optionally with their physical positions.
   std::vector<ParametricNodeKey> CompactHexCell::faceNodes(EntityId face,const CompactHexCell *right,std::vector<Point> *positions) const {
     FaceOutput output(face,*this,right) ;
@@ -386,11 +406,12 @@ namespace FVMAdapt {
 
   /// Construct polygons shared by the incident hex cells.
   std::vector<ParametricOutputFace> CompactHexCell::facePieces(EntityId face,const std::vector<ParametricNodeKey> &required,const CompactHexCell *right) const {
-    return FaceOutput(face,*this,right,required).output(right != nullptr,required) ;
+    return detail::hexOutputFaces(faceOutput(face,required,right)) ;
   }
 
   std::vector<FacePatch> CompactHexCell::facePatches(EntityId face,const CompactHexCell *right) const {
-    return FaceOutput(face,*this,right).patches(right!=nullptr) ;
+    FaceOutput view(face,*this,right) ;
+    return view.patches(view.prepareFaces(right!=nullptr)) ;
   }
 }
 }

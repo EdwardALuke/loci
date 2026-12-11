@@ -45,12 +45,13 @@ namespace FVMAdapt {
     double measure = 0 ;
     Point centroid{{0,0,0}} ;
 
-    /// Successive rules agree within tolerance and coordinate roundoff; this is not an error bound or validity proof.
+    /// An analytic formula applies, or successive rules agree within tolerance and coordinate roundoff.
+    /// This is not an error bound or validity proof.
     bool converged = false ;
-    /// Highest completed rule order and cumulative map evaluations.
+    /// Highest completed rule order (zero for an analytic formula) and cumulative map evaluations.
     unsigned order = 0 ;
     std::size_t evaluations = 0 ;
-    /// Successive-rule or summed absolute estimates, not certified error bounds.
+    /// Successive-rule or summed absolute estimates, zero for an analytic formula; not certified error bounds.
     double estimatedMeasureError = std::numeric_limits<double>::infinity() ;
     double estimatedCentroidError = std::numeric_limits<double>::infinity() ;
   } ;

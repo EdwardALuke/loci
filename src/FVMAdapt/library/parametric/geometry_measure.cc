@@ -477,6 +477,24 @@ namespace FVMAdapt {
     return result ;
   }
 
+  /// Measure a proved affine map of the unit cube from its constant Jacobian.
+  GeometryMeasure detail::measureAffineHex(const GeometryMap &geometry) {
+    const auto value=mapSample(geometry,{{.5,.5,.5}},3) ;
+    for(double x:value.position) if(!std::isfinite(x))
+      throw detail::InvalidMeasureSample("geometry measure requires finite positions") ;
+    if(!std::isfinite(value.density) || !(value.density>0))
+      throw detail::InvalidMeasureSample("geometry measure requires positive nonsingular sampled Jacobians") ;
+
+    GeometryMeasure result ;
+    result.measure=checkedDouble(value.density) ;
+    if(result.measure==0) throw std::overflow_error("geometry measure underflows its result type") ;
+    result.centroid=value.position ;
+    result.converged=true ;
+    result.evaluations=1 ;
+    result.estimatedMeasureError=result.estimatedCentroidError=0 ;
+    return result ;
+  }
+
   /// Measure a retained map, separating surface seams before integration.
   GeometryMeasure geometryMeasure(const GeometryMap &geometry, MeasureOptions options) {
     if(!std::isfinite(options.relativeTolerance) || options.relativeTolerance<=0 ||

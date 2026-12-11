@@ -585,6 +585,7 @@ namespace FVMAdapt {
 
     // Check retained (including dormant) boundaries and the selected physical leaves.
     const std::array<Point,5> probes{{{{0,0,0}},{{1,0,0}},{{1,1,0}},{{0,1,0}},{{.5,.5,0}}}} ;
+    static const GeometryQualityOptions affineSamples{{{{.5,.5,.5}}},1} ;
     bool sourceProved=false ;
     for(HexPlan::Cell id = 0; id < cells.size(); ++id) {
       const HexCellMap map(*source,plan,id) ;
@@ -598,7 +599,7 @@ namespace FVMAdapt {
             "saved shared geometry disagrees with cell geometry") ;
       }
       if(plan.active(id) && plan.leaf(id)) {
-        const auto quality=geometryQuality(map) ;
+        const auto quality=map.affine() ? geometryQuality(map,affineSamples) : geometryQuality(map) ;
         require(!quality.invalidEvaluation,"invalid compact hex leaf evaluation") ;
         if(quality.status!=GeometryQualityStatus::sampled) {
           if(!sourceProved) sourceProved=geometryValidity(*source,limits.jacobian)==GeometryValidity::valid ;

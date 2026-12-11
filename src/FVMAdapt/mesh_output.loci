@@ -105,20 +105,22 @@ $type parametricEdgeNodeKeys store<Loci::FineFaces> ;
 $type parametricFaceNodeKeys store<Loci::FineFaces> ;
 $type parametricCellNodeKeys store<Loci::FineFaces> ;
 
-$rule pointwise(parametricEdgeNodeKeys <- balancedParametricEdgeTrace,fileNumber(edge2node)), conditional(parametricAccepted), constraint(edge2node->pos) {
-  try {
-    $parametricEdgeNodeKeys = encodeParametricNodeKeys(parametricEdgeNodes($fileNumber(edge2node),$balancedParametricEdgeTrace)) ;
-  } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
+$rule pointwise(parametricEdgeNodeKeys <- candidateParametricEdgeNodeKeys), conditional(parametricAccepted), constraint(edge2node->pos) {
+  $parametricEdgeNodeKeys=$candidateParametricEdgeNodeKeys ;
 }
 
-/// Native node collection and face output share the same accepted subdivision.
-$rule pointwise(parametricCellNodeKeys,inner_nodes_cell,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
-  balancedParametricCell,parametricTopology,fileNumber(geom_cells),(lower,upper,boundary_map)->parametricFaceNodeKeys,
+/// Node collection and indexed face output share one accepted subdivision.
+$rule pointwise(parametricCellNodeKeys,inner_nodes_cell,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+  parametricOutputPatches,parametricOutputPatchError <-
+  recordFaceHistory,balancedParametricCell,parametricTopology,fileNumber(geom_cells),(lower,upper,boundary_map)->parametricFaceNodeKeys,
   (lower,upper,boundary_map)->face2edge->parametricEdgeNodeKeys), conditional(parametricAccepted), constraint(geom_cells) {
   try {
-    $parametricIndexedOutput=$balancedParametricCell.nativeOutput() ;
+    const bool native=$balancedParametricCell.nativeOutput() ;
+    $parametricIndexedOutput=native || $balancedParametricCell.compactHex() ;
     $parametricOutputPoints.clear() ;
     $parametricOutputFaces.clear() ;
+    $parametricOutputPatches.clear() ;
+    $parametricOutputPatchError.clear() ;
 
     std::vector<Point> positions ;
     if($parametricIndexedOutput) {
@@ -136,7 +138,15 @@ $rule pointwise(parametricCellNodeKeys,inner_nodes_cell,parametricIndexedOutput,
       edges.erase(std::unique(edges.begin(),edges.end()),edges.end()) ;
       for(int edge:edges) appendNodeKeys($*parametricEdgeNodeKeys[edge],boundary) ;
 
-      auto output=$balancedParametricCell.indexedCellFaces($parametricTopology,boundary,&positions) ;
+      IndexedFaces output ;
+      if(native) output=$balancedParametricCell.indexedCellFaces($parametricTopology,boundary,&positions) ;
+      else {
+        auto corner=$balancedParametricCell.cornerCellOutput(boundary,$recordFaceHistory) ;
+        output=std::move(corner.mesh) ;
+        positions=std::move(corner.positions) ;
+        $parametricOutputPatches=std::move(corner.patches) ;
+        $parametricOutputPatchError=std::move(corner.patchError) ;
+      }
       $parametricOutputPoints=std::move(output.nodes) ;
       $parametricOutputFaces=std::move(output.faces) ;
       $parametricCellNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::cell,$fileNumber(geom_cells)) ;
@@ -149,22 +159,36 @@ $rule pointwise(parametricCellNodeKeys,inner_nodes_cell,parametricIndexedOutput,
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
-  fileNumber(face2node),(cl,cr)->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys,candidateParametricFaceDivisions),
+$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+  parametricOutputPatches,parametricOutputPatchError <-
+  recordFaceHistory,fileNumber(face2node),(cl,cr)->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys,candidateParametricFaceDivisions),
 conditional(parametricAccepted), constraint(interior_faces) {
   try {
     const auto &left=$cl->$parametricTopology, &right=$cr->$parametricTopology ;
-    $parametricIndexedOutput=$cl->$balancedParametricCell.nativeOutput() && $cr->$balancedParametricCell.nativeOutput() ;
+    const bool leftNative=$cl->$balancedParametricCell.nativeOutput(),rightNative=$cr->$balancedParametricCell.nativeOutput() ;
+    const bool native=leftNative && rightNative ;
+    const bool corner=!leftNative && !rightNative && $cl->$balancedParametricCell.compactHex() && $cr->$balancedParametricCell.compactHex() ;
+    $parametricIndexedOutput=native || corner ;
     $parametricOutputPoints.clear() ;
     $parametricOutputFaces.clear() ;
+    $parametricOutputPatches.clear() ;
+    $parametricOutputPatchError.clear() ;
 
     std::vector<Point> positions ;
     if($parametricIndexedOutput) {
       std::vector<ParametricNodeKey> edges ;
       for(int edge:$face2edge) appendNodeKeys($*parametricEdgeNodeKeys[edge],edges) ;
 
-      auto output=$cl->$balancedParametricCell.indexedFacePieces(
+      IndexedFaces output ;
+      if(native) output=$cl->$balancedParametricCell.indexedFacePieces(
         $fileNumber(face2node),left,edges,$candidateParametricFaceDivisions,$cr->$balancedParametricCell,right,&positions) ;
+      else {
+        auto shared=$cl->$balancedParametricCell.cornerFaceOutput($fileNumber(face2node),edges,&$cr->$balancedParametricCell,$recordFaceHistory) ;
+        output=std::move(shared.mesh) ;
+        positions=std::move(shared.positions) ;
+        $parametricOutputPatches=std::move(shared.patches) ;
+        $parametricOutputPatchError=std::move(shared.patchError) ;
+      }
       $parametricOutputPoints=std::move(output.nodes) ;
       $parametricOutputFaces=std::move(output.faces) ;
       $parametricFaceNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::face,$fileNumber(face2node)) ;
@@ -178,21 +202,33 @@ conditional(parametricAccepted), constraint(interior_faces) {
   } catch(const std::exception &error) { parametricOutputError(_e_,error) ; }
 }
 
-$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces <-
-  fileNumber(face2node),cl->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys),
+$rule pointwise(parametricFaceNodeKeys,inner_nodes_face,parametricIndexedOutput,parametricOutputPoints,parametricOutputFaces,
+  parametricOutputPatches,parametricOutputPatchError <-
+  recordFaceHistory,fileNumber(face2node),cl->(parametricTopology,balancedParametricCell),face2edge->parametricEdgeNodeKeys),
 conditional(parametricAccepted), constraint(boundary_faces) {
   try {
     const auto &left=$cl->$parametricTopology ;
-    $parametricIndexedOutput=$cl->$balancedParametricCell.nativeOutput() ;
+    const bool native=$cl->$balancedParametricCell.nativeOutput() ;
+    $parametricIndexedOutput=native || $cl->$balancedParametricCell.compactHex() ;
     $parametricOutputPoints.clear() ;
     $parametricOutputFaces.clear() ;
+    $parametricOutputPatches.clear() ;
+    $parametricOutputPatchError.clear() ;
 
     std::vector<Point> positions ;
     if($parametricIndexedOutput) {
       std::vector<ParametricNodeKey> edges ;
       for(int edge:$face2edge) appendNodeKeys($*parametricEdgeNodeKeys[edge],edges) ;
 
-      auto output=$cl->$balancedParametricCell.indexedFacePieces($fileNumber(face2node),left,edges,nullptr,nullptr,&positions) ;
+      IndexedFaces output ;
+      if(native) output=$cl->$balancedParametricCell.indexedFacePieces($fileNumber(face2node),left,edges,nullptr,nullptr,&positions) ;
+      else {
+        auto boundary=$cl->$balancedParametricCell.cornerFaceOutput($fileNumber(face2node),edges,nullptr,$recordFaceHistory) ;
+        output=std::move(boundary.mesh) ;
+        positions=std::move(boundary.positions) ;
+        $parametricOutputPatches=std::move(boundary.patches) ;
+        $parametricOutputPatchError=std::move(boundary.patchError) ;
+      }
       $parametricOutputPoints=std::move(output.nodes) ;
       $parametricOutputFaces=std::move(output.faces) ;
       $parametricFaceNodeKeys=ownedOutputNodes($parametricOutputPoints,EntityKind::face,$fileNumber(face2node)) ;

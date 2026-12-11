@@ -27,8 +27,6 @@ $type parametricInitialError store<std::string> ;
 $type parametricTopology store<std::vector<int> > ;
 /// Source mesh for cell correspondence; normally the accepted input history.
 $type parametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
-/// Agreed original-edge intervals; parametricEdgeTrace().
-$type balancedParametricEdgeTrace store<Loci::FineFaces> ;
 /// Accepted input history, initialized from the source geometry when empty.
 $type initialParametricHistory store<Loci::FVMAdapt::ParametricRecord> ;
 
@@ -43,19 +41,23 @@ $type candidateParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
 $type candidateParametricError store<std::string> ;
 /// True when balancing completed without a local or remote failure.
 $type parametricBalanced param<bool> ;
-/// Original-edge divisions of the balanced candidate.
-$type candidateParametricEdgeTrace store<Loci::FineFaces> ;
+/// Distinct interior edge nodes of the balanced candidate, in canonical edge order.
+$type candidateParametricEdgeNodeKeys store<Loci::FineFaces> ;
 /// Common native pieces on interior original faces, retained from successful balancing.
 $type candidateParametricFaceDivisions store<Loci::FineFaces> ;
 /// Quality calculations completed and met the selected acceptance policy.
 $type parametricQualityAccepted param<bool> ;
 
-/// Native output shares one point table and indexed face loops until numbering and optional history finish.
+/// True when numbering can use the retained point table and indexed face loops.
 $type parametricIndexedOutput store<bool> ;
 /// Distinct output points in the nine-integer node-key format.
 $type parametricOutputPoints store<Loci::FineFaces> ;
 /// Rows [left leaf, right leaf, point indices...] into parametricOutputPoints.
 $type parametricOutputFaces store<Loci::FineFaces> ;
+/// Optional corner patches in output-face order, retained until face history consumes them.
+$type parametricOutputPatches store<Loci::FacePatches> ;
+/// Failure of optional corner patch calculation; mesh output remains available.
+$type parametricOutputPatchError store<std::string> ;
 
 namespace {
   /// Combine incident-cell edge divisions as sorted, distinct rows.
