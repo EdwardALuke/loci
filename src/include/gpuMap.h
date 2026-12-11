@@ -29,17 +29,222 @@
 #include <gpurep.h>
 namespace Loci {
 
-  struct CUDAReduceMapInfo {
+  constexpr int CUDA_REDUCE_MAP_BLOCK_SIZE = 64 ;
+  template<int BLOCK_SIZE> struct CUDAReduceMapInfo_t {
     vector<int> starts ;
     vector<int> sizes ;
     vector<int> offsets ;
-    vector<Loci::Array<int,64> > mapimage ;
+    vector<Loci::Array<int,BLOCK_SIZE> > mapimage ;
   } ;
 
+  typedef struct CUDAReduceMapInfo_t<CUDA_REDUCE_MAP_BLOCK_SIZE> CUDAReduceMapInfo ;
+
+  template<int BLOCK_SIZE>
   void CUDAReduceMap(const_Map &minput,entitySet dom,
-                     CUDAReduceMapInfo &blockmap) ;
+                     CUDAReduceMapInfo_t<BLOCK_SIZE> &blockmap)  {
+    // Grab map data and sort it based on access entities
+    vector<pair<int,int> > maplist(dom.size()) ;
+    int cnt = 0 ;
+    FORALL(dom,_e_) {
+      maplist[cnt].first = minput[_e_] ;
+      maplist[cnt].second = _e_ ;
+      cnt++ ;
+    } ENDFORALL ;
+    sort(maplist.begin(),maplist.end()) ;
+    // get the sizes of the serial threads
+    vector<int> counts ;
+    cnt = 0 ;
+    int last = maplist[0].first ;
+    for(size_t i=0;i<maplist.size();++i) {
+      if(last != maplist[i].first) {
+        counts.push_back(cnt) ;
+        cnt = 0 ;
+        last = maplist[i].first ;
+      }
+      cnt++ ;
+    }
+    counts.push_back(cnt) ;
+    // Compute offsets so we can loop over clusters
+    vector<int> offsets(counts.size()+1,0) ;
+    for(size_t i=0;i<counts.size();++i) {
+      offsets[i+1] = offsets[i] + counts[i] ;
+#ifdef VERBOSE
+      Loci::debugout << "counts[i]=" << counts[i] ;
+      for(int j=0;j<counts[i];++j) {
+        Loci::debugout << " (" << maplist[offsets[i]+j].first
+                       << ' ' << maplist[offsets[i]+j].second
+                       << ")" ;
+      }
+      Loci::debugout << std::endl ;
+#endif
+    }
 
+    // Now divide work into BLOCK_SIZE thread block segments based on
+    // contiguous target numbering.
+#ifdef VERBOSE
+    Loci::debugout << "counts.size()=" << counts.size() << std::endl ;
+#endif
+    vector<int> block_starts;
+    for(size_t i=0;i<counts.size();) {
+      block_starts.push_back(i) ;
+      int block_next = maplist[offsets[i]].first+BLOCK_SIZE ;
+      if(i+BLOCK_SIZE < counts.size() &&maplist[offsets[i+BLOCK_SIZE]].first == block_next) {
+        i += BLOCK_SIZE ;
+      } else {
+        size_t next = i ;
+        for(size_t j=i+1;j < min(counts.size(),i+BLOCK_SIZE);++j) {
+          if(maplist[offsets[j]].first >= block_next) {
+            next = j ;
+            break ;
+          }
+        }
+        if(next == i)
+          i+= BLOCK_SIZE ;
+        else
+          i = next ;
+      }
+    }
+#ifdef VERBOSE
+    Loci::debugout << "numblocks = " << block_starts.size() << std::endl ;
+#endif
 
+    block_starts.push_back(counts.size()) ;
+    vector<int> block_maxsz(block_starts.size()-1) ;
+    int totsize = 0 ;
+    for(size_t i=0;i<block_starts.size()-1;++i) {
+      int mxsize = 0 ;
+      int mnsize = counts[i] ;
+      for(int j=block_starts[i];j<block_starts[i+1];++j) {
+        mxsize = max(mxsize,counts[j]) ;
+        mnsize = min(mnsize,counts[j]) ;
+      }
+      block_maxsz[i] = mxsize ;
+      totsize += mxsize ;
+    }
+    vector<int> block_offsets(block_maxsz.size()+1) ;
+    block_offsets[0] = 0 ;
+    for(size_t i=0;i<block_starts.size()-1;++i) {
+      block_offsets[i+1] = block_offsets[i]+block_maxsz[i] ;
+    }
+    vector<int> block_base(block_starts.size()) ;
+    for(size_t i=0;i<block_starts.size()-1;++i)
+      block_base[i] = maplist[offsets[block_starts[i]]].first ;
+    block_base.back() = maplist.back().first+1 ;
+    // This is the inverse map stored in a blocked form
+    vector<Loci::Array<int,BLOCK_SIZE> > blockedmap(totsize) ;
+    // Now fill in map
+    for(size_t i=0;i<block_starts.size()-1;++i) {
+      int block_target_base = block_base[i] ;
+      // First fill in the map with negative one sentinels
+      for(int j=0;j<block_maxsz[i];++j)
+        for(int k=0;k<BLOCK_SIZE;++k)
+          blockedmap[block_offsets[i]+j][k] = -1 ;
+      //Now loop over blocked map inserting data into the blockedmap
+#ifdef VERBOSE
+      Loci::debugout << "#"<< i << ",end" << block_base[i+1] << "m" << maplist[offsets[block_starts[i]]].first << std::endl ;
+#endif
+      for(int j=block_starts[i];size_t(j+1) < offsets.size() && maplist[offsets[j]].first < block_base[i+1];
+          j++) {
+        FATAL(j >= block_starts[i]+BLOCK_SIZE) ;
+        int thread = maplist[offsets[j]].first-block_target_base ;
+        FATAL(thread >= BLOCK_SIZE || thread < 0) ;
+        for(int k=0;k<counts[j];++k) {
+#ifdef VERBOSE
+          Loci::debugout << "#" << i << "k=" << k << ",tid" << thread
+                         << "val="<< maplist[offsets[j]+k].second << std::endl ;
+#endif
+          blockedmap[block_offsets[i]+k][thread] = maplist[offsets[j]+k].second ;
+        }
+      }
+    }
+
+#ifdef VERBOSE
+    for(size_t i=0;i<block_starts.size()-1;++i) {
+      Loci::debugout << "block #" << i << " block base = " << block_base[i]
+                     << "max size=" << block_maxsz[i] << std::endl ;
+      for(int k=0;k<block_maxsz[i];++k) {
+        for(int j=0;j<BLOCK_SIZE;++j) {
+          if(blockedmap[block_offsets[i]+k][j] != -1)
+            Loci::debugout << 'X' ;
+          else
+            Loci::debugout << '-' ;
+        }
+        Loci::debugout << std::endl ;
+      }
+    }
+#endif
+    blockmap.starts.swap(block_base) ;
+    blockmap.sizes.swap(block_maxsz) ;
+    blockmap.offsets.swap(block_offsets) ;
+    blockmap.mapimage.swap(blockedmap) ;
+    
+  }
+
+  template<class T> void copyVectorToGPU(T **gpuptr, vector<T> &cpudat) {
+    cudaError_t err = cudaMalloc((void **) gpuptr,
+                                 sizeof(T)*cpudat.size()) ;
+    if(err != cudaSuccess) {
+      cerr << "cudaMalloc  failed" << endl ;
+      cerr << "error = " << cudaGetErrorString(err) << endl;
+      Loci::Abort() ;
+    }
+    err = cudaMemcpy((void *)*gpuptr,cpudat.data(),
+                     sizeof(T)*cpudat.size(),
+                     cudaMemcpyHostToDevice) ;
+    if(err != cudaSuccess) {
+      cerr << "cudaMemcpy  failed" << endl ;
+      cerr << "error = " << cudaGetErrorString(err) << endl;
+      Loci::Abort() ;
+    }
+  }
+
+  template<int BLOCK_SIZE> struct ApplyMapLoopInfo_t {
+    // Per block data
+    int *base ; // Base for each block
+    int *sizes ;// number of iterations within each block
+    int *image_offsets ; // block offsets into blocked image map
+    Loci::Array<int,BLOCK_SIZE> *image ;
+    int numblocks ;
+    ApplyMapLoopInfo_t(): base(nullptr),sizes(nullptr),image_offsets(nullptr),
+                          image(nullptr),numblocks(0) {}
+    GPU_DECL int block_base(int b) const { return base[b] ; }
+    GPU_DECL int get_size(int b) const { return sizes[b] ; }
+    // Get image for block b, thread t, iteration k
+    GPU_DECL int get_range(int b, int t) const { return base[b]+t; }
+    GPU_DECL int get_image(int b,int t,int k) const
+    {return image[image_offsets[b]+k][t] ;}
+    GPU_DECL int get_numblocks() const { return numblocks ; }
+    GPU_DECL int get_blocksize() const { return BLOCK_SIZE ; }
+    bool is_initialized() const { return base != nullptr ; }
+    void initialize(Loci::storeRepP mp, entitySet dom) {
+      const_Map mapping;
+      mapping.setRep(mp) ;
+      Loci::CUDAReduceMapInfo mapping_dat ;
+      Loci::CUDAReduceMap(mapping,dom,mapping_dat) ;
+      copyVectorToGPU(&base, mapping_dat.starts) ;
+      copyVectorToGPU(&sizes, mapping_dat.sizes) ;
+      copyVectorToGPU(&image_offsets,mapping_dat.offsets) ;
+      copyVectorToGPU(&image,mapping_dat.mapimage) ;
+      numblocks = mapping_dat.sizes.size() ;
+    }
+    template <class T> GPU_DECL void kernel_driver(T &cop) {
+#ifdef __CUDACC__
+      const int b = blockIdx.x ;
+      const int t = threadIdx.x ;
+      const int mapval = get_range(b,t) ;
+      for(int k=0;k<get_size(b);++k) {
+        int _e_ = get_image(b,t,k) ;
+        if(_e_ >=0)
+          cop(_e_,mapval) ;
+      }
+#else
+      fatal(true) ;
+#endif
+    }
+  } ;
+  
+  typedef struct ApplyMapLoopInfo_t<CUDA_REDUCE_MAP_BLOCK_SIZE> ApplyMapLoopInfo ;
+  
   class gpuMapRep : public MapRep {
   protected:
     MapRepP defermap ;
