@@ -26,8 +26,19 @@
 
 #include <Tools/debug.h>
 #include <Map_rep.h>
-
+#include <gpurep.h>
 namespace Loci {
+
+  struct CUDAReduceMapInfo {
+    vector<int> starts ;
+    vector<int> sizes ;
+    vector<int> offsets ;
+    vector<Loci::Array<int,64> > mapimage ;
+  } ;
+
+  void CUDAReduceMap(const_Map &minput,entitySet dom,
+                     CUDAReduceMapInfo &blockmap) ;
+
 
   class gpuMapRep : public MapRep {
   protected:
@@ -36,6 +47,7 @@ namespace Loci {
     gpuMapRep() {defermap = 0 ;}
     ~gpuMapRep() {}
     void setDeferMap(MapRepP dm) { defermap = dm ; }
+    MapRepP getDeferMap() const { return defermap; }
     virtual void copyFrom(const storeRepP &fromMap, entitySet set) = 0 ;
   } ;
 

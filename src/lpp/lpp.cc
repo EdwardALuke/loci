@@ -914,9 +914,11 @@ namespace {
         throw parseError("rule signature error") ;
       }
       vmap_info di(*i) ;
-      if(v.find(di) != v.end())
-        cerr << "Warning, duplicate variable in var set." << endl ;
-      else
+      if(v.find(di) != v.end()) {
+        cerr << "Warning, duplicate variable in var set. v = "
+             << v << ",i=" << *i << endl ;
+        
+      } else
         v.insert(di) ;
     }
   }
@@ -6374,6 +6376,72 @@ ${endeach}$
     $[rule.class]$_computevar_kernel<<<1, 1>>>(
       $[rule.apply.target_vname]$.ptr(), cop
     ) ;
+  }
+}
+
+Loci::register_rule<$[rule.class]$> register_$[rule.class]$ ;
+)") ;
+
+  // Template for pointwise rule.
+  cuda_templates.define("unit_rule", R"(
+class $[rule.class]$ : public Loci::$[rule.parent_class]$ {
+  ${> rule_store_decl}$
+
+public:
+  ${> rule_ctor}$
+
+  typedef struct {
+${each rule.input_stores}$
+    $[vtype]$ $[vname]$ ;
+${endeach}$
+${each rule.output_stores}$
+    $[vtype]$ $[vname]$ ;
+${endeach}$
+    GPU_DECL void operator()(Entity _e_) {
+$[rule.compute.spec]$
+    }
+  } compute_t ;
+
+  void compute(Loci::sequence const & seq) override ;
+} ;
+
+__global__ void $[rule.class]$_kernel(
+  int start, int stop, $[rule.class]$::compute_t cop
+) {
+  int _e_ = blockIdx.x*blockDim.x + threadIdx.x + start ;
+  if(_e_ < stop) {
+    cop(_e_) ;
+  }
+}
+
+void $[rule.class]$::compute(Loci::sequence const & seq) {
+  size_t const ni = seq.num_intervals() ;
+
+  if(ni == 0) return ;
+
+  compute_t cop ;
+${each rule.input_stores}$
+  cop.$[vname]$ = $[vname]$.ptr() ;
+${endeach}$
+${each rule.output_stores}$
+  cop.$[vname]$ = $[vname]$.ptr() ;
+${endeach}$
+  
+  for(size_t i = 0; i < ni; ++i) {
+    Entity start = seq[i].first, stop = seq[i].second+1 ;
+    int minGridSize, blockSize ;
+    if(cudaOccupancyMaxPotentialBlockSize(&minGridSize, &blockSize, $[rule.class]$_kernel) != cudaSuccess) {
+      std::cerr << "could not determine CUDA block size" << std::endl ;
+      Loci::Abort() ;
+    }
+    int gridSize = ((stop-start) + blockSize - 1) / blockSize ;
+${if debug_info}$
+    nvtxRangePush("$[rule.debug_name]$") ;
+${endif}$
+    $[rule.class]$_kernel<<<gridSize, blockSize>>>(start, stop, cop) ;
+${if debug_info}$
+    nvtxRangePop() ;
+${endif}$
   }
 }
 
