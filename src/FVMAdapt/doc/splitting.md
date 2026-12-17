@@ -1,25 +1,26 @@
 # FVMAdapt Geometric Splitting Reference {#fvmadapt_geometric_splitting}
 
-This page expands the splitting terminology used by the
-[FVMAdapt Mesh Adaptation Overview](@ref fvmadapt_overview). It collects the
-detailed isotropic and directional split operations so the overview can stay
-focused on the main adaptation flow.
+Refinement divides a cell in local coordinates. Its geometry map places the
+new points in physical space. Both neighbors use the same shared-face divisions
+and accepted centers.
 
 The figures use idealized reference shapes to expose topology. They do not
-imply that physical mesh cells are regular or orthogonal. The `xi`, `eta`, and
-`zeta` directions below are the local directions defined in the
-[numbering conventions](@ref fvmadapt_numbering), not global Cartesian axes.
+imply that physical mesh cells are regular or orthogonal. Local directions need
+not align with physical axes.
 
-This page uses *face center* and *cell center* for the nodes returned by
-FVMAdapt's current `centroid()` helpers. With `CENTROID = 1`, a face center is
-the edge-length-weighted average of its edge midpoints, and a cell center is
-the face-area-weighted average of its face centers. These points are not
-exact geometric centroids.
+By default (`-mode 0`), `marker` and `refine` choose split directions from
+edge lengths on hexes and prisms. Other cells split around their vertices.
 
+A prism can split along its height into two prisms. Joining the edge
+midpoints to the center of each triangular end gives three hexes. Doing
+both gives six hexes. Later cuts keep the two base directions together.
+
+The isotropic construction (`-mode 2`) creates one child around each original
+vertex. This is the `corner` split family.
 
 ## Isotropic Face Splitting
 
-The general polygonal `Face` path splits an n-edge face into n quadrilateral
+The usual isotropic construction splits an n-edge face into n quadrilateral
 children:
 
 1. Split each boundary edge at its midpoint.
@@ -27,17 +28,6 @@ children:
 3. Connect the face center to every edge midpoint.
 4. Each original vertex forms one quadrilateral child face with the two
    adjacent edge midpoints and the face center.
-
-The specialized `QuadFace` class also supports directional splits used by
-`HexCell` and `Prism`. The examples in this section show only the isotropic
-operation on a general `Face`.
-
-| Parent face | Library handling | Isotropic split result |
-| --- | --- | --- |
-| Triangle | General polygonal `Face` | 3 quadrilateral child faces |
-| Quadrilateral | General polygonal `Face` | 4 quadrilateral child faces |
-| Pentagon | General polygonal `Face` | 5 quadrilateral child faces |
-| n-sided polygon | General polygonal `Face` | n quadrilateral child faces |
 
 ### Triangle Face
 
@@ -93,21 +83,17 @@ below.
 
 ## Isotropic Cell Splitting
 
-FVMAdapt does not send every cell shape through one generic splitter.
-Cells classified as hexahedra use `HexCell`, cells classified as prisms use
-`Prism`, and other polyhedra use the general `Cell` path. The resulting child
-objects and topologies therefore depend on the parent path.
+After splitting the boundary faces, create one cell-center node and connect it
+to every face center. One interior quadrilateral face is formed around each
+original edge. The resulting children surround the original vertices, with
+one child per vertex.
 
 ### Hexahedron
 
-An isotropic `HexCell` split uses code `7`, which splits all three local
-directions and creates eight `HexCell` children.
+An isotropic hex split divides all three local directions and creates eight
+hex children.
 
-<img src="figures/volume_cells/hexahedron/isotropic/hexahedron_cell.svg"
-     alt="Hexahedron cell"
-     width="300">
-
-Each boundary `QuadFace` is split in both face-local directions. The
+Each boundary face is split in both face-local directions. The
 construction uses the edge midpoints, six face centers, and one cell center to
 form the child connectivity. In the figure below, red points mark the inserted
 edge-midpoint and face-center nodes, while the green point marks the cell
@@ -126,15 +112,7 @@ The animation separates the eight children.
 
 ### Tetrahedron
 
-A tetrahedron follows the general `Cell` path. `Cell::split()` creates one
-`DiamondCell` at each original vertex. Every tetrahedron vertex has three
-incident edges, so the result is four 3-fold `DiamondCell` children. A 3-fold
-`DiamondCell` has hexahedral connectivity, but it remains a `DiamondCell`
-object rather than a `HexCell`.
-
-<img src="figures/volume_cells/tetrahedron/tetrahedron_cell.svg"
-     alt="Tetrahedron cell"
-     width="300">
+A tetrahedron produces four children with hexahedral connectivity.
 
 <img src="figures/volume_cells/tetrahedron/tetrahedron_midpoint_based_isotropic.svg"
      alt="Tetrahedron midpoint-based isotropic split"
@@ -148,14 +126,7 @@ The animation separates the four children.
 
 ### Triangular Prism
 
-A classified triangular prism uses the specialized `Prism` path with
-`nfold = 3`. Isotropic split code `3` splits both prism directions and creates
-`2*nfold`, or six, children. The implementation represents each child as a
-`Prism` with `nfold = 4`; each therefore has hexahedral connectivity.
-
-<img src="figures/volume_cells/prism/isotropic/prism_cell.svg"
-     alt="Prism cell"
-     width="300">
+A triangular prism produces six children with hexahedral connectivity.
 
 <img src="figures/volume_cells/prism/isotropic/prism_midpoint_based_isotropic.svg"
      alt="Prism midpoint-based isotropic split"
@@ -169,14 +140,8 @@ The animation separates the six children.
 
 ### Pyramid
 
-A pyramid also follows the general `Cell` path. Its four base vertices each
-produce a 3-fold `DiamondCell`, while its four-edge apex produces one 4-fold
-`DiamondCell`. The result is five children: four with hexahedral connectivity
-and one 4-fold diamond.
-
-<img src="figures/volume_cells/pyramid/pyramid_cell.svg"
-     alt="Pyramid cell"
-     width="300">
+A pyramid produces five children: four hexes at the base vertices and a
+child with ten vertices and eight quadrilateral faces at the apex.
 
 <img src="figures/volume_cells/pyramid/pyramid_midpoint_based_isotropic.svg"
      alt="Pyramid midpoint-based isotropic split"
@@ -188,198 +153,100 @@ The animation separates the five children.
      alt="Pyramid midpoint-based isotropic split"
      width="600">
 
-### General Cell and DiamondCell Topology
+For a curved pyramid, the library makes these divisions in the original
+pyramid's coordinates and maps them to physical space. The ten-vertex child
+can be split again while retaining that map.
 
-The general `Cell` split first splits every boundary face. It then creates one
-cell-center node, connects that node to every face center, and creates one
-interior quadrilateral face for every original edge. Finally, it creates one
-`DiamondCell` child for every original vertex.
+### General Cell Topology
 
-A general parent `Cell` does not have one fold value. Each original vertex
-produces a `DiamondCell` whose fold equals that vertex's incident-edge count,
-so one split can produce children with different folds.
+Each original vertex produces one child whose shape depends on that vertex's
+incident-edge count. One split can therefore produce children with different
+shapes.
 
-The fold of a child is the number of original edges incident on its
-corresponding vertex. A fold `n` `DiamondCell` has:
-
-- `2*n + 2` nodes
-- `4*n` edges
-- `2*n` quadrilateral faces
-
-Only the 3-fold case has hexahedral connectivity: eight nodes and six
-quadrilateral faces. That topological description does not imply right angles
-or identify the object as a `HexCell`.
-
-| Diamond fold | Nodes | Edges | Faces | Example |
+| Incident edges | Child nodes | Child edges | Child faces | Example |
 | --- | --- | --- | --- | --- |
-| 3-fold | 8 | 12 | 6 | Tetrahedron child or pyramid base-vertex child |
-| 4-fold | 10 | 16 | 8 | Pyramid apex child |
-| n-fold | `2*n + 2` | `4*n` | `2*n` | General-cell child at an n-valent vertex |
+| 3 | 8 | 12 | 6 | Tetrahedron child or pyramid base-vertex child |
+| 4 | 10 | 16 | 8 | Pyramid apex child |
+| n | `2*n + 2` | `4*n` | `2*n` | General-cell child |
 
-### Isotropic Split Summary
+All child faces are quadrilateral. Only the three-edge case has hexahedral
+connectivity: eight nodes and six quadrilateral faces. The
+[geometry description](@ref fvmadapt_reference_geometry) gives the requirements
+on the source cell.
 
-| Parent shape | Refinement path | Local split rule | Isotropic child topology |
-| --- | --- | --- | --- |
-| Hexahedron | `HexCell` | Code `7`: split all three local directions | 8 `HexCell` children |
-| Tetrahedron | General `Cell` | One fold-3 child per vertex | 4 `DiamondCell` children with hexahedral connectivity |
-| Triangular prism | `Prism` | Code `3`: split both prism directions | 6 `Prism` children with `nfold = 4` |
-| Pyramid | General `Cell` | One child per vertex | 4 fold-3 and 1 fold-4 `DiamondCell` children |
-| Other polyhedron | General `Cell` | One child per vertex | `DiamondCell` fold follows the vertex valence |
+## Splits for Standard Cells
 
+The `native` family provides these splits for standard cells:
 
-## Directional Cell Splitting
+| Parent | Available cuts and children |
+| --- | --- |
+| Hex | One cut in each of one, two or three local directions gives two, four or eight hexes |
+| Triangular prism | Triangle subdivision and independent axial cuts give prism children |
+| Tet | Edge bisection gives two tets; the eight-tet split has three central diagonal choices |
+| Pyramid | Six pyramids and four tets; no directional split |
 
-`HexCell` and `Prism` support split codes that refine selected local
-directions. This section defines what each code constructs. The policy that
-selects a code from tags, geometry, or the configured split mode is separate
-from these code semantics.
+With `-family native`, a prism keeps triangular ends. Splitting each end
+into four triangles and halving the height gives eight prisms.
 
-### HexCell Split Codes
-
-A `HexCell` code is a three-bit mask: bit `0` selects `zeta`, bit `1` selects
-`eta`, and bit `2` selects `xi`. For a nonzero code, the number of children is
-`2^k`, where `k` is the number of selected directions.
-
-| Code | Binary | Split directions | Children |
-| --- | --- | --- | --- |
-| 0 | `000` | none | 0; the cell remains a leaf |
-| 1 | `001` | `zeta` | 2 `HexCell` children |
-| 2 | `010` | `eta` | 2 `HexCell` children |
-| 3 | `011` | `eta`, `zeta` | 4 `HexCell` children |
-| 4 | `100` | `xi` | 2 `HexCell` children |
-| 5 | `101` | `xi`, `zeta` | 4 `HexCell` children |
-| 6 | `110` | `xi`, `eta` | 4 `HexCell` children |
-| 7 | `111` | `xi`, `eta`, `zeta` | 8 `HexCell` children |
-
-Code `7` is the isotropic `HexCell` split shown earlier. The remaining
-directional codes are illustrated below.
-
-#### Code 1: Zeta
-
-Code `1` splits only the `zeta` direction and produces two children.
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_1_zeta.svg"
-     alt="Hexahedron directional split in zeta, code 1"
-     width="300">
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_1_zeta_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell zeta split, code 1"
-     width="600">
-
-#### Code 2: Eta
-
-Code `2` splits only the `eta` direction and produces two children.
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_2_eta.svg"
-     alt="Hexahedron directional split in eta, code 2"
-     width="300">
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_2_eta_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell eta split, code 2"
-     width="600">
-
-#### Code 3: Eta and Zeta
-
-Code `3` combines the `eta` and `zeta` directions and produces four children.
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_3_eta_zeta.svg"
-     alt="Hexahedron directional split in eta and zeta, code 3"
-     width="300">
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_3_eta_zeta_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell eta-zeta split, code 3"
-     width="600">
-
-#### Code 4: Xi
-
-Code `4` splits only the `xi` direction and produces two children.
+A hex cut in one local direction produces two hexes:
 
 <img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_4_xi.svg"
-     alt="Hexahedron directional split in xi, code 4"
+     alt="Hex split in one local direction into two hexes"
      width="300">
 
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_4_xi_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell xi split, code 4"
-     width="600">
-
-#### Code 5: Xi and Zeta
-
-Code `5` combines the `xi` and `zeta` directions and produces four children.
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_5_xi_zeta.svg"
-     alt="Hexahedron directional split in xi and zeta, code 5"
-     width="300">
-
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_5_xi_zeta_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell xi-zeta split, code 5"
-     width="600">
-
-#### Code 6: Xi and Eta
-
-Code `6` combines the `xi` and `eta` directions and produces four children.
+Cutting in two local directions produces four hexes:
 
 <img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_6_xi_eta.svg"
-     alt="Hexahedron directional split in xi and eta, code 6"
+     alt="Hex split in two local directions into four hexes"
      width="300">
 
-<img src="figures/volume_cells/hexahedron/anisotropic/hexahedron_split_code_6_xi_eta_exploded_motion_yaw_wire.gif"
-     alt="Children of the HexCell xi-eta split, code 6"
-     width="600">
-
-### Prism Split Codes
-
-A `Prism` has two corresponding n-sided end faces and `nfold`
-quadrilateral side faces. A classified triangular prism has `nfold = 3`.
-`Prism::nfold` counts the sides of the prism's end faces; it is distinct from
-the vertex-based fold of a `DiamondCell`.
-
-| Code | Split operation | Children |
-| --- | --- | --- |
-| 0 | none | 0; the prism remains a leaf |
-| 1 | axial | 2 `Prism` children with the parent's `nfold` |
-| 2 | transverse | `nfold` `Prism` children, each with `nfold = 4` |
-| 3 | axial and transverse | `2*nfold` `Prism` children, each with `nfold = 4` |
-
-#### Code 1: Axial
-
-The axial split bisects the edges that join corresponding end-face vertices.
-Their midpoint nodes form one new interior n-sided face. A triangular prism
-therefore produces two triangular-prism children.
+An axial prism split inserts a triangular face between its two ends, producing
+two prisms:
 
 <img src="figures/volume_cells/prism/anisotropic/prism_split_code_1_axial.svg"
-     alt="Prism axial directional split, code 1"
+     alt="Triangular prism split along its axis into two prisms"
      width="300">
 
-<img src="figures/volume_cells/prism/anisotropic/prism_split_code_1_axial_exploded_motion_yaw_wire.gif"
-     alt="Children of the prism axial split, code 1"
-     width="600">
+Neighbors using different patterns match their face pieces in the original
+face's local coordinates. Both sides use the resulting points and the same
+saved face map.
 
-#### Code 2: Transverse
+## Straight 2D Meshes
 
-The transverse split subdivides both end faces, splits each side face in its
-transverse direction, and connects the two end-face centers with a new
-interior edge. A triangular prism produces three `Prism` children with
-`nfold = 4`, so each child has hexahedral connectivity.
+The `extruded` family splits a planar triangle or quad first. The same
+points are used on both end faces, preserving the extrusion thickness.
+The triangle produces three quads and the quad produces four, each extended
+through that thickness.
 
-<img src="figures/volume_cells/prism/anisotropic/prism_split_code_2_transverse.svg"
-     alt="Prism transverse directional split, code 2"
-     width="300">
+Native splits can also protect the extrusion direction. Automatic selection
+compares only the in-plane edge lengths: a long hex splits in its long direction,
+while a prism subdivides its triangular ends. Both preserve the thickness.
 
-<img src="figures/volume_cells/prism/anisotropic/prism_split_code_2_transverse_exploded_motion_yaw_wire.gif"
-     alt="Children of the prism transverse split, code 2"
-     width="600">
+## Supported Geometry and Splits {#fvmadapt_geometry_support}
 
-#### Code 3: Axial and Transverse
+The [center methods](@ref fvmadapt_reference_geometry) are reference, weighted
+and integrated. The table gives the allowed combinations for original cells;
+nonstandard children retain their parent's geometry.
 
-Code `3` combines both operations. A triangular prism produces six `Prism`
-children with `nfold = 4`. This is the isotropic prism split shown earlier.
+| Input cells | Cubic edge input | Split families | Center methods |
+| --- | --- | --- | --- |
+| 3D tets, prisms and hexes | Yes | `native`, `corner` | Native: reference; corner: all three |
+| Pyramids | Yes | `native`, `corner` | Native: reference; corner: all three for straight edges, reference for curved edges |
+| General polyhedra | No; straight edges only | `corner` | All three |
+| Straight 2D hex/prism extrusions | No; straight edges only | `native`, `extruded` | Native: reference; extruded: all three |
 
+The `mixed` family uses directional cuts on hexes and prisms and corner
+splits on other cells. It requires 3D refinement, reference centers and
+midpoint cuts at mixed interfaces.
 
-## Further Reference
+The `native` family uses `corner` splitting when a source face requires triangular
+patches. This case requires full 3D refinement and straight edges.
 
-See [FVMAdapt Numbering Conventions](@ref fvmadapt_numbering) for the local
-directions and orientation mappings used to interpret these split codes.
+A minimum size can limit tagged and geometric refinement. Without automatic
+direction selection, a split stops when half the shortest edge is below this
+size. Automatic hex/prism splitting checks each direction separately. Edge
+lengths use endpoint distances and exclude the protected extrusion direction.
+Explicit cuts and balancing may refine further.
 
-See [FVMAdapt Refinement Plans and Balancing](@ref fvmadapt_plans_and_balancing)
-for how split codes are stored in plans and coordinated across shared faces
-and edges.
+Accepted split points remain in the [history](@ref fvmadapt_plans_and_balancing)
+for reuse after coarsening.
