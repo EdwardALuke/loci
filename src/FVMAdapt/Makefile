@@ -25,10 +25,12 @@ MODULE_NAME  = fvmadapt
 
 LIB_NAME = fvmadaptfunc
 
-MODULE_FILES = $(call loci_compile_files,)
+# Loci adapters shared by the rules and standalone tools.
+GRID_FILES = cell_data.cc refinement_driver.cc plan_io.cc
+MODULE_FILES = $(filter-out $(GRID_FILES),$(call loci_compile_files,))
 MODULE_OBJS  = $(call loci_file2objs,$(MODULE_FILES))
 
-LIB_FILES = $(call loci_compile_files,library/) $(call loci_compile_files,library/parametric/)
+LIB_FILES = $(call loci_compile_files,library/) $(call loci_compile_files,library/parametric/) $(GRID_FILES)
 LIB_OBJS  = $(call loci_file2objs,$(LIB_FILES))
 
 LOCAL_LIBS      = $(LIBXML2_LIBS)
@@ -46,7 +48,7 @@ $(MODULE_NAME)_m.so: $(LIB_OBJS1)
 	$(SHARED_LD) $(SHARED_LD_FLAGS) $(MODULE_NAME)_m.so $(LIB_FLAGS) $(LIB_OBJS1) $(LOCAL_LIBS) $(BASE_LIBS)
 
 lib$(LIB_NAME).$(LIB_SUFFIX): $(LIB_OBJS2)
-	$(DYNAMIC_LD) $(DYNAMIC_LD_FLAGS) lib$(LIB_NAME).$(LIB_SUFFIX) $(LIB_FLAGS) $(LIB_OBJS2) $(BASE_LIBS)
+	$(DYNAMIC_LD) $(DYNAMIC_LD_FLAGS) lib$(LIB_NAME).$(LIB_SUFFIX) $(LIB_FLAGS) $(LIB_OBJS2) $(LOCAL_LIBS) $(BASE_LIBS)
 
 
 FRC :
