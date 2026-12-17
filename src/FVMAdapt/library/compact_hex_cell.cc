@@ -5,6 +5,7 @@
 #include "parametric/geometry_validity.h"
 #include "parametric/subdivision_internal.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace Loci {
@@ -67,7 +68,7 @@ namespace FVMAdapt {
         Quad vertices, edges{} ;
         Quad children{{absent, absent, absent, absent}} ;
         unsigned parent = absent, corner = 0, centerVertex = absent, cell = 0, boundary = 0 ;
-        bool exterior = false, active = false ;
+        bool exterior = false, active = false, affine = false ;
         Point center{} ;
         CenterMethod method = CenterMethod::reference ;
         detail::FaceCoverage covers ;
@@ -91,6 +92,7 @@ namespace FVMAdapt {
       std::vector<Edge> edges ;
       std::vector<Face> faces ;
       std::vector<Cell> cells ;
+      bool positiveSource = false ;
 
       // Shared geometry stays fixed while this original hex is subdivided.
       std::vector<std::optional<Point>> vertexPositions ;
@@ -206,6 +208,7 @@ namespace FVMAdapt {
           child.parent = id ;
           child.corner = v ;
           child.exterior = f.exterior ;
+          child.affine = f.affine && center == Point{{.5,.5,0}} ;
           child.vertices = {{f.vertices[v], mid[v], vertex, mid[(v+3)%4]}} ;
           const auto next = addFace(child) ;
           faces[id].children[v] = next ;
@@ -276,8 +279,10 @@ namespace FVMAdapt {
           assignFace(piece.face, faces[use.face].children[corner]) ;
         }
 
+        const bool affine = positiveSource && HexCellMap(*source, saved.plan, children[0]).affine() ;
         for(const auto &pair : pattern.internalFaces) {
           Face face ;
+          face.affine = affine ;
           face.cell = children[pair.first.child] ;
           face.boundary = pair.first.boundary ;
           face.vertices = faceVertices(cells[face.cell], face.boundary) ;
@@ -359,18 +364,26 @@ namespace FVMAdapt {
       }
 
       /// Reconstruct temporary incidence for the retained hex cells and face divisions.
-      explicit HexBoundary(const CompactHexCell &state, const std::vector<ParametricNodeKey> &required = {}, bool forOutput = true)
+      explicit HexBoundary(const CompactHexCell &state, const std::vector<ParametricNodeKey> &required = {},
+                           bool forOutput = true, std::size_t pending = 0)
         : saved(state), source(state.sourceMap()) {
         const auto &hex = referenceElement(Shape::hex) ;
         const auto &topology = saved.topology ;
         Cell root ;
 
         // Each isolated split adds 36 faces, 54 edges and 19 points. Neighbors reuse some of them.
-        const auto splits = std::min(saved.plan.splitCount(), BoundaryRecordLimits().maxEntities/(36+54+19)) ;
+        const auto splits = std::min(saved.plan.splitCount()+pending, BoundaryRecordLimits().maxEntities/(36+54+19)) ;
         cells.reserve(1+8*splits) ;
         faces.reserve(6+36*splits) ;
         edges.reserve(12+54*splits) ;
         locations.reserve(8+19*splits) ;
+        if(!forOutput) {
+          positiveSource = !saved.cubic && positiveHexJacobian(saved.corners) ;
+          if(pending) {
+            vertexPositions.reserve(8+19*splits) ;
+            faceSamples.reserve(6+36*splits) ;
+          }
+        }
 
         for(unsigned v = 0; v < 8; ++v)
           root.vertices[v] = addPoint({absent, 0, hex.vertices[v]}) ;
@@ -379,6 +392,7 @@ namespace FVMAdapt {
           sourceFaces[f] = saved.faceMap(f) ;
           Face face ;
           face.exterior = true ;
+          face.affine = positiveSource && detail::affineCorners(*sourceFaces[f]) ;
           face.boundary = f ;
           const auto &boundary = hex.boundaries[f] ;
           for(unsigned v = 0; v < 4; ++v)
@@ -523,9 +537,86 @@ namespace FVMAdapt {
         for(unsigned f = 0; f < 6; ++f) {
           const auto use = cells[id].faces[f] ;
           auto &samples = faceSamples[use.face] ;
+          // The first child defines the interior face. Its sibling checks against these samples.
+          const auto &face = faces[use.face] ;
+          if(!samples && !face.exterior && face.parent == absent && face.cell == id &&
+             face.boundary == f && use.orientation == 0) {
+            samples = check.faceSamples(f) ;
+            continue ;
+          }
           if(!samples) samples.emplace([&](const Point &p) { return facePosition(use.face, p) ; }) ;
           check.checkFace(f, use.orientation, *samples) ;
         }
+      }
+
+      /// Reuse accepted face centers in the cell's own coordinates.
+      HexCenters splitCenters(unsigned id, CenterMethod method) {
+        HexCenters centers ;
+        std::vector<Point> faceCenters ;
+        faceCenters.reserve(6) ;
+        for(unsigned f = 0; f < 6; ++f) {
+          const auto use = cells[id].faces[f] ;
+          if(faces[use.face].centerVertex == absent) {
+            const bool midpoint = method == CenterMethod::weighted && faces[use.face].affine ;
+            const auto center = midpoint ? Point{{.5,.5,0}} : faceCenterCoordinates(*faceGeometry(use.face), method) ;
+            divideFace(use.face, center, method) ;
+          }
+          const auto p = orientPoint(Shape::quad, inverseOrientation(Shape::quad, use.orientation), faces[use.face].center) ;
+          centers.faces[f] = {{p[0], p[1]}} ;
+          faceCenters.push_back(p) ;
+        }
+
+        HexCellMap parent(*source, saved.plan, id) ;
+        // On an affine hex, opposite faces balance when their centers are midpoints.
+        if(method != CenterMethod::weighted || !(centers == HexCenters()) || !positiveSource || !parent.affine()) {
+          parent.prepareSamples() ;
+          centers.cell = cellCenterCoordinates(parent, faceCenters, method) ;
+        }
+        return centers ;
+      }
+
+      /// The plan certifies the child placements. A positive source Jacobian then
+      /// guarantees their orientation. Check that the mapped samples are also usable.
+      bool validSamples(const HexCellMap &parent, unsigned id) const {
+        if(!positiveSource || detail::sampleHex(parent).status != GeometryQualityStatus::sampled)
+          return false ;
+        for(auto child : saved.plan.children(id)) {
+          HexCellMap map(*source, saved.plan, child) ;
+          map.prepareSamples() ;
+          if(detail::sampleHex(map).status != GeometryQualityStatus::sampled) return false ;
+        }
+        return true ;
+      }
+
+      /// Retain the full volume and centroid checks for curved or uncertain maps.
+      void checkSplit(unsigned id) const {
+        HexCellMap parent(*source, saved.plan, id) ;
+        parent.prepareSamples() ;
+        if(validSamples(parent, id)) return ;
+
+        std::vector<std::shared_ptr<const GeometryMap>> children ;
+        children.reserve(8) ;
+        for(auto child : saved.plan.children(id)) {
+          auto map = std::make_shared<HexCellMap>(*source, saved.plan, child) ;
+          map->prepareSamples() ;
+          children.push_back(std::move(map)) ;
+        }
+        auto assessment = splitQuality(parent, children) ;
+        bool finite = !assessment.parent.quality.invalidEvaluation ;
+        for(const auto &child : assessment.children)
+          finite = finite && !child.quality.invalidEvaluation ;
+
+        // Explicit compositions retain the information needed for interior-validity checks.
+        if(assessment.status != GeometryQualityStatus::sampled && finite &&
+           geometryValidity(*source, saved.limits.jacobian) == GeometryValidity::valid) {
+          const auto geometry = placedCell(source, saved.plan, id) ;
+          const auto construction = saved.plan.construction(id) ;
+          children.clear() ;
+          for(unsigned child = 0; child < 8; ++child)
+            children.push_back(placedChild(geometry, construction, child)) ;
+          assessment = splitQuality(*geometry, children) ;
+        }
+        requireSplitQuality(assessment) ;
       }
 
       /// Accept a hex split using shared face centers and validated mapped children.
@@ -543,42 +634,10 @@ namespace FVMAdapt {
            target.plan.splitCount() >= limits.maxSplits)
           throw std::length_error("refinement exceeds its node or split limit") ;
 
-        // Reuse shared face centers, expressing them in the cell's boundary coordinates.
-        HexCenters centers ;
-        std::vector<Point> faceCenters ;
-        for(unsigned f = 0; f < 6; ++f) {
-          const auto use = cells[id].faces[f] ;
-          if(faces[use.face].centerVertex == absent)
-            divideFace(use.face, faceCenterCoordinates(*faceGeometry(use.face), method), method) ;
-          const auto p = orientPoint(Shape::quad, inverseOrientation(Shape::quad, use.orientation), faces[use.face].center) ;
-          centers.faces[f] = {{p[0], p[1]}} ;
-          faceCenters.push_back(p) ;
-        }
-
-        // Build the reference split, then assess the mapped children.
-        const HexCellMap parent(*source, target.plan, id) ;
-        centers.cell = cellCenterCoordinates(parent, faceCenters, method) ;
+        const auto centers = splitCenters(id, method) ;
         const auto split = target.plan.splitCount() ;
         target.plan.refine(id, centers, limits.jacobian) ;
-        std::vector<std::shared_ptr<const GeometryMap>> children ;
-        for(auto child : target.plan.children(id))
-          children.push_back(std::make_shared<HexCellMap>(*source, target.plan, child)) ;
-        auto assessment = splitQuality(parent, children) ;
-        bool finite = !assessment.parent.quality.invalidEvaluation ;
-
-        for(const auto &child : assessment.children)
-          finite = finite && !child.quality.invalidEvaluation ;
-        // Explicit compositions retain the information needed for interior-validity checks.
-        if(assessment.status != GeometryQualityStatus::sampled && finite &&
-           geometryValidity(*source, limits.jacobian) == GeometryValidity::valid) {
-          const auto geometry = placedCell(source, target.plan, id) ;
-          const auto construction = target.plan.construction(id) ;
-          children.clear() ;
-          for(unsigned child = 0; child < 8; ++child)
-            children.push_back(placedChild(geometry, construction, child)) ;
-          assessment = splitQuality(*geometry, children) ;
-        }
-        requireSplitQuality(assessment) ;
+        checkSplit(id) ;
 
         // Attach shared incidence and check each child's agreement with its faces.
         buildChildren(split) ;
@@ -799,11 +858,18 @@ namespace FVMAdapt {
     std::unique_ptr<HexBoundary> boundary ;
     bool changed = false ;
 
+    const auto makeBoundary = [&]() {
+      const auto pending = std::count_if(requests.begin(), requests.end(), [](const auto &request) {
+        return request.action != ParametricAction::coarsen ;
+      }) ;
+      return std::make_unique<HexBoundary>(*this, std::vector<ParametricNodeKey>{}, false, pending) ;
+    } ;
+
     // Merge neighboring face requirements before applying local cell requests.
     for(unsigned f = 0; f < 6; ++f)
       if(incoming[f] && !incoming[f]->empty() && *incoming[f] != faces[f]) {
         if(!boundary)
-          boundary = std::make_unique<HexBoundary>(*this, std::vector<ParametricNodeKey>{}, false) ;
+          boundary = makeBoundary() ;
         const auto points = boundary->locations.size() ;
         boundary->readFacePlan(f, *incoming[f]) ;
         for(unsigned v = points; v < boundary->locations.size(); ++v)
@@ -820,7 +886,7 @@ namespace FVMAdapt {
       if(leaf == 0) points = corners ;
       else {
         if(!boundary)
-          boundary = std::make_unique<HexBoundary>(*this, std::vector<ParametricNodeKey>{}, false) ;
+          boundary = makeBoundary() ;
 
         for(auto vertex : boundary->cells[leaf].vertices)
           points.push_back(boundary->position(vertex)) ;
@@ -839,7 +905,7 @@ namespace FVMAdapt {
       if(plan.accepted(leaf)) plan.refine(leaf) ;
       else {
         if(!boundary)
-          boundary = std::make_unique<HexBoundary>(*this, std::vector<ParametricNodeKey>{}, false) ;
+          boundary = makeBoundary() ;
         boundary->refine(*this, leaf, method) ;
       }
     } ;

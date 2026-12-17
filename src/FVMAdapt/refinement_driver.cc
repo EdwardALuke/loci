@@ -86,7 +86,7 @@ namespace FVMAdapt {
         // Each entity kind has its own numbering when passing facts between queries.
         for(const char *name : {"initialEdgeNodeKeys", "initialCellNodeKeys", "initialFaceNodeKeys"}) {
           facts.make_extensional_fact(name) ;
-          const_store<FineFaces> keys = facts.get_variable(name) ;
+          const_store<NodeRecords> keys = facts.get_variable(name) ;
           for(int entity : keys.domain()) expected += keys[entity].size() ;
         }
       } else {

@@ -61,7 +61,7 @@ $type candidateParametricError store<std::string> ;
 $type parametricBalanced param<bool> ;
 
 /// Distinct interior edge nodes of the balanced candidate, in canonical edge order.
-$type candidateParametricEdgeNodeKeys store<Loci::FineFaces> ;
+$type candidateParametricEdgeNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Shared face pieces retained from the last balancing round for standard cell splits.
 $type candidateParametricFaceDivisions store<Loci::FineFaces> ;
@@ -80,16 +80,16 @@ $type parametricQualityAccepted param<bool> ;
 $type parametricNodePositions store<Loci::FineNodes> ;
 
 /// Keys of nodes created inside each original face.
-$type parametricFaceNodeKeys store<Loci::FineFaces> ;
+$type parametricFaceNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Keys of nodes created inside each original cell.
-$type parametricCellNodeKeys store<Loci::FineFaces> ;
+$type parametricCellNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// The edge, face or cell produced its candidate nodes and connectivity.
 $type parametricOutputValid store<bool> ;
 
 /// Distinct output points in the nine-integer node-key format.
-$type parametricOutputPoints store<Loci::FineFaces> ;
+$type parametricOutputPoints store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Rows [left leaf, right leaf, point indices...] into parametricOutputPoints.
 $type parametricOutputFaces store<Loci::FineFaces> ;
