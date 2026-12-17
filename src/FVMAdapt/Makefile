@@ -28,7 +28,7 @@ LIB_NAME = fvmadaptfunc
 MODULE_FILES = $(call loci_compile_files,)
 MODULE_OBJS  = $(call loci_file2objs,$(MODULE_FILES))
 
-LIB_FILES = $(call loci_compile_files,library/)
+LIB_FILES = $(call loci_compile_files,library/) $(call loci_compile_files,library/parametric/)
 LIB_OBJS  = $(call loci_file2objs,$(LIB_FILES))
 
 LOCAL_LIBS      = $(LIBXML2_LIBS)
@@ -64,7 +64,7 @@ uninstall:
 distclean: clean
 	rm -fr $(DEPEND_FILES) $(LOCI_INTERMEDIATE_FILES)
 
-DEPEND_FILES=$(subst .o,.d,$(MODULE_OBJS),$(LIB_OBJS))
+DEPEND_FILES=$(MODULE_OBJS:.o=.d) $(LIB_OBJS:.o=.d)
 #include automatically generated dependencies
 ifeq ($(filter $(MAKECMDGOALS),clean distclean uninstall),)
 -include $(DEPEND_FILES)
