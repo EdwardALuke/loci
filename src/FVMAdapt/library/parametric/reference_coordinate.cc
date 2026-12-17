@@ -212,15 +212,19 @@ namespace FVMAdapt {
       return element.boundaries[boundary] ;
     }
 
+    Fraction::Rational checkedFraction(const Fraction::Integer &numerator, const Fraction::Integer &denominator) {
+      if(denominator == 0) throw std::invalid_argument("fraction denominator is zero") ;
+      return Fraction::Rational(numerator, denominator) ;
+    }
+
   }
 
+  /// Whole reference coordinates need no fraction reduction.
   Fraction::Fraction(std::int64_t numerator, std::int64_t denominator)
-    : Fraction(Integer(numerator), Integer(denominator)) {}
+    : value_(denominator == 1 ? Rational(numerator) : checkedFraction(numerator, denominator)) {}
 
-  Fraction::Fraction(const Integer &numerator, const Integer &denominator) {
-    if(denominator == 0) throw std::invalid_argument("fraction denominator is zero") ;
-    value_ = Rational(numerator, denominator) ;
-  }
+  Fraction::Fraction(const Integer &numerator, const Integer &denominator)
+    : value_(checkedFraction(numerator, denominator)) {}
 
   Fraction::Fraction(const Rational &value)
     : Fraction(boost::multiprecision::numerator(value), boost::multiprecision::denominator(value)) {}

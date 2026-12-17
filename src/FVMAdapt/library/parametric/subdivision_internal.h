@@ -26,7 +26,12 @@
 
 namespace Loci {
 namespace FVMAdapt {
+  struct VertexVolumeSplit ;
+
 namespace detail {
+  /// Certified child maps and connectivity for a hex split at all midpoints.
+  const VertexVolumeSplit &midpointHexSplit() ;
+
 
   /// Construct validated native children without face or edge correspondence.
   std::vector<Child> splitChildren(Shape shape, const TensorSplit &request) ;

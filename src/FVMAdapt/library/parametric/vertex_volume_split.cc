@@ -23,6 +23,7 @@
 #include "exact_geometry.h"
 #include "geometry_bounds.h"
 #include "geometry_validity.h"
+#include "subdivision_internal.h"
 #include <FVMAdapt/parametric/geometry_quality.h>
 
 #include <algorithm>
@@ -347,6 +348,13 @@ namespace FVMAdapt {
     return result ;
   }
 
+  const VertexVolumeSplit &detail::midpointHexSplit() {
+    // The midpoint maps are affine and need only the initial Jacobian check.
+    static const auto split = splitVertexVolume(Shape::hex, std::vector<Point>(6, {{.5, .5, 0}}),
+                                                {{.5, .5, .5}}, {0, 1}) ;
+    return split ;
+  }
+
   /// Check retained vertex-centered children against the supplied construction.
   void validateVertexVolumeSplit(Shape shape, const std::vector<Point> &faceCenters,
                                  const Point &cellCenter, JacobianCheckLimits limits) {
@@ -370,6 +378,13 @@ namespace FVMAdapt {
     const unsigned faceOffset = element.vertexCount+element.edgeCount ;
     if(points.size() != faceOffset+element.boundaryCount+1 || children.size() != element.vertexCount)
       throw std::invalid_argument("invalid accepted vertex volume counts") ;
+
+    // Reuse the certified maps only when every point and child vertex matches.
+    if(shape == Shape::hex) {
+      const auto &split = detail::midpointHexSplit() ;
+      if(points == split.points && children == childPattern(shape).children) return split ;
+    }
+
     for(const auto &point : points) exactPoint(point) ;
     for(unsigned vertex = 0; vertex < element.vertexCount; ++vertex)
       if(points[vertex] != element.vertices[vertex])

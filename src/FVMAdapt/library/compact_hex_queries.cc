@@ -26,6 +26,7 @@ namespace FVMAdapt {
 
       /// Index active hex leaves by retained plan-node ID.
       explicit LeafIndex(const HexPlan &p) : plan(p), boxes(p.leafBoxes()) {
+        indices.reserve(boxes.size()) ;
         for(unsigned i = 0; i < boxes.size(); ++i) indices.emplace(boxes[i].cell, i) ;
       }
 
@@ -45,9 +46,11 @@ namespace FVMAdapt {
         const auto descend = [&](const auto &self, const HexPlan::Box &box) -> void {
           if(!touches(box)) return ;
           if(plan.leaf(box.cell)) leaf(box, indices.at(box.cell)) ;
-          else
-            for(unsigned i = 0; i < plan.children(box.cell).size(); ++i)
+          else {
+            const auto count = plan.children(box.cell).size() ;
+            for(unsigned i = 0; i < count; ++i)
               self(self, plan.childBox(box, i)) ;
+          }
         } ;
         descend(descend, plan.rootBox()) ;
       }
@@ -101,7 +104,7 @@ namespace FVMAdapt {
 
         std::array<Point, 4> corners ;
         for(unsigned i = 0; i < 4; ++i)
-          corners[orientedVertex(Shape::quad, t.faceOrientation(f), i)] = e.vertices[e.boundaries[f].vertices[i]] ;
+          corners[detail::quadCorner(t.faceOrientation(f), i)] = e.vertices[e.boundaries[f].vertices[i]] ;
         for(unsigned d = 0; d < 3; ++d) {
           if(corners[0][d] != corners[1][d]) {
             u = d ;
@@ -136,7 +139,11 @@ namespace FVMAdapt {
 
   /// Find active leaves that are too coarse for neighboring descendants of this hex.
   std::vector<int> CompactHexCell::localRequests(unsigned difference, NeighborGrading grading) const {
+    const auto [minDepth, maxDepth] = plan.depthRange() ;
+    if(maxDepth-minDepth <= difference) return {} ;
+
     const LeafIndex index(plan) ;
+
     std::set<int> required ;
     const int dimension = 3-contactAxes(grading) ;
     for(const auto &box : index.boxes) {
@@ -275,8 +282,15 @@ namespace FVMAdapt {
   /// Find grading requests across a shared original hex face.
   std::vector<FaceBalanceRequest> hexFaceRequests(EntityId face, const CellTopology &left, const HexPlan &lp,
       const CellTopology &right, const HexPlan &rp, unsigned difference, NeighborGrading grading) {
-    const LeafIndex a(lp), b(rp) ;
     const FaceAxes af(left, face), bf(right, face) ;
+
+    // Bound every possible contact, including pairs on the same side of the face.
+    const auto [leftMin, leftMax] = lp.depthRange() ;
+    const auto [rightMin, rightMax] = rp.depthRange() ;
+    if(std::max(leftMax, rightMax)-std::min(leftMin, rightMin) <= difference) return {} ;
+
+    const LeafIndex a(lp), b(rp) ;
+
     std::set<int> ar, br ;
     const int dimension = 3-contactAxes(grading) ;
     const auto visit = [&](const LeafIndex &from, const FaceAxes &ff, std::set<int> &own,

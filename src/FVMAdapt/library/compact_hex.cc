@@ -125,8 +125,7 @@ namespace FVMAdapt {
         while(nodes[id].parent != absent) {
           const auto &node = nodes[id] ;
           const auto &parent = nodes[node.parent] ;
-          const auto v = node.corner ;
-          p = quadChildMap(v, parent.center).position(p) ;
+          p = detail::parentQuadPoint(node.corner, parent.center, p) ;
           id = node.parent ;
         }
         if(original) return original->position(p) ;
@@ -184,30 +183,14 @@ namespace FVMAdapt {
     using CellFaces = std::array<PlanFace, 6> ;
     using FaceCorners = std::array<unsigned, 4> ;
 
-    /// Return the reference connectivity of the eight isotropic hex children.
-    const VertexVolumeSplit &pattern() {
-      static const auto split = splitVertexVolume(Shape::hex, std::vector<Point>(6, {{.5, .5, 0}}), {{.5, .5, .5}}) ;
-      return split ;
-    }
-
     /// List a child face's vertices in the reference split numbering.
     FaceCorners childFace(unsigned child, unsigned face) {
       const auto &boundary = referenceElement(Shape::hex).boundaries[face] ;
+      const auto &corners = detail::midpointHexSplit().children[child].vertices ;
       FaceCorners vertices ;
       for(unsigned v = 0; v < 4; ++v)
-        vertices[v] = pattern().children[child].vertices[boundary.vertices[v]] ;
+        vertices[v] = corners[boundary.vertices[v]] ;
       return vertices ;
-    }
-
-    /// Find the rotation or reversal relating two ordered quad vertex lists.
-    unsigned orientation(const FaceCorners &local, const FaceCorners &canonical) {
-      for(unsigned o = 0; o < 8; ++o) {
-        bool match = true ;
-        for(unsigned v = 0; v < 4; ++v)
-          match = match && local[v] == canonical[orientedVertex(Shape::quad, o, v)] ;
-        if(match) return o ;
-      }
-      throw std::logic_error("invalid hex split face orientation") ;
     }
 
     /// Return the split-pattern node number of a hex edge midpoint.
@@ -224,7 +207,7 @@ namespace FVMAdapt {
       FaceCorners vertices ;
       const auto &boundary = referenceElement(Shape::hex).boundaries[face] ;
       for(unsigned v = 0; v < 4; ++v)
-        vertices[orientedVertex(Shape::quad, o, v)] = boundary.vertices[v] ;
+        vertices[detail::quadCorner(o, v)] = boundary.vertices[v] ;
       const auto a = vertices[corner] ;
       return {{a, edgePoint(a, vertices[(corner+1)%4]), 20+face, edgePoint(a, vertices[(corner+3)%4])}} ;
     }
@@ -237,13 +220,45 @@ namespace FVMAdapt {
         unsigned next = 0 ;
         for(unsigned c = 0; c < 8; ++c)
           for(unsigned f = 0; f < 6; ++f)
-            for(const auto &pair : pattern().internalFaces)
+            for(const auto &pair : detail::midpointHexSplit().internalFaces)
               if(pair.first.child == c && pair.first.boundary == f) result[next++] = pair ;
         require(next == 12, "hex construction requires twelve interior faces") ;
         return result ;
       }() ;
       return faces ;
     }
+  }
+
+  /// The four midpoint placements are identical for every quad, including curved faces.
+  Point detail::parentQuadPoint(unsigned corner, const Point &center, const Point &point) {
+    constexpr Point middle{{.5, .5, 0}} ;
+    if(center != middle) return quadChildMap(corner, center).position(point) ;
+
+    static const std::array<CornerMap, 4> children{{
+      quadChildMap(0, middle), quadChildMap(1, middle), quadChildMap(2, middle), quadChildMap(3, middle)
+    }} ;
+    return children.at(corner).position(point) ;
+  }
+
+  detail::HexBoundaryCheck::HexBoundaryCheck(const HexCellMap &cell) : map(cell) {
+    const auto &hex = referenceElement(Shape::hex) ;
+    for(unsigned v = 0; v < 8; ++v) corners[v] = map.position(hex.vertices[v]) ;
+    extent = pointExtent(corners.size(), [&](std::size_t v) { return corners[v] ; }) ;
+  }
+
+  void detail::HexBoundaryCheck::checkVertex(unsigned vertex, const Point &point) const {
+    require(mappedPointAgrees(corners[vertex], point, extent), "saved shared geometry disagrees with cell geometry") ;
+  }
+
+  /// Rotations and reflections permute the corners and leave the reference center fixed.
+  void detail::HexBoundaryCheck::checkFace(unsigned face, unsigned orientation, const QuadSamples &samples) const {
+    const auto &boundary = referenceElement(Shape::hex).boundaries[face] ;
+    for(unsigned v = 0; v < 4; ++v)
+      checkVertex(boundary.vertices[v], samples.corners[detail::quadCorner(orientation, v)]) ;
+
+    const auto center = boundaryPoint(Shape::hex, face, {{.5, .5, 0}}) ;
+    require(mappedPointAgrees(map.position(center), samples.center, extent),
+      "saved shared geometry disagrees with cell geometry") ;
   }
 
   /// Create an unsplit compact hex from its original topology and geometry.
@@ -663,11 +678,11 @@ namespace FVMAdapt {
         require(centers.faces[f] == std::array<double, 2>{{p[0], p[1]}}, "hex and face plan centers disagree") ;
       }
 
-      for(const auto &piece : pattern().boundaryPieces) {
+      for(const auto &piece : detail::midpointHexSplit().boundaryPieces) {
         const auto use = cells[parent][piece.boundary] ;
-        const auto corner = orientedVertex(Shape::quad, use.orientation, piece.corner) ;
+        const auto corner = detail::quadCorner(use.orientation, piece.corner) ;
         const auto node = trees[use.tree].nodes[use.node].children[corner] ;
-        const auto o = orientation(
+        const auto o = detail::quadOrientation(
           childFace(piece.face.child, piece.face.boundary), boundaryChild(piece.boundary, use.orientation, corner)) ;
         cells[children[piece.face.child]][piece.face.boundary] = {use.tree, node, o} ;
       }
@@ -686,22 +701,16 @@ namespace FVMAdapt {
     require(next == interior.size(), "unused hex interior face plan") ;
 
     // Check retained (including dormant) boundaries and the selected physical leaves.
-    const std::array<Point, 5> probes{{{{0,0,0}}, {{1,0,0}}, {{1,1,0}}, {{0,1,0}}, {{.5, .5, 0}}}} ;
     static const GeometryQualityOptions affineSamples{{{{.5,.5,.5}}}, 1} ;
     bool sourceProved = false ;
     for(HexPlan::Cell id = 0; id < cells.size(); ++id) {
       const HexCellMap map(*source, plan, id) ;
-      const auto &hex = referenceElement(Shape::hex) ;
-      const double extent = detail::pointExtent(8, [&](std::size_t v) {
-        return map.position(hex.vertices[v]) ;
-      }) ;
-
+      const detail::HexBoundaryCheck check(map) ;
       for(unsigned f = 0; f < 6; ++f) {
         const auto use = cells[id][f] ;
-        for(const auto &p : probes)
-          require(detail::mappedPointAgrees(map.position(boundaryPoint(Shape::hex, f, p)),
-            trees.at(use.tree).position(use.node, orientPoint(Shape::quad, use.orientation, p)), extent),
-            "saved shared geometry disagrees with cell geometry") ;
+        const auto &tree = trees.at(use.tree) ;
+        const detail::QuadSamples samples([&](const Point &p) { return tree.position(use.node, p) ; }) ;
+        check.checkFace(f, use.orientation, samples) ;
       }
 
       if(plan.active(id) && plan.leaf(id)) {

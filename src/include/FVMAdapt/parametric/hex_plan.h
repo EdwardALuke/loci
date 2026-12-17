@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace Loci {
 namespace FVMAdapt {
@@ -134,6 +135,9 @@ namespace FVMAdapt {
     Cell findLeaf(const std::array<std::uint32_t, 3> &point) const ;
 
     std::size_t leafCount() const ;
+
+    /// Minimum and maximum depths of the active leaves.
+    std::pair<unsigned, unsigned> depthRange() const ;
 
     /// Currently selected retained children, including dormant ones.
     NodeRange children(Cell cell) const ;
