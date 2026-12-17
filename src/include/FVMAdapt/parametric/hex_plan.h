@@ -189,6 +189,7 @@ namespace FVMAdapt {
     const GeometryMap &source_ ;
     const HexPlan &plan_ ;
     HexPlan::Cell cell_ ;
+    std::vector<std::array<Point, 8>> placements_ ; ///< Non-midpoint corners from leaf to root.
 
   public:
     HexCellMap(const GeometryMap &source, const HexPlan &plan, HexPlan::Cell cell) ;
@@ -197,6 +198,9 @@ namespace FVMAdapt {
 
     /// An affine corner source and midpoint-only ancestry give a constant Jacobian.
     bool affine() const ;
+
+    /// Prepare fixed reference corners for repeated evaluations of this cell.
+    void prepareSamples() ;
 
     MapValue evaluate(const Point &point) const override ;
 

@@ -234,10 +234,20 @@ namespace FVMAdapt {
     constexpr Point middle{{.5, .5, 0}} ;
     if(center != middle) return quadChildMap(corner, center).position(point) ;
 
-    static const std::array<CornerMap, 4> children{{
-      quadChildMap(0, middle), quadChildMap(1, middle), quadChildMap(2, middle), quadChildMap(3, middle)
-    }} ;
-    return children.at(corner).position(point) ;
+    // Each child covers one quarter of the square, rotated to start at its corner.
+    const double u = .5*point[0], v = .5*point[1] ;
+    switch(corner) {
+    case 0: return {{u, v, 0}} ;
+    case 1: return {{1-v, u, 0}} ;
+    case 2: return {{1-u, 1-v, 0}} ;
+    case 3: return {{v, 1-u, 0}} ;
+    default: throw std::out_of_range("quad child corner") ;
+    }
+  }
+
+  GeometryQuality detail::sampleHex(const HexCellMap &map) {
+    static const GeometryQualityOptions center{{{{.5,.5,.5}}}, 1} ;
+    return map.affine() ? geometryQuality(map, center) : geometryQuality(map) ;
   }
 
   detail::HexBoundaryCheck::HexBoundaryCheck(const HexCellMap &cell) : map(cell) {
@@ -248,6 +258,14 @@ namespace FVMAdapt {
 
   void detail::HexBoundaryCheck::checkVertex(unsigned vertex, const Point &point) const {
     require(mappedPointAgrees(corners[vertex], point, extent), "saved shared geometry disagrees with cell geometry") ;
+  }
+
+  detail::QuadSamples detail::HexBoundaryCheck::faceSamples(unsigned face) const {
+    const auto &boundary = referenceElement(Shape::hex).boundaries[face] ;
+    QuadSamples result ;
+    for(unsigned v = 0; v < 4; ++v) result.corners[v] = corners[boundary.vertices[v]] ;
+    result.center = map.position(boundaryPoint(Shape::hex, face, {{.5,.5,0}})) ;
+    return result ;
   }
 
   /// Rotations and reflections permute the corners and leave the reference center fixed.
@@ -701,7 +719,6 @@ namespace FVMAdapt {
     require(next == interior.size(), "unused hex interior face plan") ;
 
     // Check retained (including dormant) boundaries and the selected physical leaves.
-    static const GeometryQualityOptions affineSamples{{{{.5,.5,.5}}}, 1} ;
     bool sourceProved = false ;
     for(HexPlan::Cell id = 0; id < cells.size(); ++id) {
       const HexCellMap map(*source, plan, id) ;
@@ -714,7 +731,7 @@ namespace FVMAdapt {
       }
 
       if(plan.active(id) && plan.leaf(id)) {
-        const auto quality = map.affine() ? geometryQuality(map, affineSamples) : geometryQuality(map) ;
+        const auto quality = detail::sampleHex(map) ;
         require(!quality.invalidEvaluation, "invalid compact hex leaf evaluation") ;
         if(quality.status != GeometryQualityStatus::sampled) {
           if(!sourceProved)

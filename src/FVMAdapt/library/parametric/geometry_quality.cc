@@ -31,6 +31,38 @@
 
 namespace Loci {
 namespace FVMAdapt {
+  namespace {
+    /// Add two finite coordinates and report whether the sum is exact.
+    bool exactSum(double a, double b, double &sum) {
+      sum = a+b ;
+      const double part = sum-a ;
+      if(!std::isfinite(sum) || !std::isfinite(part)) return false ;
+      return (a-(sum-part))+(b-part) == 0 ;
+    }
+  }
+
+  bool detail::affineCorners(const GeometryMap &map) {
+    const auto *corner = dynamic_cast<const CornerMap*>(&map) ;
+    if(!corner || (map.shape() != Shape::hex && map.shape() != Shape::quad)) return false ;
+    const auto &p = corner->corners() ;
+    const auto &e = referenceElement(map.shape()) ;
+    std::array<Point, 3> edges ;
+    const unsigned ends[3] = {1,3,4} ;
+
+    // Require exact edge differences and sums; uncertain cases use the full geometry checks.
+    for(unsigned j = 0; j < e.dimension; ++j)
+      for(unsigned d = 0; d < 3; ++d)
+        if(!exactSum(p[ends[j]][d], -p[0][d], edges[j][d])) return false ;
+    for(unsigned v = 0; v < e.vertexCount; ++v)
+      for(unsigned d = 0; d < 3; ++d) {
+        double value = p[0][d] ;
+        for(unsigned j = 0; j < e.dimension; ++j)
+          if(e.vertices[v][j] == 1 && !exactSum(value, edges[j][d], value)) return false ;
+        if(value != p[v][d]) return false ;
+      }
+    return true ;
+  }
+
   /// Bound the trilinear hex Jacobian using outward-rounded edge derivatives.
   bool positiveHexJacobian(const std::vector<Point> &corners) {
     if(corners.size() != 8)

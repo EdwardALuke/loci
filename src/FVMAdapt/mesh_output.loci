@@ -41,7 +41,7 @@ namespace {
   namespace P = Loci::FVMAdapt ;
 
   /// Number each distinct point once, then translate the indexed face loops.
-  void numberIndexedFaces(const Loci::FineFaces &points, const Loci::FineFaces &faces,
+  void numberIndexedFaces(const NodeRecords &points, const Loci::FineFaces &faces,
                           const ParametricNodeNumbers &numbers, int leftOffset, int rightOffset,
                           int boundary, Loci::FineFaces &output) {
     const auto nodes = numbers.number(points) ;
@@ -59,7 +59,7 @@ namespace {
   }
 
   /// Append the shared point identities supplied by one original edge or face.
-  void appendNodeKeys(const Loci::FineFaces &record, std::vector<ParametricNodeKey> &points) {
+  void appendNodeKeys(const NodeRecords &record, std::vector<ParametricNodeKey> &points) {
     auto keys = decodeParametricNodeKeys(record) ;
     points.insert(points.end(), std::make_move_iterator(keys.begin()), std::make_move_iterator(keys.end())) ;
   }

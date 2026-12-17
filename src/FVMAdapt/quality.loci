@@ -36,14 +36,14 @@ namespace {
       vertices.emplace(file, point) ;
     }
 
-    void add(const Loci::FineFaces &keys, const Loci::FineNodes &positions) {
+    void add(const Q::NodeRecords &keys, const Loci::FineNodes &positions) {
       if(keys.size() != positions.size())
         throw std::invalid_argument("output node positions differ from keys") ;
       numbers.add(keys, nodes.size()) ;
       nodes.insert(nodes.end(), positions.begin(), positions.end()) ;
     }
 
-    Loci::FineNodes resolve(const Loci::FineFaces &keys) const {
+    Loci::FineNodes resolve(const Q::NodeRecords &keys) const {
       const auto indices = numbers.number(keys) ;
       Loci::FineNodes result ;
       result.reserve(indices.size()) ;

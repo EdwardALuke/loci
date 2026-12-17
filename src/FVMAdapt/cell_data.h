@@ -23,21 +23,25 @@ namespace FVMAdapt {
 
   class HexPlan ;
 
-  /// Node keys in original-entity ownership order, for Loci stores.
-  /// Each row: entity kind, original ID, three numerator/denominator pairs, retained local ID.
-  Loci::FineFaces encodeParametricNodeKeys(const std::vector<ParametricNodeKey> &keys) ;
+  /// Entity kind, original ID, three numerator/denominator pairs and a local ID.
+  using NodeRecord = Loci::Array<int, 9> ;
+  using NodeRecords = std::vector<NodeRecord> ;
 
-  std::vector<ParametricNodeKey> decodeParametricNodeKeys(const Loci::FineFaces &record) ;
+  /// Pack node keys in ownership order for Loci stores.
+  NodeRecords encodeParametricNodeKeys(const std::vector<ParametricNodeKey> &keys) ;
+
+  std::vector<ParametricNodeKey> decodeParametricNodeKeys(const NodeRecords &record) ;
 
   /// Unique node records and face rows [left leaf, right leaf, node indices...].
   struct IndexedFaces {
-    Loci::FineFaces nodes, faces ;
+    NodeRecords nodes ;
+    Loci::FineFaces faces ;
   } ;
 
   /// Faces of one original cell or face, with positions in owned-node order.
   struct MeshOutput {
     IndexedFaces mesh ;
-    Loci::FineFaces ownedNodes ;
+    NodeRecords ownedNodes ;
     std::vector<Point> positions ;
     std::vector<FacePatch> patches ;
     std::string patchError ; ///< Patch failure leaves the mesh output available.
@@ -56,12 +60,12 @@ namespace FVMAdapt {
   IndexedFaces indexOutputFaces(const std::vector<ParametricOutputFace> &faces) ;
 
   /// Select one original entity's node records, preserving their order.
-  Loci::FineFaces ownedOutputNodes(const Loci::FineFaces &nodes, EntityKind kind, EntityId owner) ;
+  NodeRecords ownedOutputNodes(const NodeRecords &nodes, EntityKind kind, EntityId owner) ;
 
   /// Output numbers from sorted owner records, borrowed unchanged for this object's lifetime.
   class ParametricNodeNumbers {
     struct Owner {
-      const Loci::FineFaces *record ;
+      const NodeRecords *record ;
       int offset ; ///< Output number of the first owned row.
       bool local ; ///< Every row uses a retained local ID rather than reference coordinates.
     } ;
@@ -69,15 +73,15 @@ namespace FVMAdapt {
     std::vector<Owner> owners_ ;
 
     /// Look up a validated nine-integer node row.
-    int find(const int *row) const ;
+    int find(const NodeRecord &row) const ;
 
   public:
-    void add(const Loci::FineFaces &record, int offset) ;
+    void add(const NodeRecords &record, int offset) ;
 
     int at(const ParametricNodeKey &key) const ;
 
     /// Number encoded nodes directly; original vertices retain their input IDs.
-    std::vector<int> number(const Loci::FineFaces &nodes) const ;
+    std::vector<int> number(const NodeRecords &nodes) const ;
   } ;
 
   /// Parsed controls shared by every cell in one adaptation query.
@@ -284,10 +288,10 @@ namespace FVMAdapt {
         std::vector<Point> *ownedPositions = nullptr) const ;
 
     /// Evaluate supplied canonical node records on the native root map.
-    std::vector<Point> nativePositions(const std::vector<int> &topology, const Loci::FineFaces &nodes) const ;
+    std::vector<Point> nativePositions(const std::vector<int> &topology, const NodeRecords &nodes) const ;
 
     /// Describe indexed native faces without reconstructing their connectivity.
-    std::vector<FacePatch> nativePatches(const std::vector<int> &topology, const Loci::FineFaces &nodes,
+    std::vector<FacePatch> nativePatches(const std::vector<int> &topology, const NodeRecords &nodes,
         const Loci::FineFaces &faces, const EntityId *originalFace = nullptr) const ;
 
     bool compactHex() const ;

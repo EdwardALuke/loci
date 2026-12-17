@@ -131,12 +131,17 @@ namespace FVMAdapt {
       std::array<Point, 4> corners ;
       Point center ;
 
+      QuadSamples() = default ;
+
       template<class Position> explicit QuadSamples(const Position &position) {
         const auto &quad = referenceElement(Shape::quad) ;
         for(unsigned v = 0; v < 4; ++v) corners[v] = position(quad.vertices[v]) ;
         center = position(Point{{.5, .5, 0}}) ;
       }
     } ;
+
+    /// A constant Jacobian needs only one sample.
+    GeometryQuality sampleHex(const HexCellMap &map) ;
 
     /// Compare independent vertex and face positions with one evaluation of each hex corner.
     class HexBoundaryCheck {
@@ -148,6 +153,9 @@ namespace FVMAdapt {
       explicit HexBoundaryCheck(const HexCellMap &cell) ;
 
       void checkVertex(unsigned vertex, const Point &point) const ;
+
+      /// Samples for an interior face defined by this cell in its own vertex order.
+      QuadSamples faceSamples(unsigned face) const ;
 
       void checkFace(unsigned face, unsigned orientation, const QuadSamples &samples) const ;
     } ;

@@ -21,6 +21,7 @@
 
 #include <FVMAdapt/parametric/geometry_center.h>
 #include <FVMAdapt/parametric/surface_map.h>
+#include "geometry_validity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -102,6 +103,14 @@ namespace FVMAdapt {
         a[d] = value.jacobian[0][d]/scale ;
         b[d] = value.jacobian[1][d]/scale ;
       }
+    }
+
+    /// A midpoint subdivision preserves an affine quad.
+    bool affineQuad(const GeometryMap &face) {
+      if(face.shape() != Shape::quad) return false ;
+      if(const auto *child = dynamic_cast<const RestrictedMap *>(&face))
+        return detail::affineCorners(*child->referenceMap()) && affineQuad(*child->parent()) ;
+      return detail::affineCorners(face) ;
     }
 
     // Targets use (physical position - first corner)/scale. The face target also supplies a starting coordinate.
@@ -400,6 +409,9 @@ namespace FVMAdapt {
       throw std::invalid_argument("face center requires a surface") ;
     if(method != CenterMethod::reference && method != CenterMethod::weighted && method != CenterMethod::integrated)
       throw std::invalid_argument("unknown face center method") ;
+
+    // Opposite edges of a parallelogram have equal weights.
+    if(method == CenterMethod::weighted && affineQuad(geometry)) method = CenterMethod::reference ;
 
     const auto referenceCorners = geometry.referenceCorners() ;
     Point q = shape == Shape::triangle ? Point{{1./3, 1./3, 0}} : Point{{.5, .5, 0}} ;

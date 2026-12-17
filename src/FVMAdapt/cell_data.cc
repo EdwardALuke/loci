@@ -13,16 +13,12 @@
 namespace Loci {
 namespace FVMAdapt {
   namespace {
-    /// Borrow a node row; callers check its width before accessing fields.
+    /// Read a packed node key without reconstructing its exact coordinates.
     class NodeRecordView {
-      const int *values_ ;
+      const NodeRecord &values_ ;
 
     public:
-      static constexpr std::size_t width = 9 ;
-
-      explicit NodeRecordView(const int *values) : values_(values) {}
-
-      const int *data() const { return values_ ; }
+      explicit NodeRecordView(const NodeRecord &values) : values_(values) {}
 
       int kind() const { return values_[0] ; }
 
@@ -39,11 +35,22 @@ namespace FVMAdapt {
       }
     } ;
 
+    /// The owner and the face loops use the same point identity.
+    NodeRecord encodeNodeKey(const ParametricNodeKey &key) {
+      NodeRecord row ;
+      row[0] = int(key.reference.kind) ;
+      row[1] = int(key.reference.entity) ;
+      for(unsigned d = 0; d < 3; ++d) {
+        row[2+2*d] = checkedExactInteger<int>(key.reference.point[d].numerator()) ;
+        row[3+2*d] = checkedExactInteger<int>(key.reference.point[d].denominator()) ;
+      }
+      row[8] = key.local ;
+      return row ;
+    }
+
     /// Validate the packed form before comparing integer fractions or reading ownership.
-    NodeRecordView checkedNodeRecord(const std::vector<int> &row) {
-      if(row.size() != NodeRecordView::width)
-        throw std::invalid_argument("invalid parametric node record") ;
-      const NodeRecordView node(row.data()) ;
+    NodeRecordView checkedNodeRecord(const NodeRecord &row) {
+      const NodeRecordView node(row) ;
       if(node.kind() < 0 || node.kind() > 3 || node.owner() < 0 ||
           node.denominator(0) <= 0 || node.denominator(1) <= 0 || node.denominator(2) <= 0)
         throw std::invalid_argument("invalid parametric node record") ;
@@ -52,13 +59,11 @@ namespace FVMAdapt {
   }
 
   /// Decode original-entity node identities and exact reference coordinates from integer rows.
-  std::vector<ParametricNodeKey> decodeParametricNodeKeys(const Loci::FineFaces &record) {
+  std::vector<ParametricNodeKey> decodeParametricNodeKeys(const NodeRecords &record) {
     std::vector<ParametricNodeKey> keys ;
     keys.reserve(record.size()) ;
     for(const auto &row : record) {
-      if(row.size() != NodeRecordView::width)
-        throw std::invalid_argument("invalid parametric node record") ;
-      const NodeRecordView node(row.data()) ;
+      const NodeRecordView node(row) ;
       if(node.kind() < 0 || node.kind() > 3 || node.owner() < 0)
         throw std::invalid_argument("invalid parametric node record") ;
       keys.push_back({{EntityKind(node.kind()), EntityId(node.owner()),
@@ -69,22 +74,10 @@ namespace FVMAdapt {
   }
 
   /// Encode original-entity node identities and exact reference coordinates for Loci stores.
-  Loci::FineFaces encodeParametricNodeKeys(const std::vector<ParametricNodeKey> &keys) {
-    Loci::FineFaces record ;
+  NodeRecords encodeParametricNodeKeys(const std::vector<ParametricNodeKey> &keys) {
+    NodeRecords record ;
     record.reserve(keys.size()) ;
-    for(const auto &key : keys) {
-      std::vector<int> row ;
-      row.reserve(NodeRecordView::width) ;
-      row.push_back(int(key.reference.kind)) ;
-      row.push_back(int(key.reference.entity)) ;
-
-      for(const auto &coordinate : key.reference.point) {
-        row.push_back(checkedExactInteger<int>(coordinate.numerator())) ;
-        row.push_back(checkedExactInteger<int>(coordinate.denominator())) ;
-      }
-      row.push_back(key.local) ;
-      record.push_back(std::move(row)) ;
-    }
+    for(const auto &key : keys) record.push_back(encodeNodeKey(key)) ;
     return record ;
   }
 
@@ -103,10 +96,10 @@ namespace FVMAdapt {
 
     /// Encode the unique point table and retain the producer's face indices.
     IndexedFaces encodeIndexedFaces(IndexedMeshFaces mesh) {
-      std::vector<ParametricNodeKey> keys ;
-      keys.reserve(mesh.nodes.size()) ;
-      for(auto &key : mesh.nodes) keys.push_back({std::move(key), -1}) ;
-      return {encodeParametricNodeKeys(keys), std::move(mesh.faces)} ;
+      NodeRecords nodes ;
+      nodes.reserve(mesh.nodes.size()) ;
+      for(auto &key : mesh.nodes) nodes.push_back(encodeNodeKey({std::move(key), -1})) ;
+      return {std::move(nodes), std::move(mesh.faces)} ;
     }
 
     /// Evaluate only this cell's or face's owned nodes, using the assembled reference coordinates.
@@ -236,15 +229,13 @@ namespace FVMAdapt {
     if(indices.size() > std::size_t(std::numeric_limits<int>::max()))
       throw std::length_error("too many indexed output nodes") ;
 
-    std::vector<ParametricNodeKey> keys ;
-    keys.reserve(indices.size()) ;
+    IndexedFaces result ;
+    result.nodes.reserve(indices.size()) ;
     for(auto &entry : indices) {
-      entry.second = int(keys.size()) ;
-      keys.push_back(entry.first) ;
+      entry.second = int(result.nodes.size()) ;
+      result.nodes.push_back(encodeNodeKey(entry.first)) ;
     }
 
-    IndexedFaces result ;
-    result.nodes = encodeParametricNodeKeys(keys) ;
     result.faces.reserve(faces.size()) ;
     for(const auto &face : faces) {
       std::vector<int> row{face.left, face.right} ;
@@ -256,12 +247,10 @@ namespace FVMAdapt {
   }
 
   /// Keep only node records owned by the requested original entity.
-  Loci::FineFaces ownedOutputNodes(const Loci::FineFaces &nodes, EntityKind kind, EntityId owner) {
-    Loci::FineFaces result ;
+  NodeRecords ownedOutputNodes(const NodeRecords &nodes, EntityKind kind, EntityId owner) {
+    NodeRecords result ;
     for(const auto &row : nodes) {
-      if(row.size() != NodeRecordView::width)
-        throw std::invalid_argument("invalid indexed output node") ;
-      if(NodeRecordView(row.data()).hasOwner(kind, owner)) result.push_back(row) ;
+      if(NodeRecordView(row).hasOwner(kind, owner)) result.push_back(row) ;
     }
     return result ;
   }
@@ -269,8 +258,8 @@ namespace FVMAdapt {
   namespace {
     /// Order node records by owner, exact coordinates, and local node ID.
     struct NodeRecordLess {
-      template<class A, class B> bool operator()(const A &a, const B &b) const {
-        const NodeRecordView first(a.data()), second(b.data()) ;
+      bool operator()(const NodeRecord &a, const NodeRecord &b) const {
+        const NodeRecordView first(a), second(b) ;
         if(first.kind() != second.kind()) return first.kind() < second.kind() ;
         if(first.owner() != second.owner()) return first.owner() < second.owner() ;
         // Products of signed 32-bit numerators and positive denominators fit in 64 bits.
@@ -285,20 +274,20 @@ namespace FVMAdapt {
     } ;
 
     /// Compare the owning entity of a node record with a requested owner.
-    bool nodeOwnerLess(const std::vector<int> &row, EntityKind kind, EntityId entity) {
-      const NodeRecordView node(row.data()) ;
+    bool nodeOwnerLess(const NodeRecord &row, EntityKind kind, EntityId entity) {
+      const NodeRecordView node(row) ;
       return node.kind() != int(kind) ? node.kind() < int(kind) : EntityId(node.owner()) < entity ;
     }
   }
 
   /// Borrow one owner's ordered node records and assign their output-number offset.
-  void ParametricNodeNumbers::add(const Loci::FineFaces &record, int offset) {
+  void ParametricNodeNumbers::add(const NodeRecords &record, int offset) {
     if(record.empty()) return ;
     if(offset < 0 || record.size()-1 > std::size_t(std::numeric_limits<int>::max()-offset))
       throw std::overflow_error("parametric node numbers exceed output range") ;
     const NodeRecordLess less ;
     bool local = true ;
-    const NodeRecordView first(record.front().data()) ;
+    const NodeRecordView first(record.front()) ;
     for(std::size_t i = 0; i < record.size(); ++i) {
       const auto &row = record[i] ;
       const auto node = checkedNodeRecord(row) ;
@@ -312,7 +301,7 @@ namespace FVMAdapt {
     const auto owner = std::lower_bound(owners_.begin(), owners_.end(), entity, [&](const Owner &item, EntityId id) {
       return nodeOwnerLess(item.record->front(), kind, id) ;
     }) ;
-    if(owner != owners_.end() && NodeRecordView(owner->record->front().data()).hasOwner(kind, entity)) {
+    if(owner != owners_.end() && NodeRecordView(owner->record->front()).hasOwner(kind, entity)) {
       if(owner->offset != offset || owner->record->size() != record.size())
         throw std::logic_error("parametric node owner has conflicting output numbers") ;
       if(owner->record != &record)
@@ -328,48 +317,43 @@ namespace FVMAdapt {
   int ParametricNodeNumbers::at(const ParametricNodeKey &key) const {
     if(key.reference.entity > EntityId(std::numeric_limits<int>::max()))
       throw std::out_of_range("parametric output node owner is absent") ;
-    std::array<int, NodeRecordView::width> row{{int(key.reference.kind), int(key.reference.entity), 0, 1, 0, 1, 0, 1, key.local}} ;
-    for(unsigned d = 0; d < 3; ++d) {
-      row[2+2*d] = checkedExactInteger<int>(key.reference.point[d].numerator()) ;
-      row[3+2*d] = checkedExactInteger<int>(key.reference.point[d].denominator()) ;
-    }
-    return find(row.data()) ;
+    return find(encodeNodeKey(key)) ;
   }
 
   /// Number packed rows without constructing exact-coordinate objects.
-  std::vector<int> ParametricNodeNumbers::number(const Loci::FineFaces &nodes) const {
+  std::vector<int> ParametricNodeNumbers::number(const NodeRecords &nodes) const {
     std::vector<int> result ;
     result.reserve(nodes.size()) ;
     for(const auto &row : nodes) {
       const auto node = checkedNodeRecord(row) ;
-      result.push_back(node.kind() == int(EntityKind::vertex) ? node.owner() : find(node.data())) ;
+      result.push_back(node.kind() == int(EntityKind::vertex) ? node.owner() : find(row)) ;
     }
     return result ;
   }
 
   /// Search the owning entity, then its ordered node rows.
-  int ParametricNodeNumbers::find(const int *values) const {
-    const NodeRecordView key(values) ;
+  int ParametricNodeNumbers::find(const NodeRecord &row) const {
+    const NodeRecordView key(row) ;
     const auto kind = EntityKind(key.kind()) ;
     const auto entity = EntityId(key.owner()) ;
     const auto owner = std::lower_bound(owners_.begin(), owners_.end(), entity, [&](const Owner &item, EntityId id) {
       return nodeOwnerLess(item.record->front(), kind, id) ;
     }) ;
-    if(owner == owners_.end() || !NodeRecordView(owner->record->front().data()).hasOwner(kind, entity))
+    if(owner == owners_.end() || !NodeRecordView(owner->record->front()).hasOwner(kind, entity))
       throw std::out_of_range("parametric output node owner is absent") ;
 
     const auto &record = *owner->record ;
     auto node = record.end() ;
     if(owner->local && key.localId() >= 0 && key.numerator(0) == 0 && key.numerator(1) == 0 && key.numerator(2) == 0) {
       node = std::lower_bound(record.begin(), record.end(), key.localId(), [](const auto &row, int local) {
-        return NodeRecordView(row.data()).localId() < local ;
+        return NodeRecordView(row).localId() < local ;
       }) ;
-      if(node == record.end() || NodeRecordView(node->data()).localId() != key.localId())
+      if(node == record.end() || NodeRecordView(*node).localId() != key.localId())
         throw std::out_of_range("parametric output node is absent") ;
     } else {
       const NodeRecordLess less ;
-      node = std::lower_bound(record.begin(), record.end(), key, less) ;
-      if(node == record.end() || less(key, *node))
+      node = std::lower_bound(record.begin(), record.end(), row, less) ;
+      if(node == record.end() || less(row, *node))
         throw std::out_of_range("parametric output node is absent") ;
     }
 
@@ -1124,7 +1108,7 @@ namespace FVMAdapt {
   }
 
   /// Evaluate canonical face or cell points in their native root coordinates.
-  std::vector<Point> ParametricCellData::nativePositions(const std::vector<int> &topology, const Loci::FineFaces &nodes) const {
+  std::vector<Point> ParametricCellData::nativePositions(const std::vector<int> &topology, const NodeRecords &nodes) const {
     if(!nativeOutput())
       throw std::invalid_argument("output positions require a native cell") ;
     const auto source = decodeParametricTopology(topology) ;
@@ -1142,7 +1126,7 @@ namespace FVMAdapt {
   }
 
   /// Evaluate patches on already assembled polygons, preserving their order.
-  std::vector<FacePatch> ParametricCellData::nativePatches(const std::vector<int> &topology, const Loci::FineFaces &nodes,
+  std::vector<FacePatch> ParametricCellData::nativePatches(const std::vector<int> &topology, const NodeRecords &nodes,
       const Loci::FineFaces &faces, const EntityId *originalFace) const {
     if(!nativeOutput()) throw std::invalid_argument("output patches require a native cell") ;
     if(nativeHex())

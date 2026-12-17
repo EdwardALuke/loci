@@ -16,6 +16,9 @@ namespace FVMAdapt {
   struct JacobianCheckLimits ;
 
 namespace detail {
+  /// True for a quad or hex whose corners prove an exact affine map.
+  bool affineCorners(const GeometryMap &map) ;
+
   /// Bound the native Jacobian of a standard cubic source map.
   GeometryValidity cubicValidity(const GeometryMap &geometry, JacobianCheckLimits limits, std::size_t &remaining) ;
 

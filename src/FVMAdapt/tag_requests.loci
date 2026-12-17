@@ -15,7 +15,7 @@ using namespace Loci::FVMAdapt ;
 
 namespace {
   /// Associate accepted node keys with tags and reject conflicting values.
-  void addNodeTags(const Loci::FineFaces &record, const std::vector<char> &tags, std::map<ParametricNodeKey, char> &marking) {
+  void addNodeTags(const NodeRecords &record, const std::vector<char> &tags, std::map<ParametricNodeKey, char> &marking) {
     const auto keys = decodeParametricNodeKeys(record) ;
     if(keys.size() != tags.size())
       throw std::invalid_argument("parametric node tag count differs from accepted nodes") ;
@@ -29,13 +29,13 @@ namespace {
 }
 
 /// Keys of existing refinement nodes on each original edge, in tag order.
-$type initialEdgeNodeKeys store<Loci::FineFaces> ;
+$type initialEdgeNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Keys of existing refinement nodes inside each original cell, in tag order.
-$type initialCellNodeKeys store<Loci::FineFaces> ;
+$type initialCellNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Keys of existing refinement nodes inside each original face, in tag order.
-$type initialFaceNodeKeys store<Loci::FineFaces> ;
+$type initialFaceNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 /// Accepted source-edge intervals for node-tag numbering.
 $type parametricTagEdges store<Loci::FineFaces> ;
@@ -85,7 +85,7 @@ $rule pointwise(initialEdgeNodeKeys <- parametricTagEdges, fileNumber(edge2node)
 }
 
 /// Give the tagging rules one local node order, including shared faces and edges.
-$type initialParametricNodeKeys store<Loci::FineFaces> ;
+$type initialParametricNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 $rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialEdgeNodeKeys), constraint(edge2node->pos) {
   $initialParametricNodeKeys = $initialEdgeNodeKeys ;

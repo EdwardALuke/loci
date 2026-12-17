@@ -3,6 +3,7 @@
 #include <FVMAdapt/parametric/hex_plan.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include "record_io.h"
+#include "geometry_validity.h"
 #include "subdivision_internal.h"
 
 #include <algorithm>
@@ -162,41 +163,10 @@ namespace FVMAdapt {
       }
     } ;
 
-    /// Add two finite coordinates and report whether the sum is exact.
-    bool exactSum(double a, double b, double &sum) {
-      sum = a+b ;
-      const double part = sum-a ;
-      if(!std::isfinite(sum) || !std::isfinite(part)) return false ;
-      return (a-(sum-part))+(b-part) == 0 ;
-    }
-
-    /// Prove that the supplied hex corners form an exact affine image of the cube.
-    bool affineCorners(const GeometryMap &map) {
-      const auto *corner = dynamic_cast<const CornerMap*>(&map) ;
-      if(!corner || corner->shape() != Shape::hex) return false ;
-      const auto &p = corner->corners() ;
-      const auto &e = referenceElement(Shape::hex) ;
-      std::array<Point, 3> edges ;
-      const unsigned ends[3] = {1,3,4} ;
-
-      // Require exact edge differences and sums; uncertain cases use the full geometry checks.
-      for(unsigned j = 0; j < 3; ++j)
-        for(unsigned d = 0; d < 3; ++d)
-          if(!exactSum(p[ends[j]][d], -p[0][d], edges[j][d])) return false ;
-      for(unsigned v = 0; v < 8; ++v)
-        for(unsigned d = 0; d < 3; ++d) {
-          double value = p[0][d] ;
-          for(unsigned j = 0; j < 3; ++j)
-            if(e.vertices[v][j] == 1 && !exactSum(value, edges[j][d], value)) return false ;
-          if(value != p[v][d]) return false ;
-        }
-      return true ;
-    }
-
     /// Recognize an affine hex map for constant-Jacobian assessment.
     bool affineHex(const GeometryMap &map) {
       if(const auto *cell = dynamic_cast<const HexCellMap*>(&map)) return cell->affine() ;
-      return affineCorners(map) ;
+      return detail::affineCorners(map) ;
     }
 
     /// Place a face-local point in the parent reference cube.
@@ -722,7 +692,7 @@ namespace FVMAdapt {
 
   /// Recognize an affine source with only midpoint constructions in its ancestry.
   bool HexCellMap::affine() const {
-    if(!affineCorners(source_)) return false ;
+    if(!detail::affineCorners(source_)) return false ;
     auto cell = cell_ ;
     while(cell != HexPlan::root) {
       const auto &split = plan_.data_->splits[(cell-1)/8] ;
@@ -732,15 +702,35 @@ namespace FVMAdapt {
     return true ;
   }
 
+  /// Midpoint placements already use a common table.
+  void HexCellMap::prepareSamples() {
+    placements_.clear() ;
+    auto cell = cell_ ;
+    while(cell != HexPlan::root) {
+      const auto &split = plan_.data_->splits[(cell-1)/8] ;
+      if(split.centers != HexPlan::absent) {
+        if(placements_.empty()) placements_.reserve(plan_.depth(cell_)) ;
+        placements_.push_back(childCorners(plan_.data_->centers[split.centers], (cell-1)%8)) ;
+      }
+      cell = split.parent ;
+    }
+  }
+
   /// Compose accepted child placements and evaluate the original hex map.
   MapValue HexCellMap::evaluate(const Point &point) const {
     MapValue local{point, {{{{1,0,0}}, {{0,1,0}}, {{0,0,1}}}}, true} ;
+    auto next = placements_.begin() ;
     auto cell = cell_ ;
     while(cell != HexPlan::root) {
       const auto &split = plan_.data_->splits[(cell-1)/8] ;
       const unsigned ordinal = (cell-1)%8 ;
-      const auto placement = split.centers == HexPlan::absent ? childValue(split.directions, ordinal, local.position)
-        : evaluateHexCorners(childCorners(plan_.data_->centers[split.centers], ordinal), local.position) ;
+      MapValue placement ;
+      if(split.centers == HexPlan::absent)
+        placement = childValue(split.directions, ordinal, local.position) ;
+      else if(next != placements_.end())
+        placement = evaluateHexCorners(*next++, local.position) ;
+      else
+        placement = evaluateHexCorners(childCorners(plan_.data_->centers[split.centers], ordinal), local.position) ;
       local = composeMapValues(placement, local) ;
       cell = split.parent ;
     }
@@ -750,13 +740,15 @@ namespace FVMAdapt {
   /// Evaluate physical position without retaining intermediate derivatives.
   Point HexCellMap::position(const Point &point) const {
     auto local = point ;
+    auto next = placements_.begin() ;
     auto cell = cell_ ;
     while(cell != HexPlan::root) {
       const auto &split = plan_.data_->splits[(cell-1)/8] ;
       const unsigned ordinal = (cell-1)%8 ;
-      if(split.centers != HexPlan::absent)
-        local = hexCornerPosition(childCorners(plan_.data_->centers[split.centers], ordinal), local) ;
-      else if(split.directions)
+      if(split.centers != HexPlan::absent) {
+        if(next != placements_.end()) local = hexCornerPosition(*next++, local) ;
+        else local = hexCornerPosition(childCorners(plan_.data_->centers[split.centers], ordinal), local) ;
+      } else if(split.directions)
         local = tensorValue(split.directions, ordinal, local).position ;
       else
         local = midpointPosition(midpointPlacement(ordinal), local) ;
