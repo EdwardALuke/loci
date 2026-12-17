@@ -1,16 +1,16 @@
 // Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
 // Cell refinement and cell-interior output from compact hex plans.
 #include "compact_hex.h"
-#include <FVMAdapt/cell.h>
 #include "parametric/face_plan_io.h"
 #include "parametric/geometry_validity.h"
+#include "parametric/subdivision_internal.h"
 
-#include <set>
+#include <optional>
 
 namespace Loci {
 namespace FVMAdapt {
   namespace {
-    constexpr unsigned absent = std::numeric_limits<unsigned>::max() ;
+    using detail::absent ;
     using Quad = std::array<unsigned, 4> ;
 
     void require(bool ok, const char *message) { if(!ok) throw std::invalid_argument(message) ; }
@@ -19,12 +19,6 @@ namespace FVMAdapt {
       Point p ;
       for(unsigned d = 0; d < 3; ++d) p[d] = (a[d]+b[d])/2 ;
       return p ;
-    }
-
-    /// Return the reference connectivity of an isotropic hex split.
-    const VertexVolumeSplit &hexSplitPattern() {
-      static const auto split = splitVertexVolume(Shape::hex, std::vector<Point>(6, {{.5, .5, 0}}), {{.5, .5, .5}}) ;
-      return split ;
     }
 
     /// Compose one child's reference placement with its parent geometry.
@@ -49,17 +43,6 @@ namespace FVMAdapt {
       return map ;
     }
 
-    /// Find the rotation or reversal relating two ordered quad vertex lists.
-    unsigned orientation(const Quad &local, const Quad &canonical) {
-      for(unsigned o = 0; o < 8; ++o) {
-        bool match = true ;
-        for(unsigned v = 0; v < 4; ++v)
-          match = match && local[v] == canonical[orientedVertex(Shape::quad, o, v)] ;
-        if(match) return o ;
-      }
-      throw std::invalid_argument("hex output face incidence differs") ;
-    }
-
     /// Temporary cell/face/edge incidence shared by plan edits and mesh output.
     /// Geometry is borrowed from the source and accepted placements.
     struct HexBoundary {
@@ -67,21 +50,16 @@ namespace FVMAdapt {
       struct Location {
         unsigned face, cell ;
         Point point ;
+        unsigned firstEdge = absent ;
       } ;
 
       /// Segment endpoints in the owning face's coordinates; children retain that map.
       struct Edge {
         std::array<unsigned, 2> vertices ;
         std::array<unsigned, 2> children{{absent, absent}} ;
-        unsigned parent = absent, middle = absent, face ;
+        unsigned parent = absent, middle = absent, face, next = absent ;
         Point a, b ;
         bool active = false ;
-      } ;
-
-      /// Current leaf index and orientation relative to a face.
-      struct Cover {
-        int leaf ;
-        bool reverse ;
       } ;
 
       /// Accepted quad subdivision and the active leaves using it.
@@ -92,7 +70,7 @@ namespace FVMAdapt {
         bool exterior = false, active = false ;
         Point center{} ;
         CenterMethod method = CenterMethod::reference ;
-        std::vector<Cover> covers ;
+        detail::FaceCoverage covers ;
       } ;
 
       /// Face identity and native-to-face orientation.
@@ -113,7 +91,10 @@ namespace FVMAdapt {
       std::vector<Edge> edges ;
       std::vector<Face> faces ;
       std::vector<Cell> cells ;
-      std::map<std::pair<unsigned, unsigned>, unsigned> edgeIds ;
+
+      // Shared geometry stays fixed while this original hex is subdivided.
+      std::vector<std::optional<Point>> vertexPositions ;
+      std::vector<std::optional<detail::QuadSamples>> faceSamples ;
 
       /// Bound the temporary vertex, edge, and face storage.
       void checkEntity() const {
@@ -126,15 +107,27 @@ namespace FVMAdapt {
         checkEntity() ;
         const unsigned id = locations.size() ;
         locations.push_back(location) ;
-        keys.push_back({{EntityKind::cell, saved.topology.id(), {{0,0,0}}}, int(id)}) ;
         return id ;
       }
 
-      /// Reuse a temporary edge with the same endpoint pair.
-      unsigned findOrAddEdge(unsigned a, unsigned b, unsigned face, Point p, Point q, unsigned parent = absent) {
-        const std::pair<unsigned, unsigned> ends = std::minmax(a, b) ;
-        const auto found = edgeIds.find(ends) ;
-        if(found != edgeIds.end()) return found->second ;
+      /// Each edge belongs to its newer endpoint, so later splits keep the old lists short.
+      unsigned findEdge(unsigned a, unsigned b) const {
+        if(b < a) std::swap(a, b) ;
+        for(auto id = locations[b].firstEdge; id != absent; id = edges[id].next)
+          if(edges[id].vertices[0] == a) return id ;
+        return absent ;
+      }
+
+      /// All twelve cell edges are present once its faces have been attached.
+      unsigned cellEdge(const Cell &cell, unsigned e) const {
+        const auto &ends = referenceElement(Shape::hex).edges[e] ;
+        const auto id = findEdge(cell.vertices[ends[0]], cell.vertices[ends[1]]) ;
+        require(id != absent, "hex cell edge is missing") ;
+        return id ;
+      }
+
+      /// Keep both endpoints and their face coordinates in vertex ID order.
+      unsigned addEdge(unsigned a, unsigned b, unsigned face, Point p, Point q, unsigned parent = absent) {
         if(b < a) {
           std::swap(a, b) ;
           std::swap(p, q) ;
@@ -148,8 +141,9 @@ namespace FVMAdapt {
         edge.face = face ;
         edge.a = p ;
         edge.b = q ;
+        edge.next = locations[b].firstEdge ;
         edges.push_back(edge) ;
-        edgeIds.emplace(ends, id) ;
+        locations[b].firstEdge = id ;
         return id ;
       }
 
@@ -159,9 +153,11 @@ namespace FVMAdapt {
         const unsigned id = faces.size() ;
         faces.push_back(f) ;
         const auto &quad = referenceElement(Shape::quad) ;
-        for(unsigned e = 0; e < 4; ++e)
-          faces[id].edges[e] =
-            findOrAddEdge(f.vertices[e], f.vertices[(e+1)%4], id, quad.vertices[e], quad.vertices[(e+1)%4]) ;
+        for(unsigned e = 0; e < 4; ++e) {
+          const auto a = f.vertices[e], b = f.vertices[(e+1)%4] ;
+          const auto edge = findEdge(a, b) ;
+          faces[id].edges[e] = edge == absent ? addEdge(a, b, id, quad.vertices[e], quad.vertices[(e+1)%4]) : edge ;
+        }
         return id ;
       }
 
@@ -172,8 +168,8 @@ namespace FVMAdapt {
         const auto center = midpoint(edge.a, edge.b) ;
         const auto mid = addPoint({edge.face, absent, center}) ;
         edges[id].middle = mid ;
-        const auto first = findOrAddEdge(edge.vertices[0], mid, edge.face, edge.a, center, id) ;
-        const auto second = findOrAddEdge(mid, edge.vertices[1], edge.face, center, edge.b, id) ;
+        const auto first = addEdge(edge.vertices[0], mid, edge.face, edge.a, center, id) ;
+        const auto second = addEdge(mid, edge.vertices[1], edge.face, center, edge.b, id) ;
         edges[id].children = {{first, second}} ;
         return mid ;
       }
@@ -204,7 +200,7 @@ namespace FVMAdapt {
         for(unsigned e = 0; e < 4; ++e) mid[e] = splitEdge(f.edges[e]) ;
         const auto &q = referenceElement(Shape::quad) ;
         for(unsigned e = 0; e < 4; ++e)
-          findOrAddEdge(mid[e], vertex, id, midpoint(q.vertices[e], q.vertices[(e+1)%4]), center) ;
+          addEdge(mid[e], vertex, id, midpoint(q.vertices[e], q.vertices[(e+1)%4]), center) ;
         for(unsigned v = 0; v < 4; ++v) {
           Face child ;
           child.parent = id ;
@@ -250,15 +246,12 @@ namespace FVMAdapt {
       void buildChildren(unsigned split) {
         const auto parent = saved.plan.splitParent(split) ;
         const auto parentCell = cells.at(parent) ;
-        const auto &hex = referenceElement(Shape::hex) ;
-        const auto &pattern = hexSplitPattern() ;
+        const auto &pattern = detail::midpointHexSplit() ;
 
         // The split pattern numbers corners, edge midpoints, face centers, then the cell center.
         std::array<unsigned, 27> vertices ;
         std::copy(parentCell.vertices.begin(), parentCell.vertices.end(), vertices.begin()) ;
-        for(unsigned e = 0; e < 12; ++e)
-          vertices[8+e] = splitEdge(
-            edgeIds.at(std::minmax(parentCell.vertices[hex.edges[e][0]], parentCell.vertices[hex.edges[e][1]]))) ;
+        for(unsigned e = 0; e < 12; ++e) vertices[8+e] = splitEdge(cellEdge(parentCell, e)) ;
         for(unsigned f = 0; f < 6; ++f) {
           vertices[20+f] = faces[parentCell.faces[f].face].centerVertex ;
           require(vertices[20+f] != absent, "hex output is missing an accepted face split") ;
@@ -273,12 +266,13 @@ namespace FVMAdapt {
             cells[children[i]].vertices[v] = vertices[pattern.children[i].vertices[v]] ;
         const auto assignFace = [&](FaceUse use, unsigned face) {
           auto &child = cells[children[use.child]] ;
-          child.faces[use.boundary] = {face, orientation(faceVertices(child, use.boundary), faces[face].vertices)} ;
+          const auto order = detail::quadOrientation(faceVertices(child, use.boundary), faces[face].vertices) ;
+          child.faces[use.boundary] = {face, order} ;
         } ;
 
         for(const auto &piece : pattern.boundaryPieces) {
           const auto use = parentCell.faces[piece.boundary] ;
-          const auto corner = orientedVertex(Shape::quad, use.orientation, piece.corner) ;
+          const auto corner = detail::quadCorner(use.orientation, piece.corner) ;
           assignFace(piece.face, faces[use.face].children[corner]) ;
         }
 
@@ -293,21 +287,13 @@ namespace FVMAdapt {
         }
       }
 
-      /// Assign original-edge identities and exact edge coordinates to midpoint nodes.
-      void edgeKeys(unsigned id, unsigned start, EntityId owner, Fraction lo, Fraction hi) {
-        const auto &edge = edges[id] ;
-        if(edge.middle == absent) return ;
-        const auto mid = (lo+hi)/Fraction(2) ;
-        keys[edge.middle] = {{EntityKind::edge, owner, {{mid, 0, 0}}}, -1} ;
-        const bool reverse = edge.vertices[0] != start ;
-        edgeKeys(edge.children[reverse ? 1 : 0], start, owner, lo, mid) ;
-        edgeKeys(edge.children[reverse ? 0 : 1], edge.middle, owner, mid, hi) ;
-      }
-
       /// Assign an original-face-owned node its local face ID.
       void facePoint(unsigned vertex, EntityId owner, int &next) {
-        if(keys[vertex].reference.kind == EntityKind::cell)
-          keys[vertex] = {{EntityKind::face, owner, {{0,0,0}}}, next++} ;
+        auto &key = keys[vertex] ;
+        if(key.reference.kind != EntityKind::cell) return ;
+        key.reference.kind = EntityKind::face ;
+        key.reference.entity = owner ;
+        key.local = next++ ;
       }
 
       /// Assign face-owned IDs along an internal face edge.
@@ -330,16 +316,64 @@ namespace FVMAdapt {
         for(auto child : face.children) faceKeys(child, owner, next) ;
       }
 
+      /// Original edges run from the smaller vertex ID to the larger one.
+      unsigned edgeStart(unsigned e) const {
+        return referenceElement(Shape::hex).edges[e][saved.topology.edgeOrientation(e)] ;
+      }
+
+      /// Insert a midpoint required by a neighbor that shares only this edge.
+      void addEdgePoint(unsigned current, unsigned start, const Fraction &target) {
+        const auto targetIndex = detail::edgePosition(target) ;
+        std::uint32_t lo = 0, hi = detail::edgeExtent ;
+        for(;;) {
+          const auto mid = splitEdge(current) ;
+          const auto value = lo+(hi-lo)/2 ;
+          if(value == targetIndex) return ;
+          const auto &edge = edges[current] ;
+          const bool flipped = edge.vertices[0] != start ;
+          if(targetIndex < value) {
+            current = edge.children[flipped ? 1 : 0] ;
+            hi = value ;
+          } else {
+            current = edge.children[flipped ? 0 : 1] ;
+            start = mid ;
+            lo = value ;
+          }
+        }
+      }
+
+      /// Assign output identities once all required vertices are known.
+      void assignKeys(const Cell &root) {
+        const auto &topology = saved.topology ;
+        keys.resize(locations.size(), {{EntityKind::cell, topology.id(), {}}, -1}) ;
+        for(unsigned v = 0; v < 8; ++v)
+          keys[v] = {{EntityKind::vertex, topology.vertexId(v), {}}, -1} ;
+        for(unsigned v = 8; v < keys.size(); ++v) keys[v].local = int(v) ;
+        for(unsigned e = 0; e < 12; ++e)
+          detail::assignEdgeKeys(edges, keys, cellEdge(root, e), edgeStart(e), topology.edgeId(e)) ;
+
+        for(unsigned f = 0; f < 6; ++f) {
+          int ordinal = 0 ;
+          faceKeys(f, topology.faceId(f), ordinal) ;
+        }
+      }
+
       /// Reconstruct temporary incidence for the retained hex cells and face divisions.
       explicit HexBoundary(const CompactHexCell &state, const std::vector<ParametricNodeKey> &required = {}, bool forOutput = true)
         : saved(state), source(state.sourceMap()) {
         const auto &hex = referenceElement(Shape::hex) ;
         const auto &topology = saved.topology ;
         Cell root ;
-        for(unsigned v = 0; v < 8; ++v) {
+
+        // Each isolated split adds 36 faces, 54 edges and 19 points. Neighbors reuse some of them.
+        const auto splits = std::min(saved.plan.splitCount(), BoundaryRecordLimits().maxEntities/(36+54+19)) ;
+        cells.reserve(1+8*splits) ;
+        faces.reserve(6+36*splits) ;
+        edges.reserve(12+54*splits) ;
+        locations.reserve(8+19*splits) ;
+
+        for(unsigned v = 0; v < 8; ++v)
           root.vertices[v] = addPoint({absent, 0, hex.vertices[v]}) ;
-          keys[v] = {{EntityKind::vertex, topology.vertexId(v), {}}, -1} ;
-        }
 
         for(unsigned f = 0; f < 6; ++f) {
           sourceFaces[f] = saved.faceMap(f) ;
@@ -348,7 +382,7 @@ namespace FVMAdapt {
           face.boundary = f ;
           const auto &boundary = hex.boundaries[f] ;
           for(unsigned v = 0; v < 4; ++v)
-            face.vertices[orientedVertex(Shape::quad, topology.faceOrientation(f), v)] = boundary.vertices[v] ;
+            face.vertices[detail::quadCorner(topology.faceOrientation(f), v)] = boundary.vertices[v] ;
           root.faces[f] = {addFace(face), topology.faceOrientation(f)} ;
         }
         cells.push_back(root) ;
@@ -373,47 +407,19 @@ namespace FVMAdapt {
         require(nextInterior == saved.interior.size(), "unused hex output face plan") ;
         if(!forOutput) return ;
 
-        // Extra original-edge points can be required by cells meeting only along that edge.
-        for(unsigned e = 0; e < 12; ++e) {
-          const unsigned a = hex.edges[e][0], b = hex.edges[e][1] ;
-          const bool reverse = topology.vertexId(a) > topology.vertexId(b) ;
-          const auto edgeOwner = topology.edgeId(e) ;
-          const auto id = edgeIds.at(std::minmax(a, b)) ;
-          for(const auto &key : required)
-            if(key.reference.kind == EntityKind::edge && key.reference.entity == edgeOwner) {
-              auto current = id, start = reverse ? b : a ;
-              Fraction lo = 0, hi = 1 ;
-              const auto target = key.reference.point[0] ;
-              require(target > lo && target < hi, "original edge point is outside its edge") ;
-              for(unsigned depth = 0;; ++depth) {
-                require(depth < 31, "corner edge point exceeds supported depth") ;
-                const auto mid = splitEdge(current) ;
-                const auto value = (lo+hi)/Fraction(2) ;
-                if(value == target) break ;
-                const auto edge = edges[current] ;
-                const bool flipped = edge.vertices[0] != start ;
-                if(target < value) {
-                  current = edge.children[flipped ? 1 : 0] ;
-                  hi = value ;
-                } else {
-                  current = edge.children[flipped ? 0 : 1] ;
-                  start = mid ;
-                  lo = value ;
-                }
-              }
-            }
-          edgeKeys(id, reverse ? b : a, edgeOwner, 0, 1) ;
+        for(const auto &key : required) {
+          if(key.reference.kind != EntityKind::edge) continue ;
+          for(unsigned e = 0; e < 12; ++e)
+            if(key.reference.entity == topology.edgeId(e))
+              addEdgePoint(cellEdge(root, e), edgeStart(e), key.reference.point[0]) ;
         }
+        assignKeys(root) ;
 
-        // Number face-owned nodes and mark faces used by active leaves.
-        for(unsigned f = 0; f < 6; ++f) {
-          int ordinal = 0 ;
-          faceKeys(f, topology.faceId(f), ordinal) ;
-        }
+        // Mark the faces used by active leaves.
         const auto leaves = saved.plan.leaves() ;
         for(unsigned i = 0; i < leaves.size(); ++i)
           for(auto use : cells[leaves[i]].faces) {
-            faces[use.face].covers.push_back({int(i), use.orientation >= 4}) ;
+            faces[use.face].covers.add({int(i), use.orientation >= 4}) ;
             auto ancestor = use.face ;
             while(faces[ancestor].parent != absent) {
               ancestor = faces[ancestor].parent ;
@@ -504,25 +510,21 @@ namespace FVMAdapt {
       }
 
       /// Check agreement between a retained hex map and its shared boundary geometry.
-      void checkCell(unsigned id) const {
+      void checkCell(unsigned id) {
         const HexCellMap map(*source, saved.plan, id) ;
-        const auto &hex = referenceElement(Shape::hex) ;
-        std::array<Point, 8> corners ;
-        for(unsigned v = 0; v < 8; ++v) corners[v] = map.position(hex.vertices[v]) ;
-        const double extent = detail::pointExtent(8, [&](std::size_t v) {
-          return corners[v] ;
-        }) ;
+        const detail::HexBoundaryCheck check(map) ;
+        for(unsigned v = 0; v < 8; ++v) {
+          const auto vertex = cells[id].vertices[v] ;
+          auto &point = vertexPositions[vertex] ;
+          if(!point) point = position(vertex) ;
+          check.checkVertex(v, *point) ;
+        }
 
-        const auto close = [extent](const Point &a, const Point &b) {
-          require(detail::mappedPointAgrees(a, b, extent), "saved shared geometry disagrees with cell geometry") ;
-        } ;
-        for(unsigned v = 0; v < 8; ++v) close(corners[v], position(cells[id].vertices[v])) ;
-        const std::array<Point, 5> probes{{{{0,0,0}}, {{1,0,0}}, {{1,1,0}}, {{0,1,0}}, {{.5, .5, 0}}}} ;
         for(unsigned f = 0; f < 6; ++f) {
           const auto use = cells[id].faces[f] ;
-          const auto geometry = faceGeometry(use.face) ;
-          for(const auto &p : probes) close(map.position(boundaryPoint(Shape::hex, f, p)),
-            geometry->position(orientPoint(Shape::quad, use.orientation, p))) ;
+          auto &samples = faceSamples[use.face] ;
+          if(!samples) samples.emplace([&](const Point &p) { return facePosition(use.face, p) ; }) ;
+          check.checkFace(f, use.orientation, *samples) ;
         }
       }
 
@@ -580,6 +582,8 @@ namespace FVMAdapt {
 
         // Attach shared incidence and check each child's agreement with its faces.
         buildChildren(split) ;
+        vertexPositions.resize(locations.size()) ;
+        faceSamples.resize(faces.size()) ;
         for(auto child : target.plan.children(id)) checkCell(child) ;
       }
 
@@ -588,25 +592,19 @@ namespace FVMAdapt {
         const auto &location = locations.at(vertex) ;
         if(location.face == absent)
           return HexCellMap(*source, saved.plan, location.cell).position(location.point) ;
-        auto id = location.face ;
-        auto p = location.point ;
+        return facePosition(location.face, location.point) ;
+      }
+
+      /// Follow the saved face placements to the owning geometry.
+      Point facePosition(unsigned id, Point p) const {
         while(faces[id].parent != absent) {
           const auto &f = faces[id] ;
-          const auto v = f.corner ;
-          p = quadChildMap(v, faces[f.parent].center).position(p) ;
+          p = detail::parentQuadPoint(f.corner, faces[f.parent].center, p) ;
           id = f.parent ;
         }
         const auto &f = faces[id] ;
         if(f.exterior) return sourceFaces[f.boundary]->position(p) ;
         return HexCellMap(*source, saved.plan, f.cell).position(boundaryPoint(Shape::hex, f.boundary, p)) ;
-      }
-
-      /// Activate all ancestors of a required edge division.
-      void splitParents(unsigned id) {
-        while(edges[id].parent != absent) {
-          id = edges[id].parent ;
-          edges[id].active = true ;
-        }
       }
 
       /// Visit active edge vertices in order from the supplied endpoint.
@@ -622,8 +620,9 @@ namespace FVMAdapt {
         visitEdgeVertices(e.children[reverse ? 0 : 1], e.middle, visit) ;
       }
 
-      /// Propagate coverage and activate edges once, before this temporary's output query.
-      std::vector<unsigned> prepareFaces() {
+      /// Select active faces and mark the edge divisions used by their polygons.
+      std::vector<unsigned> prepareFaces(const std::vector<ParametricNodeKey> &required = {}) {
+        bool hasDividedEdges = false ;
         std::vector<unsigned> selected ;
         for(unsigned id = 0; id < faces.size(); ++id) {
           const auto &f = faces[id] ;
@@ -632,13 +631,19 @@ namespace FVMAdapt {
           if(f.active)
             for(auto child : f.children) {
               require(child != absent, "active hex face has no children") ;
-              faces[child].covers.insert(faces[child].covers.end(), f.covers.begin(), f.covers.end()) ;
-            } else if(!f.covers.empty()) {
-              require(f.covers.size() == 2 && f.covers[0].reverse != f.covers[1].reverse, "hex interior face coverage differs") ;
+              faces[child].covers.inherit(f.covers) ;
+            } else if(f.covers.count) {
+              require(f.covers.count == 2 && f.covers[0].reverse != f.covers[1].reverse, "hex interior face coverage differs") ;
               selected.push_back(id) ;
-              for(auto edge : f.edges) splitParents(edge) ;
+              for(auto edge : f.edges) {
+                detail::activateEdge(edges, edges[edge].parent) ;
+                hasDividedEdges |= edges[edge].middle != absent ;
+              }
             }
         }
+
+        // Only a divided edge can add a neighbor's point to a selected face.
+        if(hasDividedEdges) detail::activateRequiredEdges(edges, keys, required) ;
         return selected ;
       }
 
@@ -713,14 +718,7 @@ namespace FVMAdapt {
       }
 
       /// Build interior polygons with all required shared edge nodes.
-      CompactHexOutput output(const std::vector<unsigned> &selected, const std::vector<ParametricNodeKey> &required) {
-        const std::set<ParametricNodeKey> needed(required.begin(), required.end()) ;
-        for(unsigned e = 0; e < edges.size(); ++e)
-          if(edges[e].middle != absent && needed.count(keys[edges[e].middle])) {
-            edges[e].active = true ;
-            splitParents(e) ;
-          }
-
+      CompactHexOutput output(const std::vector<unsigned> &selected) const {
         std::vector<std::vector<int>> result ;
         result.reserve(selected.size()) ;
         for(auto id : selected) {
@@ -1027,8 +1025,8 @@ namespace FVMAdapt {
     if(positions) positions->clear() ;
     if(plan.leaf(0)) return {} ;
     HexBoundary view(*this, required) ;
-    const auto selected = view.prepareFaces() ;
-    auto result = view.output(selected, required) ;
+    const auto selected = view.prepareFaces(required) ;
+    auto result = view.output(selected) ;
     if(positions)
       for(const auto &key : result.nodes)
         if(key.reference.kind == EntityKind::cell)

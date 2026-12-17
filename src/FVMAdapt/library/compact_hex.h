@@ -3,18 +3,21 @@
 #ifndef LOCI_FVMADAPT_COMPACT_HEX_H
 #define LOCI_FVMADAPT_COMPACT_HEX_H
 
-#include <FVMAdapt/corner_refinement.h>
+#include <FVMAdapt/cell.h>
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/hex_plan.h>
 
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <set>
+#include <stdexcept>
 #include <string>
 
 namespace Loci {
 namespace FVMAdapt {
   struct GeometricRefinement ;
-  struct CellRefinementOptions ;
   struct NativeFaceData ;
-  class ParametricCell ;
 
   /// Distinct node keys and face rows [left leaf, right leaf, node indices...].
   struct CompactHexOutput {
@@ -27,6 +30,128 @@ namespace FVMAdapt {
   } ;
 
   namespace detail {
+    /// Corner permutations for the four rotations and four reflections of a quad.
+    inline unsigned quadCorner(unsigned orientation, unsigned index) {
+      static const auto order = [] {
+        std::array<std::array<unsigned, 4>, 8> result{} ;
+        for(unsigned o = 0; o < 8; ++o)
+          for(unsigned i = 0; i < 4; ++i) result[o][i] = orientedVertex(Shape::quad, o, i) ;
+        return result ;
+      }() ;
+      return order.at(orientation).at(index) ;
+    }
+
+    /// Match a local quad to the vertex order of its shared face.
+    inline unsigned quadOrientation(const std::array<unsigned, 4> &local, const std::array<unsigned, 4> &canonical) {
+      for(unsigned o = 0; o < 8; ++o) {
+        unsigned v = 0 ;
+        while(v < 4 && local[v] == canonical[quadCorner(o, v)]) ++v ;
+        if(v == 4) return o ;
+      }
+      throw std::invalid_argument("hex face vertex orders disagree") ;
+    }
+
+    constexpr unsigned absent = std::numeric_limits<unsigned>::max() ;
+
+    /// Integer coordinates on an original edge allow 31 successive bisections.
+    constexpr std::uint32_t edgeExtent = std::uint32_t{1} << 31 ;
+
+    /// A midpoint's reduced denominator must be a power of two.
+    inline std::uint32_t edgePosition(const Fraction &target) {
+      const auto numerator = target.numerator(), denominator = target.denominator() ;
+      if(numerator <= 0 || numerator >= denominator)
+        throw std::invalid_argument("original edge point is outside its edge") ;
+      if(denominator > edgeExtent || (denominator & (denominator-1)) != 0)
+        throw std::invalid_argument("corner edge point exceeds supported depth") ;
+      return numerator.convert_to<std::uint32_t>()*(edgeExtent/denominator.convert_to<std::uint32_t>()) ;
+    }
+
+    /// Name edge midpoints in original vertex order. The children of n/d lie at (2n ± 1)/(2d).
+    template<class Edge> void assignEdgeKeys(const std::vector<Edge> &edges, std::vector<ParametricNodeKey> &keys,
+        unsigned id, unsigned start, EntityId owner, const Fraction::Integer &n = 1, const Fraction::Integer &d = 2) {
+      const auto &edge = edges[id] ;
+      if(edge.middle == absent) return ;
+      keys[edge.middle] = {{EntityKind::edge, owner, {{Fraction(n, d), 0, 0}}}, -1} ;
+
+      const bool reverse = edge.vertices[0] != start ;
+      const auto first = edge.children[reverse ? 1 : 0], second = edge.children[reverse ? 0 : 1] ;
+      if(edges[first].middle != absent)
+        assignEdgeKeys(edges, keys, first, start, owner, 2*n-1, 2*d) ;
+      if(edges[second].middle != absent)
+        assignEdgeKeys(edges, keys, second, edge.middle, owner, 2*n+1, 2*d) ;
+    }
+
+    /// Include this midpoint and its ancestors in the output polygons.
+    template<class Edge> void activateEdge(std::vector<Edge> &edges, unsigned id) {
+      while(id != absent) {
+        edges[id].active = true ;
+        id = edges[id].parent ;
+      }
+    }
+
+    /// Include edge points required by neighboring cells.
+    template<class Edge> void activateRequiredEdges(std::vector<Edge> &edges,
+        const std::vector<ParametricNodeKey> &keys, const std::vector<ParametricNodeKey> &required) {
+      if(required.empty()) return ;
+      const std::set<ParametricNodeKey> needed(required.begin(), required.end()) ;
+      for(unsigned e = 0; e < edges.size(); ++e)
+        if(edges[e].middle != absent && needed.count(keys[edges[e].middle]))
+          activateEdge(edges, e) ;
+    }
+
+    /// Each face piece touches at most one active leaf per side.
+    struct FaceCoverage {
+      struct Side {
+        int leaf ;
+        bool reverse ;
+        bool right = false ;
+      } ;
+
+      std::array<Side, 2> sides{} ;
+      unsigned count = 0 ;
+
+      void add(Side side) {
+        if(count == sides.size()) throw std::invalid_argument("hex face has too many incident cells") ;
+        sides[count++] = side ;
+      }
+
+      /// A coarser neighbor covers every child of this face.
+      void inherit(const FaceCoverage &parent) {
+        for(unsigned i = 0; i < parent.count; ++i) add(parent.sides[i]) ;
+      }
+
+      const Side &operator[](unsigned i) const { return sides[i] ; }
+    } ;
+
+    /// Map a quad child point into its parent's reference coordinates.
+    Point parentQuadPoint(unsigned corner, const Point &center, const Point &point) ;
+
+    /// Physical positions in the shared quad's own vertex order.
+    struct QuadSamples {
+      std::array<Point, 4> corners ;
+      Point center ;
+
+      template<class Position> explicit QuadSamples(const Position &position) {
+        const auto &quad = referenceElement(Shape::quad) ;
+        for(unsigned v = 0; v < 4; ++v) corners[v] = position(quad.vertices[v]) ;
+        center = position(Point{{.5, .5, 0}}) ;
+      }
+    } ;
+
+    /// Compare independent vertex and face positions with one evaluation of each hex corner.
+    class HexBoundaryCheck {
+      const HexCellMap &map ;
+      std::array<Point, 8> corners ;
+      double extent ;
+
+    public:
+      explicit HexBoundaryCheck(const HexCellMap &cell) ;
+
+      void checkVertex(unsigned vertex, const Point &point) const ;
+
+      void checkFace(unsigned face, unsigned orientation, const QuadSamples &samples) const ;
+    } ;
+
     /// Index used temporary vertices in canonical key order.
     CompactHexOutput indexHexFaces(const std::vector<ParametricNodeKey> &keys, std::vector<std::vector<int>> faces) ;
 

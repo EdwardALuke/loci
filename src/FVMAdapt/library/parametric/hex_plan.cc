@@ -3,6 +3,7 @@
 #include <FVMAdapt/parametric/hex_plan.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
 #include "record_io.h"
+#include "subdivision_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,25 +21,25 @@ namespace FVMAdapt {
       return result ;
     }
 
-    /// Return the fixed midpoint construction used for child connectivity.
-    const VertexVolumeSplit &pattern() {
-      static const auto value = splitVertexVolume(Shape::hex, facePoints(HexCenters()), {{.5,.5,.5}}) ;
-      return value ;
-    }
-
-    /// Evaluate one midpoint child in its parent's reference coordinates.
-    MapValue midpointValue(unsigned ordinal, const Point &point) {
+    /// The origin and axes of each midpoint child are fixed in its parent.
+    const MapValue &midpointPlacement(unsigned ordinal) {
       static const auto placements = [] {
         std::array<MapValue, 8> result ;
+        const auto &split = detail::midpointHexSplit() ;
         for(unsigned i = 0; i < 8; ++i)
-          result[i] = pattern().children[i].placement->evaluate({{0,0,0}}) ;
+          result[i] = split.children[i].placement->evaluate({{0,0,0}}) ;
         return result ;
       }() ;
-      auto result = placements[ordinal] ;
+      return placements[ordinal] ;
+    }
+
+    /// Map a point without copying the child's Jacobian.
+    Point midpointPosition(const MapValue &placement, const Point &point) {
+      auto p = placement.position ;
       for(unsigned d = 0; d < 3; ++d)
         for(unsigned j = 0; j < 3; ++j)
-          result.position[d] += result.jacobian[j][d]*point[j] ;
-      return result ;
+          p[d] += placement.jacobian[j][d]*point[j] ;
+      return p ;
     }
 
     /// Corner splits have eight children; directional splits have two per selected axis.
@@ -67,7 +68,10 @@ namespace FVMAdapt {
 
     /// Evaluate the fixed reference placement for one child.
     MapValue childValue(unsigned directions, unsigned ordinal, const Point &point) {
-      return directions ? tensorValue(directions, ordinal, point) : midpointValue(ordinal, point) ;
+      if(directions) return tensorValue(directions, ordinal, point) ;
+      auto result = midpointPlacement(ordinal) ;
+      result.position = midpointPosition(result, point) ;
+      return result ;
     }
 
     // Child corner order is fixed even when the accepted centers are off midpoint.
@@ -77,7 +81,7 @@ namespace FVMAdapt {
         const auto &e = referenceElement(Shape::hex) ;
         for(unsigned c = 0; c < 8; ++c)
           for(unsigned v = 0; v < 8; ++v) {
-            auto p = midpointValue(c, e.vertices[v]).position ;
+            auto p = midpointPosition(midpointPlacement(c), e.vertices[v]) ;
             for(unsigned d = 0; d < 3; ++d) p[d] = 2*p[d]-e.vertices[c][d] ;
             const auto found = std::find(e.vertices.begin(), e.vertices.begin()+8, p) ;
             require(found != e.vertices.begin()+8, "invalid hex child orientation") ;
@@ -210,7 +214,7 @@ namespace FVMAdapt {
 
     /// Gather one child's reference corners using the accepted split centers.
     std::array<Point, 8> childCorners(const HexCenters &centers, unsigned ordinal) {
-      const auto &fixed = pattern() ;
+      const auto &fixed = detail::midpointHexSplit() ;
       std::array<Point, 8> corners ;
       for(unsigned v = 0; v < 8; ++v) {
         const auto i = fixed.children[ordinal].vertices[v] ;
@@ -226,7 +230,7 @@ namespace FVMAdapt {
     void certify(const HexCenters &centers, JacobianCheckLimits limits) {
       require(limits.maxBoxes > 0, "hex certification requires a positive box limit") ;
       if(centers == HexCenters()) {
-        pattern() ;
+        detail::midpointHexSplit() ;
         return ;
       }
       validateVertexVolumeSplit(Shape::hex, facePoints(centers), centers.cell, limits) ;
@@ -410,6 +414,24 @@ namespace FVMAdapt {
     return result ;
   }
 
+  /// Bound active leaf depths without constructing leaf boxes.
+  std::pair<unsigned, unsigned> HexPlan::depthRange() const {
+    unsigned low = maxDepth, high = 0 ;
+    const auto visit = [&](const auto &self, std::uint32_t id, unsigned depth) -> void {
+      if(id == absent || !data_->splits[id].active) {
+        low = std::min(low, depth) ;
+        high = std::max(high, depth) ;
+        return ;
+      }
+      const auto &split = data_->splits[id] ;
+      const auto count = childCount(split.directions) ;
+      for(unsigned child = 0; child < count; ++child)
+        self(self, split.children[child], depth+1) ;
+    } ;
+    visit(visit, splitId(root), 0) ;
+    return {low, high} ;
+  }
+
   /// Pair active leaves with their integer bounds in the original cube.
   std::vector<HexPlan::Box> HexPlan::leafBoxes() const {
     std::vector<Box> result ;
@@ -553,7 +575,7 @@ namespace FVMAdapt {
   VertexVolumeSplit HexPlan::construction(Cell cell) const {
     require(directions(cell) == 0, "directional hex has no corner construction") ;
     const auto accepted = centers(cell) ;
-    auto result = pattern() ;
+    auto result = detail::midpointHexSplit() ;
     if(accepted == HexCenters()) return result ;
     for(unsigned f = 0; f < 6; ++f) result.points[20+f] = facePoint(f, accepted.faces[f]) ;
     result.points.back() = accepted.cell ;
@@ -732,8 +754,12 @@ namespace FVMAdapt {
     while(cell != HexPlan::root) {
       const auto &split = plan_.data_->splits[(cell-1)/8] ;
       const unsigned ordinal = (cell-1)%8 ;
-      local = split.centers == HexPlan::absent ? childValue(split.directions, ordinal, local).position
-        : hexCornerPosition(childCorners(plan_.data_->centers[split.centers], ordinal), local) ;
+      if(split.centers != HexPlan::absent)
+        local = hexCornerPosition(childCorners(plan_.data_->centers[split.centers], ordinal), local) ;
+      else if(split.directions)
+        local = tensorValue(split.directions, ordinal, local).position ;
+      else
+        local = midpointPosition(midpointPlacement(ordinal), local) ;
       cell = split.parent ;
     }
     return source_.position(local) ;
