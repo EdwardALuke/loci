@@ -165,9 +165,6 @@ namespace Loci {
       if(Xi+slopes[i] < 0.0) {
 	      slopes[i] = -Xi ;
       }
-      if(Xi-1.5*slopes[i] < 0.0) {
-	      slopes[i] = 0 ;
-      }
     }
     slope_rescale(slopes,vs) ;
     for(int i=0;i<vs;++i) {
@@ -190,9 +187,6 @@ namespace Loci {
       slopes[i] = $cr->$limiterv(X)[i]*dot($cr->$gradv(X)[i],drl) ;
       if(Xi+slopes[i] < 0.0) {
 	      slopes[i] = -Xi ;
-      }
-      if(Xi-1.5*slopes[i] < 0.0) {
-	      slopes[i] = 0 ;
       }
     }
     slope_rescale(slopes,vs) ;
