@@ -34,9 +34,6 @@ $type parametricInitialError store<std::string> ;
 /// Connectivity of each original cell in file numbering.
 $type parametricTopology store<std::vector<int> > ;
 
-/// Cell used for correspondence. Defaults to the accepted input history.
-$type parametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
-
 /// Initialize cells from the original mesh and any saved history.
 $type parametricReadSource Constraint ;
 

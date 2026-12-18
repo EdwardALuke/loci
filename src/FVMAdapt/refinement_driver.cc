@@ -254,7 +254,7 @@ namespace FVMAdapt {
 
       // Prepare replay donors from the validated source cells.
       if(parentOverride) {
-        if(!makeQuery(rules, facts, "parametricDonorCell,parametricParentError")) {
+        if(!makeQuery(rules, facts, "restoredParametricDonorCell,parametricParentError")) {
           error = "parametric parent history query failed" ;
           return false ;
         }
@@ -266,7 +266,7 @@ namespace FVMAdapt {
           error = "invalid parametric parent history" ;
           return false ;
         }
-        facts.create_fact("preparedParametricDonorCell", facts.get_variable("parametricDonorCell")) ;
+        facts.create_fact("preparedParametricDonorCell", facts.get_variable("restoredParametricDonorCell")) ;
       }
 
       if(tags != 0 || !output.tagFile.empty()) {
@@ -296,15 +296,7 @@ namespace FVMAdapt {
       std::string query = "parametricAccepted,parametricMeshReport,parametricError" ;
       if(output.target != AdaptationOutput::mesh) query += ",parametricOutputState" ;
       if(output.target != AdaptationOutput::plan) {
-        blackbox<std::vector<std::pair<std::string, entitySet>>> volumeTags ;
-        volumeTags.set_entitySet(~EMPTY) ;
-        if(MPI_rank == 0 || use_parallel_io) {
-          const auto file = hdf5OpenFile(mesh.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT) ;
-          readVolTags(file, *volumeTags) ;
-          hdf5CloseFile(file) ;
-        }
-
-        facts.create_fact("volTagInput", volumeTags) ;
+        setInputParameter(facts, "meshfile_par", mesh) ;
         query += ",inner_nodes_cell,inner_nodes_face,inner_nodes_edge,fine_faces_cell,fine_faces,volTag_blackbox" ;
         if(transferData || options.faceHistory) query += ",cell2parentData" ;
         if(!output.cellParents.empty()) query += ",cell2parent_output" ;
