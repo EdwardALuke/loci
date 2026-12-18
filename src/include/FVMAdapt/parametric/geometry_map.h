@@ -59,6 +59,9 @@ namespace FVMAdapt {
   /// Corners must be finite. Reference coordinates may extrapolate.
   MapValue evaluateHexCorners(const std::array<Point, 8> &corners, const Point &point) ;
 
+  /// Bilinear position in native quad corner order, without allocating a map.
+  Point quadCornerPosition(const std::array<Point, 4> &corners, const Point &point) ;
+
   /// Position-only form of evaluateHexCorners, with the same coordinate contract.
   Point hexCornerPosition(const std::array<Point, 8> &corners, const Point &point) ;
 

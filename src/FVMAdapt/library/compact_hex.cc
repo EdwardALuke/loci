@@ -8,6 +8,8 @@
 #include "parametric/geometry_validity.h"
 #include "parametric/subdivision_internal.h"
 
+#include <cmath>
+
 namespace Loci {
 namespace FVMAdapt {
   namespace {
@@ -232,7 +234,7 @@ namespace FVMAdapt {
   /// The four midpoint placements are identical for every quad, including curved faces.
   Point detail::parentQuadPoint(unsigned corner, const Point &center, const Point &point) {
     constexpr Point middle{{.5, .5, 0}} ;
-    if(center != middle) return quadChildMap(corner, center).position(point) ;
+    if(center != middle) return quadCornerPosition(quadChildCorners(corner, center), point) ;
 
     // Each child covers one quarter of the square, rotated to start at its corner.
     const double u = .5*point[0], v = .5*point[1] ;
@@ -245,9 +247,24 @@ namespace FVMAdapt {
     }
   }
 
-  GeometryQuality detail::sampleHex(const HexCellMap &map) {
+  bool CompactHexCell::normalScale() const {
+    // Bound the spans before multiplying three derivatives in a volume check.
+    static const double small = std::cbrt(std::numeric_limits<double>::min()) ;
+    static const double large = std::cbrt(std::numeric_limits<double>::max()) ;
+    for(unsigned d = 0; d < 3; ++d) {
+      double low = corners[0][d], high = low ;
+      for(const auto &p : corners) {
+        low = std::min(low, p[d]) ;
+        high = std::max(high, p[d]) ;
+      }
+      if(low < -large || high > large || high-low < small || high-low > large) return false ;
+    }
+    return true ;
+  }
+
+  GeometryQuality detail::sampleHex(const HexCellMap &map, bool centerOnly) {
     static const GeometryQualityOptions center{{{{.5,.5,.5}}}, 1} ;
-    return map.affine() ? geometryQuality(map, center) : geometryQuality(map) ;
+    return centerOnly ? geometryQuality(map, center) : geometryQuality(map) ;
   }
 
   detail::HexBoundaryCheck::HexBoundaryCheck(const HexCellMap &cell) : map(cell) {
@@ -718,10 +735,14 @@ namespace FVMAdapt {
     }
     require(next == interior.size(), "unused hex interior face plan") ;
 
-    // Check retained (including dormant) boundaries and the selected physical leaves.
-    bool sourceProved = false ;
+    // Every retained child placement was certified when its plan was read.
+    bool sourceProved = !cubic && positiveHexJacobian(corners) ;
+    const bool centerOnly = sourceProved && normalScale() ;
+
+    // Check retained boundaries, including dormant splits, and the active leaves.
     for(HexPlan::Cell id = 0; id < cells.size(); ++id) {
-      const HexCellMap map(*source, plan, id) ;
+      HexCellMap map(*source, plan, id) ;
+      map.prepareSamples() ;
       const detail::HexBoundaryCheck check(map) ;
       for(unsigned f = 0; f < 6; ++f) {
         const auto use = cells[id][f] ;
@@ -731,7 +752,7 @@ namespace FVMAdapt {
       }
 
       if(plan.active(id) && plan.leaf(id)) {
-        const auto quality = detail::sampleHex(map) ;
+        const auto quality = detail::sampleHex(map, centerOnly) ;
         require(!quality.invalidEvaluation, "invalid compact hex leaf evaluation") ;
         if(quality.status != GeometryQualityStatus::sampled) {
           if(!sourceProved)

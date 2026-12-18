@@ -63,6 +63,12 @@ $type parametricBalanced param<bool> ;
 /// Distinct interior edge nodes of the balanced candidate, in canonical edge order.
 $type candidateParametricEdgeNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
+/// Left cell already available on this interior face at convergence.
+$type parametricFaceLeftCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Right cell already available on this interior face at convergence.
+$type parametricFaceRightCell store<Loci::FVMAdapt::ParametricCellData> ;
+
 /// Shared face pieces retained from the last balancing round for standard cell splits.
 $type candidateParametricFaceDivisions store<Loci::FineFaces> ;
 

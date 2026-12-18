@@ -140,8 +140,8 @@ namespace FVMAdapt {
       }
     } ;
 
-    /// A constant Jacobian needs only one sample.
-    GeometryQuality sampleHex(const HexCellMap &map) ;
+    /// A certified map needs only a numerical check at the center.
+    GeometryQuality sampleHex(const HexCellMap &map, bool centerOnly) ;
 
     /// Compare independent vertex and face positions with one evaluation of each hex corner.
     class HexBoundaryCheck {
@@ -200,6 +200,9 @@ namespace FVMAdapt {
     /// Compact canonical midpoint tensor histories; other accepted constructions remain general.
     static std::optional<CompactHexCell> fromNative(const CellTopology &topology, const std::vector<Point> &corners,
         const AffineSubdivision &cell) ;
+
+    /// Use the full sample grid when coordinate products approach the limits of double precision.
+    bool normalScale() const ;
 
     /// Temporary source evaluator; curved sources retain their shared edge maps.
     std::shared_ptr<const GeometryMap> sourceMap() const ;

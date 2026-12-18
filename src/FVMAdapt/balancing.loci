@@ -560,9 +560,20 @@ $rule pointwise(candidateParametricEdgeNodeKeys <- parametricEdgeTrace{parametri
   }
 }
 
-$rule pointwise(candidateParametricFaceDivisions <- parametricFaceDivisions{parametricBalance},
+/// At convergence no cell changed. Keep the same two cells used to check the face.
+/// Copies share the immutable histories already received for this round.
+$rule pointwise(parametricFaceLeftCell, parametricFaceRightCell, candidateParametricFaceDivisions <-
+    (cl, cr)->tmpParametricCell{parametricBalance}, parametricFaceDivisions{parametricBalance},
     parametricBalanceStatus{parametricBalance}, finishParametricBalancing{parametricBalance}),
     conditional(finishParametricBalancing{parametricBalance}), constraint(interior_faces) {
-  if($parametricBalanceStatus{parametricBalance} == balanceFailed) $candidateParametricFaceDivisions.clear() ;
-  else $candidateParametricFaceDivisions = $parametricFaceDivisions{parametricBalance} ;
+  if($parametricBalanceStatus{parametricBalance} == balanceFailed) {
+    $parametricFaceLeftCell = P::ParametricCellData() ;
+    $parametricFaceRightCell = P::ParametricCellData() ;
+    $candidateParametricFaceDivisions.clear() ;
+    return ;
+  }
+
+  $parametricFaceLeftCell = $cl->$tmpParametricCell{parametricBalance} ;
+  $parametricFaceRightCell = $cr->$tmpParametricCell{parametricBalance} ;
+  $candidateParametricFaceDivisions = $parametricFaceDivisions{parametricBalance} ;
 }

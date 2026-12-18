@@ -169,19 +169,6 @@ namespace FVMAdapt {
       return detail::affineCorners(map) ;
     }
 
-    /// Place a face-local point in the parent reference cube.
-    Point facePoint(unsigned face, const std::array<double, 2> &point) {
-      const auto &e = referenceElement(Shape::hex) ;
-      const auto &f = e.boundaries[face] ;
-      Point result = e.vertices[f.vertices[0]] ;
-      for(unsigned d = 0; d < 3; ++d)
-        for(unsigned j = 0; j < 2; ++j) {
-          const auto direction = e.vertices[f.vertices[j == 0 ? 1 : 3]][d]-e.vertices[f.vertices[0]][d] ;
-          if(direction) result[d] = direction > 0 ? point[j] : 1-point[j] ;
-        }
-      return result ;
-    }
-
     /// Gather one child's reference corners using the accepted split centers.
     std::array<Point, 8> childCorners(const HexCenters &centers, unsigned ordinal) {
       const auto &fixed = detail::midpointHexSplit() ;
@@ -190,7 +177,7 @@ namespace FVMAdapt {
         const auto i = fixed.children[ordinal].vertices[v] ;
         if(i < 20) corners[v] = fixed.points[i] ;
         else if(i < 26) {
-          corners[v] = facePoint(i-20, centers.faces[i-20]) ;
+          corners[v] = detail::hexFacePoint(i-20, centers.faces[i-20]) ;
         } else corners[v] = centers.cell ;
       }
       return corners ;
@@ -547,7 +534,7 @@ namespace FVMAdapt {
     const auto accepted = centers(cell) ;
     auto result = detail::midpointHexSplit() ;
     if(accepted == HexCenters()) return result ;
-    for(unsigned f = 0; f < 6; ++f) result.points[20+f] = facePoint(f, accepted.faces[f]) ;
+    for(unsigned f = 0; f < 6; ++f) result.points[20+f] = detail::hexFacePoint(f, accepted.faces[f]) ;
     result.points.back() = accepted.cell ;
     for(unsigned c = 0; c < 8; ++c) {
       const auto corners = childCorners(accepted, c) ;
