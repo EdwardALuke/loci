@@ -20,7 +20,6 @@
 //#############################################################################
 #include <fstream>
 #include <iostream>
-#include <initializer_list>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -41,32 +40,11 @@ using std::endl ;
 using std::vector ;
 using std::string ;
 using std::ifstream ;
-using Loci::storeRepP ;
 
 $type tagfile_par param<std::string> ;
 $type inputTagsData blackbox<std::vector<char> > ;
 $type inputCellTagsData blackbox<std::vector<char> > ;
 $type cell_tagfile_par param<std::string> ;
-
-// functions from distribute_io
-namespace Loci{
-
-  // Convert container from local numbering to file numbering
-  // pass in store rep pointer: sp
-  // entitySet to write: dom
-  // return offset in file numbering (each processor will allocate from zero,
-  // add offset to domain to get actual file numbering)
-  // distribution info pointer (dist)
-  // MPI Communicator
-  storeRepP Local2FileOrder(storeRepP sp, entitySet dom, int &offset,
-                            fact_db::distribute_infoP dist, MPI_Comm comm);
-
-  void File2LocalOrder(storeRepP &result, entitySet resultSet,
-                       storeRepP input, int offset,
-                       fact_db::distribute_infoP dist,
-                       MPI_Comm comm);
-
-}
 
 // Read in text version of tags file
 vector<char> read_tags_txt(string filename,MPI_Comm &comm) {
@@ -358,32 +336,8 @@ int getFileNumberOffset(const entitySet& locdom,MPI_Comm &comm){
   return imn ;
 }
 
-/// Convert per-entity tag counts to offsets in the group's file order.
-static int splitTagOffsets(store<int> &offsets, const_store<int> &counts, const entitySet &owned,
-                           fact_db::distribute_infoP dist, MPI_Comm comm) {
-  int first = 0 ;
-  store<int> file = Local2FileOrder(counts.Rep(), owned, first, dist, comm) ;
-  int count = 0 ;
-  for(int entity : file.domain()) count += file[entity] ;
-
-  const auto starts = tagFileOffsets(count, comm) ;
-  int rank = 0 ;
-  MPI_Comm_rank(comm, &rank) ;
-  int next = starts[rank] ;
-  for(int entity : file.domain()) {
-    const int size = file[entity] ;
-    file[entity] = next ;
-    next += size ;
-  }
-
-  offsets.allocate(owned) ;
-  storeRepP local = offsets.Rep() ;
-  File2LocalOrder(local, owned, file.Rep(), first, dist, comm) ;
-  return starts.back() ;
-}
-
 /// Each group starts a new file numbering. All ranks visit the groups in file order.
-static void readSplitTags(const vector<char> &filedata, int start, std::initializer_list<entitySet> groups,
+static void readSplitTags(const vector<char> &filedata, int start, const vector<entitySet> &groups,
                           const_store<int> &counts, store<vector<char> > &tags) {
   const auto dist = Loci::exec_current_fact_db->get_distribute_info() ;
   MPI_Comm comm = MPI_COMM_WORLD ;
@@ -391,7 +345,8 @@ static void readSplitTags(const vector<char> &filedata, int start, std::initiali
   for(const auto &group : groups) {
     const entitySet owned = group & dist->my_entities ;
     store<int> offsets ;
-    const int total = splitTagOffsets(offsets, counts, owned, dist, comm) ;
+    offsets.allocate(owned) ;
+    const int total = Loci::FVMAdapt::setFileOffsets(offsets, counts, owned, 0, dist) ;
     for(int entity : owned) {
       const int count = counts[entity] ;
       tags[entity].resize(count) ;
@@ -411,13 +366,9 @@ static void readSplitTags(const vector<char> &filedata, int start, std::initiali
   }
 }
 
-$rule pointwise(nodeTag <- inputTagsData, num_original_nodes, num_inner_nodes),
+$rule pointwise(nodeTag <- inputTagsData, num_original_nodes, num_inner_nodes, nodeFileGroups),
     option(disable_threading), prelude {
-  const auto edges = Loci::exec_current_fact_db->get_variable("edge2node") ;
-  Loci::constraint cells = Loci::exec_current_fact_db->get_variable("geom_cells") ;
-  Loci::constraint faces = Loci::exec_current_fact_db->get_variable("faces") ;
-  // Original nodes precede the generated edge, cell and face nodes.
-  readSplitTags(*$inputTagsData, *$num_original_nodes, {edges->domain(), *cells, *faces}, $num_inner_nodes, $nodeTag) ;
+  readSplitTags(*$inputTagsData, *$num_original_nodes, *$nodeFileGroups, $num_inner_nodes, $nodeTag) ;
 } ;
 
 $rule pointwise(fineCellTag <- inputCellTagsData, num_fine_cells),

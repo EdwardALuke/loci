@@ -96,6 +96,10 @@ TEST_CASE("face output preserves the mesh counts when two ranks own no faces") {
   param<std::string> outfile;
   *outfile = filename;
   facts.create_fact("outfile_par", outfile);
+  param<bool> accepted;
+  *accepted = true;
+  facts.create_fact("parametricAccepted", accepted);
+
   // Query the installed module; let Loci select and execute the writer.
   rule_db rules;
   Loci::load_module("fvmadapt", rules);

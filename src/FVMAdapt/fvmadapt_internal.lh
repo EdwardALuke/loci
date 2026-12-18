@@ -65,6 +65,17 @@ $type fineCellTag store<std::vector<char> > ;
 
 // Refined-mesh numbering
 
+/// Original edges, cells and faces in the order of their new nodes in the VOG file.
+$type nodeFileGroups blackbox<std::vector<entitySet> > ;
+
+namespace Loci {
+namespace FVMAdapt {
+  /// Set offsets in file order and return the next available index across all ranks.
+  int setFileOffsets(store<int> &offsets, const const_store<int> &counts,
+                     const entitySet &owned, int start, fact_db::distribute_infoP dist) ;
+}
+}
+
 /// Numbers of nodes and faces in the original mesh.
 $type num_original_nodes param<int> ;
 $type num_original_faces param<int> ;
@@ -81,9 +92,6 @@ $type parent_num_fine_cells store<int> ;
 /// Offsets used to number nodes and cells in the accepted mesh.
 $type balanced_node_offset store<int> ;
 $type balanced_cell_offset store<int> ;
-
-/// One-based (new leaf, old leaf) donor pairs within each original cell.
-$type indexMap store<std::vector<std::pair<int32, int32> > > ;
 
 // Generated refined mesh
 

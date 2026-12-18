@@ -64,7 +64,8 @@ vector<pair<string,entitySet> > getVOGTagFromLocal(const vector<pair<string,
                                                    const_store<int> & num_fine_cells);
 
 $rule blackbox(node_output <- outfile_par, meshfile_par, inner_nodes_cell,
-    inner_nodes_face, inner_nodes_edge, parametricGeometryPos), option(disable_threading) {
+    inner_nodes_face, inner_nodes_edge, parametricGeometryPos),
+    conditional(parametricAccepted), option(disable_threading) {
   hid_t file_id = Loci::writeVOGOpen($outfile_par) ;
   vector<pair<int,string> > boundary_ids ;
 
@@ -83,7 +84,7 @@ $rule blackbox(node_output <- outfile_par, meshfile_par, inner_nodes_cell,
 #endif
 
 $rule blackbox(face_output <- outfile_par, fine_faces_cell, fine_faces),
-option(disable_threading) {
+    conditional(parametricAccepted), option(disable_threading) {
   // first put fine_faces into a maps
   hid_t file_id = 0 ;
 
@@ -219,7 +220,7 @@ option(disable_threading) {
 #endif
 
 $rule singleton(volTag_output <- outfile_par, volTag_blackbox),
-option(disable_threading) {
+    conditional(parametricAccepted), option(disable_threading) {
   // write the new volTags out
   if(MPI_rank==0) {
     hid_t out_file_id = H5Fopen(($outfile_par).c_str(),H5F_ACC_RDWR,H5P_DEFAULT) ;

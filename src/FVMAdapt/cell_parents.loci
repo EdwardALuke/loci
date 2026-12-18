@@ -21,13 +21,10 @@
 #include <fstream>
 #include <iostream>
 #include <map>
-#include <queue>
-#include <set>
-#include <stdio.h>
 #include <vector>
 
 #include <Loci.h>
-#include <Tools/tools.h>
+#include <mpi_containerIO.h>
 #include "dataxferDB.h"
 #include "defines.h"
 #include "mpi.h"
@@ -36,33 +33,8 @@ $include "FVM.lh"
 $include "fvmadapt_internal.lh"
 $include "parametric_internal.lh"
 
-using Loci::storeRepP ;
 using std::cerr ;
-using std::cout ;
 using std::endl ;
-using std::map ;
-using std::ofstream ;
-using std::queue ;
-using std::set ;
-using std::string ;
-using std::vector ;
-
-typedef Loci::vector3d<double> vect3d ;
-
-namespace Loci {
-  std::vector<int> all_collect_sizes(int size) ;
-
-  // Each rank receives a zero-based range starting at offset in file order.
-  storeRepP Local2FileOrder(storeRepP sp, entitySet dom, int &offset,
-                            fact_db::distribute_infoP dist, MPI_Comm comm) ;
-
-  void File2LocalOrder(storeRepP &result, entitySet resultSet,
-                       storeRepP input, int offset,
-                       fact_db::distribute_infoP dist,
-                       MPI_Comm comm) ;
-}
-
-// Donor history and local cell correspondence.
 
 /// Optional earlier plan used by refmesh for cell correspondence.
 $type parametricParentHistoryInput blackbox<Loci::storeRepP> ;
@@ -73,20 +45,8 @@ $type parametricParentHistory store<Loci::FVMAdapt::ParametricRecord> ;
 /// Error restoring the donor cell from the earlier plan.
 $type parametricParentError store<std::string> ;
 
-/// Validated donor cells supplied by an earlier initialization query.
-$type preparedParametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
-
-$rule pointwise(prepared::priority::plan::parametricDonorCell, prepared::priority::plan::parametricParentError <-
-    preparedParametricDonorCell),
-    constraint(geom_cells) {
-  $parametricDonorCell = $preparedParametricDonorCell ;
-  $parametricParentError.clear() ;
-}
-
-$rule pointwise(parametricDonorCell, parametricParentError <- initialParametricCell), constraint(geom_cells) {
-  $parametricDonorCell = $initialParametricCell ;
-  $parametricParentError.clear() ;
-}
+/// Cell restored from the earlier plan for validation before replay.
+$type restoredParametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
 
 $rule pointwise(parametricParentHistory <- parametricParentHistoryInput),
     constraint(geom_cells), option(disable_threading), prelude {
@@ -102,7 +62,7 @@ $rule pointwise(parametricParentHistory <- parametricParentHistoryInput),
   }
 } ;
 
-$rule pointwise(priority::plan::parametricDonorCell, priority::plan::parametricParentError <-
+$rule pointwise(restoredParametricDonorCell, parametricParentError <-
     parametricParentHistory, parametricTopology, initialParametricCell,
     (lower, upper, boundary_map)->face2node->(parametricGeometryPos, fileNumber(pos)), parametricMaxDepth,
     parametricMaxNodes, parametricSplitFamily, parametricExtrusionAxis),
@@ -126,12 +86,26 @@ $rule pointwise(priority::plan::parametricDonorCell, priority::plan::parametricP
     std::vector<P::Point> corners ;
     for(unsigned v = 0; v < topology.vertexCount(); ++v)
       corners.push_back(positions.at(topology.vertexId(v))) ;
-    $parametricDonorCell = P::ParametricCellData::initial(topology, corners, $parametricParentHistory,
+    $restoredParametricDonorCell = P::ParametricCellData::initial(topology, corners, $parametricParentHistory,
       $parametricMaxDepth, $parametricMaxNodes, $parametricSplitFamily, $parametricExtrusionAxis,
-        $initialParametricCell.sourceEdgeControls(topology)) ;
+      $initialParametricCell.sourceEdgeControls(topology)) ;
   } catch(const std::exception &error) {
     $parametricParentError = error.what() ;
   }
+}
+
+/// Donors supplied by refmesh after all ranks validate the earlier plan.
+$type preparedParametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Cell used for correspondence. Defaults to the accepted input history.
+$type parametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+$rule pointwise(parametricDonorCell <- initialParametricCell), constraint(geom_cells) {
+  $parametricDonorCell = $initialParametricCell ;
+}
+
+$rule pointwise(prepared::parametricDonorCell <- preparedParametricDonorCell), constraint(geom_cells) {
+  $parametricDonorCell = $preparedParametricDonorCell ;
 }
 
 /// Match each accepted leaf to its previous cell or the siblings it replaces.
@@ -148,13 +122,6 @@ $rule pointwise(parent_num_fine_cells <- parametricDonorCell), constraint(geom_c
   $parent_num_fine_cells = int($parametricDonorCell.leafCount()) ;
 }
 
-/// One-based local donor pairs consumed by the existing distributed cell correspondence rules.
-$rule pointwise(indexMap <- parametricDonorLeaves), conditional(parametricAccepted), constraint(geom_cells) {
-  $indexMap.clear() ;
-  for(unsigned child = 0; child < $parametricDonorLeaves.size(); ++child)
-    for(int parent : $parametricDonorLeaves[child]) $indexMap.push_back(std::make_pair(int(child)+1, parent+1)) ;
-}
-
 //-----------------------------------------------------------------------------
 // Parent-cell offsets
 //-----------------------------------------------------------------------------
@@ -169,63 +136,25 @@ $type cell2parent_DB store<bool> ;
 $type cell2parentData blackbox<Loci::storeRepP> ;
 
 $rule pointwise(parent_cell_offset <- parent_num_fine_cells),
-constraint(geom_cells), option(disable_threading), prelude {
-  int my_id = Loci::MPI_rank ;
-  fact_db::distribute_infoP dist = Loci::exec_current_fact_db->get_distribute_info() ;
-
-  Loci::constraint geom_cells = Loci::exec_current_fact_db->get_variable("geom_cells") ;
-  entitySet local_geom_cells = dist->my_entities & *geom_cells ;
-
-  // each process computes its cell  offset
-  int coffset = 0 ;
-
-  int offset = 0 ;
-  int num_local_cells = 0 ;
-  std::vector<int> local_cells_sizes ;
-  storeRepP localVar=$parent_cell_offset.Rep() ;
-  // put into block to make the memory for store<int> freeed after it's used
-  {
-    store<int> file_num_fine_cells ;
-    file_num_fine_cells = Loci::Local2FileOrder($parent_num_fine_cells.Rep(),
-                                                local_geom_cells,offset,dist,
-                                                MPI_COMM_WORLD) ;
-    FORALL(file_num_fine_cells.domain(), ee) {
-      num_local_cells += file_num_fine_cells[ee] ;
-    }ENDFORALL ;
-
-    local_cells_sizes = Loci::all_collect_sizes(num_local_cells) ;
-    for(int i=0; i<my_id; i++) {
-      coffset += local_cells_sizes[i] ;
-    }
-
-    // compute the store values
-    store<int> cell_file_offset ;
-    cell_file_offset.allocate(file_num_fine_cells.domain()) ;
-    FORALL(file_num_fine_cells.domain(), ei) {
-      cell_file_offset[ei] = coffset ;
-      coffset += file_num_fine_cells[ei] ;
-    }ENDFORALL ;
-    Loci::File2LocalOrder(localVar, local_geom_cells, cell_file_offset.Rep(),
-                          offset, dist, MPI_COMM_WORLD) ;
-  }
+    constraint(geom_cells), option(disable_threading), prelude {
+  const auto dist = Loci::exec_current_fact_db->get_distribute_info() ;
+  const entitySet cells = $parent_num_fine_cells.domain() & dist->my_entities ;
+  Loci::FVMAdapt::setFileOffsets($parent_cell_offset, $parent_num_fine_cells, cells, 0, dist) ;
 } ;
-
 
 //-----------------------------------------------------------------------------
 // Cell-to-parent mapping
 //-----------------------------------------------------------------------------
 
-$rule pointwise(cell2parent <- balanced_cell_offset,
-    parent_cell_offset, indexMap), conditional(parametricAccepted), constraint(geom_cells) {
-  vector<pair<int32, int32> > c2p($indexMap.size()) ;
-
-  for(unsigned int i=0; i<$indexMap.size(); i++) {
-    c2p[i] = make_pair($indexMap[i].first + $balanced_cell_offset,
-                       $indexMap[i].second + $parent_cell_offset) ;
-  }
-  c2p.swap($cell2parent) ;
+/// Number each new leaf and its donors in one-based file order.
+$rule pointwise(cell2parent <- parametricDonorLeaves, balanced_cell_offset, parent_cell_offset),
+    conditional(parametricAccepted), constraint(geom_cells) {
+  $cell2parent.clear() ;
+  $cell2parent.reserve($parametricDonorLeaves.size()) ;
+  for(std::size_t child = 0; child < $parametricDonorLeaves.size(); ++child)
+    for(int parent : $parametricDonorLeaves[child])
+      $cell2parent.emplace_back($balanced_cell_offset+int(child)+1, $parent_cell_offset+parent+1) ;
 }
-
 
 //-----------------------------------------------------------------------------
 // Cell-to-parent output
