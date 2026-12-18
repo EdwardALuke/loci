@@ -73,13 +73,18 @@ shape. FVMAdapt computes this point from the vertices and edge controls. It
 shapes the surface without changing its edges; it is not a mesh vertex or a
 splitting point.
 
-For a quadrilateral face, the four edge curves determine the surface between
-them.
+On a quadrilateral face, Gordon–Hall interpolation blends the two pairs of
+opposite edge curves and subtracts the corner contributions counted twice.
 
-These triangular and quadrilateral surfaces form the boundaries of tetrahedra,
-hexes, prisms, and pyramids. Each cell type has a geometry map that determines
-positions inside the cell while matching its boundary surfaces. Both cells
-sharing a face use the same surface.
+Hexes, prisms, tetrahedra and pyramids use these same surfaces. For example,
+a pyramid and a tetrahedron can share a curved triangular face.
+
+- In the reference pyramid, each section parallel to the base uses the same
+  Gordon–Hall blend. The four triangular sides supply its boundary curves.
+- In the tetrahedron, the four cubic faces determine all 20 controls of the
+  cubic map. These are the four vertices, two controls per edge and one per face.
+
+Both cells place each point on the shared face at the same physical position.
 
 Straight edges reduce these constructions to the ordinary corner maps.
 
