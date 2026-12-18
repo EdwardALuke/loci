@@ -93,6 +93,7 @@ namespace FVMAdapt {
       std::vector<Face> faces ;
       std::vector<Cell> cells ;
       bool positiveSource = false ;
+      bool centerOnly = false ;
 
       // Shared geometry stays fixed while this original hex is subdivided.
       std::vector<std::optional<Point>> vertexPositions ;
@@ -379,6 +380,7 @@ namespace FVMAdapt {
         locations.reserve(8+19*splits) ;
         if(!forOutput) {
           positiveSource = !saved.cubic && positiveHexJacobian(saved.corners) ;
+          centerOnly = positiveSource && saved.normalScale() ;
           if(pending) {
             vertexPositions.reserve(8+19*splits) ;
             faceSamples.reserve(6+36*splits) ;
@@ -525,7 +527,8 @@ namespace FVMAdapt {
 
       /// Check agreement between a retained hex map and its shared boundary geometry.
       void checkCell(unsigned id) {
-        const HexCellMap map(*source, saved.plan, id) ;
+        HexCellMap map(*source, saved.plan, id) ;
+        map.prepareSamples() ;
         const detail::HexBoundaryCheck check(map) ;
         for(unsigned v = 0; v < 8; ++v) {
           const auto vertex = cells[id].vertices[v] ;
@@ -575,28 +578,26 @@ namespace FVMAdapt {
         return centers ;
       }
 
-      /// The plan certifies the child placements. A positive source Jacobian then
-      /// guarantees their orientation. Check that the mapped samples are also usable.
-      bool validSamples(const HexCellMap &parent, unsigned id) const {
-        if(!positiveSource || detail::sampleHex(parent).status != GeometryQualityStatus::sampled)
-          return false ;
-        for(auto child : saved.plan.children(id)) {
-          HexCellMap map(*source, saved.plan, child) ;
-          map.prepareSamples() ;
-          if(detail::sampleHex(map).status != GeometryQualityStatus::sampled) return false ;
-        }
-        return true ;
+      /// Check the numerical evaluation after certifying the geometry.
+      bool validSamples(unsigned id) const {
+        HexCellMap map(*source, saved.plan, id) ;
+        if(!centerOnly) map.prepareSamples() ;
+        return detail::sampleHex(map, centerOnly).status == GeometryQualityStatus::sampled ;
       }
 
       /// Retain the full volume and centroid checks for curved or uncertain maps.
       void checkSplit(unsigned id) const {
+        // A positive source Jacobian and positive child Jacobians give a positive product.
+        const auto ids = saved.plan.children(id) ;
+        if(positiveSource && validSamples(id) &&
+           std::all_of(ids.begin(), ids.end(), [&](unsigned child) { return validSamples(child) ; })) return ;
+
         HexCellMap parent(*source, saved.plan, id) ;
         parent.prepareSamples() ;
-        if(validSamples(parent, id)) return ;
 
         std::vector<std::shared_ptr<const GeometryMap>> children ;
         children.reserve(8) ;
-        for(auto child : saved.plan.children(id)) {
+        for(auto child : ids) {
           auto map = std::make_shared<HexCellMap>(*source, saved.plan, child) ;
           map->prepareSamples() ;
           children.push_back(std::move(map)) ;

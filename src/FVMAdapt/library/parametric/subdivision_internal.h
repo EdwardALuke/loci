@@ -32,6 +32,11 @@ namespace detail {
   /// Certified child maps and connectivity for a hex split at all midpoints.
   const VertexVolumeSplit &midpointHexSplit() ;
 
+  /// Place a face-local point in the parent reference cube.
+  Point hexFacePoint(unsigned face, const std::array<double, 2> &point) ;
+
+  /// Reference corners of the quad child starting at the given vertex.
+  std::array<Point, 4> quadChildCorners(unsigned corner, const Point &center) ;
 
   /// Construct validated native children without face or edge correspondence.
   std::vector<Child> splitChildren(Shape shape, const TensorSplit &request) ;

@@ -155,8 +155,9 @@ $rule pointwise(parametricCellNodeKeys, parametricNodePositions, parametricOutpu
 /// Build a single set of polygons for both cells sharing this face.
 $rule pointwise(parametricFaceNodeKeys, parametricNodePositions, parametricOutputValid,
     parametricOutputPoints, parametricOutputFaces, parametricOutputPatches, parametricOutputPatchError <-
-    parametricBalanced, recordFaceHistory, fileNumber(face2node), (cl, cr)->(parametricTopology, candidateParametricCell),
-    face2edge->candidateParametricEdgeNodeKeys, candidateParametricFaceDivisions), constraint(interior_faces) {
+    parametricBalanced, recordFaceHistory, fileNumber(face2node), (cl, cr)->parametricTopology,
+    parametricFaceLeftCell, parametricFaceRightCell, candidateParametricFaceDivisions,
+    face2edge->candidateParametricEdgeNodeKeys), constraint(interior_faces) {
   $parametricOutputValid = false ;
   if(!$parametricBalanced) return ;
 
@@ -164,10 +165,10 @@ $rule pointwise(parametricFaceNodeKeys, parametricNodePositions, parametricOutpu
     std::vector<ParametricNodeKey> edges ;
     for(int edge : $face2edge) appendNodeKeys($*candidateParametricEdgeNodeKeys[edge], edges) ;
     const ParametricCellData::FaceNeighbor neighbor = {
-      $cr->$candidateParametricCell, $cr->$parametricTopology, $candidateParametricFaceDivisions
+      $parametricFaceRightCell, $cr->$parametricTopology, $candidateParametricFaceDivisions
     } ;
-    auto output = $cl->$candidateParametricCell.faceOutput($fileNumber(face2node), $cl->$parametricTopology,
-                                                         edges, $recordFaceHistory, &neighbor) ;
+    auto output = $parametricFaceLeftCell.faceOutput(
+      $fileNumber(face2node), $cl->$parametricTopology, edges, $recordFaceHistory, &neighbor) ;
     $parametricFaceNodeKeys = std::move(output.ownedNodes) ;
     $parametricNodePositions = nodePositions(output.positions) ;
     $parametricOutputPoints = std::move(output.mesh.nodes) ;

@@ -557,6 +557,12 @@ namespace FVMAdapt {
     return hexValue<true>(corners.data(), controlOrigin(corners), point) ;
   }
 
+  /// Bilinear position in native quad corner order, without allocating a map.
+  Point quadCornerPosition(const std::array<Point, 4> &corners, const Point &point) {
+    validateControls(corners) ;
+    return cornerValue<false>(Shape::quad, corners.data(), controlOrigin(corners), point) ;
+  }
+
   /// Evaluate a trilinear hex position without computing derivatives.
   Point hexCornerPosition(const std::array<Point, 8> &corners, const Point &point) {
     validatePoint(point) ;

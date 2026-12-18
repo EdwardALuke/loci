@@ -47,10 +47,13 @@ namespace FVMAdapt {
 
     using detail::Bounds ;
 
-    ExactPoint exactPoint(const Point &point) {
+    void requireFinite(const Point &point) {
       for(double value : point)
         if(!std::isfinite(value))
           throw std::invalid_argument("vertex volume centers must be finite") ;
+    }
+
+    ExactPoint exactPoint(const Point &point) {
       return {{Exact(point[0]), Exact(point[1]), Exact(point[2])}} ;
     }
 
@@ -115,20 +118,35 @@ namespace FVMAdapt {
       }
     }
 
+    /// Test the sloping faces of prisms and tets with an exact sum.
+    bool insideCell(Shape shape, const Point &p) {
+      if(p[0] <= 0 || p[1] <= 0 || p[2] <= 0 || p[2] >= 1) return false ;
+      if(shape == Shape::hex) return p[0] < 1 && p[1] < 1 ;
+
+      const auto q = exactPoint(p) ;
+      return shape == Shape::prism ? q[0]+q[1] < 1 : q[0]+q[1]+q[2] < 1 ;
+    }
+
     /// Validate a face split point and embed it in the parent reference cell.
-    ExactPoint faceCenterCoordinates(Shape shape, unsigned boundary, const Point &point) {
-      const auto local = exactPoint(point) ;
+    Point faceCenterCoordinates(Shape shape, unsigned boundary, const Point &point) {
       const auto &element = referenceElement(shape) ;
       const auto &face = element.boundaries[boundary] ;
+
+      requireFinite(point) ;
+
+      // A center strictly inside the midpoint polygon gives convex corner patches.
+      const Bounds x(point[0]), y(point[1]), sum = x+y, delta = x-y ;
+      const bool convex = face.shape == Shape::triangle ? point[0] < .5 && point[1] < .5 && sum.low > .5
+        : sum.low > .5 && sum.high < 1.5 && delta.low > -.5 && delta.high < .5 ;
+      if(shape == Shape::hex && point[2] == 0 && convex)
+        return detail::hexFacePoint(boundary, {{point[0], point[1]}}) ;
+
+      const auto local = exactPoint(point) ;
       const auto &reference = referenceElement(face.shape) ;
       if(local[2] != 0 || local[0] <= 0 || local[1] <= 0 ||
          (face.shape == Shape::triangle ? local[0]+local[1] >= 1 : local[0] >= 1 || local[1] >= 1))
         throw std::invalid_argument("vertex volume face center must lie strictly inside its boundary") ;
 
-      // Corner patches are convex when the center lies inside the midpoint polygon.
-      const Bounds x(point[0]), y(point[1]), sum = x+y, delta = x-y ;
-      const bool convex = face.shape == Shape::triangle ? point[0] < .5 && point[1] < .5 && sum.low > .5
-        : sum.low > .5 && sum.high < 1.5 && delta.low > -.5 && delta.high < .5 ;
       for(unsigned v = 0; !convex && v < face.vertexCount; ++v) {
         const auto corner = exactPoint(reference.vertices[v]) ;
         const std::array<ExactPoint, 4> patch{{corner,
@@ -149,7 +167,7 @@ namespace FVMAdapt {
       const auto &u = element.vertices[face.vertices[1]], &v = element.vertices[face.vertices[face.vertexCount-1]] ;
       for(unsigned d = 0; d < 3; ++d)
         result[d] = Exact(origin[d])+local[0]*Exact(u[d]-origin[d])+local[1]*Exact(v[d]-origin[d]) ;
-      return result ;
+      return approximate(result) ;
     }
 
     /// Find a reference edge from its two endpoint indices.
@@ -200,8 +218,9 @@ namespace FVMAdapt {
         element.vertexCount+element.edgeCount+faceIndex(element, vertex, b, c)}} ;
     }
 
-    // Connectivity depends only on the parent shape, not on the accepted centers.
+    /// Each shape has fixed corners, edge midpoints and child connectivity.
     struct VertexPattern {
+      std::vector<Point> fixedPoints ;
       std::vector<std::array<unsigned, 8>> children ;
       std::vector<InternalFace> internalFaces ;
       std::vector<VertexVolumeBoundary> boundaryPieces ;
@@ -279,11 +298,18 @@ namespace FVMAdapt {
         throw std::logic_error("vertex volume incomplete boundary partition") ;
     }
 
-    /// Return fixed vertex-centered connectivity for a supported reference cell.
+    /// Build the fixed part of the split once per reference shape.
     const VertexPattern &childPattern(Shape shape) {
       const auto build = [](Shape shape) {
         const auto &element = referenceElement(shape) ;
         VertexPattern result ;
+        // The reference vertices and their midpoints are exactly representable.
+        result.fixedPoints.assign(element.vertices.begin(), element.vertices.begin()+element.vertexCount) ;
+        for(unsigned e = 0; e < element.edgeCount; ++e) {
+          const auto &edge = element.edges[e] ;
+          result.fixedPoints.push_back(midpoint(element.vertices[edge[0]], element.vertices[edge[1]])) ;
+        }
+
         for(unsigned v = 0; v < element.vertexCount; ++v)
           result.children.push_back(childVertices(element, v)) ;
         connect(shape, result) ;
@@ -308,23 +334,17 @@ namespace FVMAdapt {
       const auto &element = referenceElement(shape) ;
       if(faceCenters.size() != element.boundaryCount)
         throw std::invalid_argument("vertex volume subdivision requires one center per face") ;
-      const auto center = exactPoint(cellCenter) ;
-      if(center[0] <= 0 || center[1] <= 0 || center[2] <= 0 || center[2] >= 1 ||
-         (shape == Shape::hex ? center[0] >= 1 || center[1] >= 1 :
-          shape == Shape::prism ? center[0]+center[1] >= 1 : center[0]+center[1]+center[2] >= 1))
+      requireFinite(cellCenter) ;
+      if(!insideCell(shape, cellCenter))
         throw std::invalid_argument("vertex volume cell center must lie strictly inside the parent") ;
 
-      std::vector<ExactPoint> points ;
-      for(unsigned v = 0; v < element.vertexCount; ++v)
-        points.push_back(exactPoint(element.vertices[v])) ;
-      for(unsigned e = 0; e < element.edgeCount; ++e)
-        points.push_back(midpoint(points[element.edges[e][0]], points[element.edges[e][1]])) ;
-      for(unsigned b = 0; b < element.boundaryCount; ++b)
-        points.push_back(faceCenterCoordinates(shape, b, faceCenters[b])) ;
-      points.push_back(center) ;
+      const auto &fixed = childPattern(shape).fixedPoints ;
       std::vector<Point> result ;
-
-      for(const auto &point : points) result.push_back(approximate(point)) ;
+      result.reserve(fixed.size()+faceCenters.size()+1) ;
+      result.insert(result.end(), fixed.begin(), fixed.end()) ;
+      for(unsigned b = 0; b < element.boundaryCount; ++b)
+        result.push_back(faceCenterCoordinates(shape, b, faceCenters[b])) ;
+      result.push_back(cellCenter) ;
       return result ;
     }
 
@@ -385,15 +405,15 @@ namespace FVMAdapt {
       if(points == split.points && children == childPattern(shape).children) return split ;
     }
 
-    for(const auto &point : points) exactPoint(point) ;
+    const auto &pattern = childPattern(shape) ;
+    for(const auto &point : points) requireFinite(point) ;
     for(unsigned vertex = 0; vertex < element.vertexCount; ++vertex)
-      if(points[vertex] != element.vertices[vertex])
+      if(points[vertex] != pattern.fixedPoints[vertex])
         throw std::invalid_argument("accepted vertex volume moved an original corner") ;
-
-    for(unsigned edge = 0; edge < element.edgeCount; ++edge)
-      if(points[element.vertexCount+edge] != approximate(midpoint(
-          exactPoint(points[element.edges[edge][0]]), exactPoint(points[element.edges[edge][1]]))))
+    for(unsigned i = element.vertexCount; i < faceOffset; ++i)
+      if(points[i] != pattern.fixedPoints[i])
         throw std::invalid_argument("accepted vertex volume moved an edge midpoint") ;
+
     for(unsigned boundary = 0; boundary < element.boundaryCount; ++boundary) {
       const auto &face = element.boundaries[boundary] ;
       const Point &origin = element.vertices[face.vertices[0]] ;
@@ -415,22 +435,18 @@ namespace FVMAdapt {
 
       const double determinant = aa*bb-ab*ab ;
       const Point local{{(aq*bb-bq*ab)/determinant, (bq*aa-aq*ab)/determinant, 0}} ;
-      const Point embedded = approximate(faceCenterCoordinates(shape, boundary, local)) ;
+      const Point embedded = faceCenterCoordinates(shape, boundary, local) ;
       for(unsigned d = 0; d < 3; ++d)
         if(std::abs(embedded[d]-points[faceOffset+boundary][d]) > 8*std::numeric_limits<double>::epsilon())
           throw std::invalid_argument("accepted vertex volume face center is outside its boundary") ;
     }
 
-    const auto &center = points.back() ;
-    if(center[0] <= 0 || center[1] <= 0 || center[2] <= 0 || center[2] >= 1 ||
-       (shape == Shape::hex ? center[0] >= 1 || center[1] >= 1 :
-        shape == Shape::prism ? center[0]+center[1] >= 1 : center[0]+center[1]+center[2] >= 1))
+    if(!insideCell(shape, points.back()))
       throw std::invalid_argument("accepted vertex volume center is outside its cell") ;
 
     VertexVolumeSplit result ;
     result.shape = shape ;
     result.points = std::move(points) ;
-    const auto &pattern = childPattern(shape) ;
     for(unsigned ordinal = 0; ordinal < children.size(); ++ordinal) {
       if(children[ordinal] != pattern.children[ordinal])
         throw std::invalid_argument("accepted vertex volume child has invalid corner incidence") ;
@@ -445,17 +461,30 @@ namespace FVMAdapt {
     return result ;
   }
 
-  /// Place one corner child inside a reference quad with the supplied split point.
-  CornerMap quadChildMap(unsigned corner, const Point &center) {
+  /// Face axes on the reference cube only permute or reverse coordinates.
+  Point detail::hexFacePoint(unsigned face, const std::array<double, 2> &point) {
+    const auto &hex = referenceElement(Shape::hex) ;
+    const auto &vertices = hex.boundaries[face].vertices ;
+    const auto &origin = hex.vertices[vertices[0]] ;
+    Point result = origin ;
+    for(unsigned d = 0; d < 3; ++d) {
+      if(hex.vertices[vertices[1]][d] != origin[d]) result[d] = origin[d] == 0 ? point[0] : 1-point[0] ;
+      if(hex.vertices[vertices[3]][d] != origin[d]) result[d] = origin[d] == 0 ? point[1] : 1-point[1] ;
+    }
+    return result ;
+  }
+
+  std::array<Point, 4> detail::quadChildCorners(unsigned corner, const Point &center) {
     if(corner >= 4) throw std::out_of_range("quad child corner") ;
     const auto &q = referenceElement(Shape::quad).vertices ;
-    const auto midpoint = [](const Point &a, const Point &b) {
-      Point p ;
-      for(unsigned d = 0; d < 3; ++d) p[d] = .5*a[d]+.5*b[d] ;
-      return p ;
-    } ;
-    return CornerMap(Shape::quad,
-      {q[corner], midpoint(q[corner], q[(corner+1)%4]), center, midpoint(q[corner], q[(corner+3)%4])}) ;
+    const auto &a = q[corner] ;
+    return {{a, midpoint(a, q[(corner+1)%4]), center, midpoint(a, q[(corner+3)%4])}} ;
+  }
+
+  /// Place one corner child inside a reference quad with the supplied split point.
+  CornerMap quadChildMap(unsigned corner, const Point &center) {
+    const auto corners = detail::quadChildCorners(corner, center) ;
+    return CornerMap(Shape::quad, {corners.begin(), corners.end()}) ;
   }
 
 }
