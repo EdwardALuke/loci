@@ -30,6 +30,9 @@ namespace Loci {
     bool covers(const FacePatch& face, const std::vector<FacePatch> & parts,
                 std::string* reason = nullptr) ;
 
+    /// Does one new face contain the entire old patch?
+    bool containsPatch(const FacePatch& outer, const FacePatch& inner) ;
+
     /// Area in reference coordinates, including all covered sectors.
     long double patchMeasure(const FacePatch& patch) ;
 

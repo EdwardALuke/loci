@@ -65,19 +65,16 @@ namespace FVMAdapt {
         throw std::invalid_argument("original entity IDs must be unique within each kind") ;
     }
 
-    /// Choose the face orientation with the smallest ordered vertex IDs.
-    unsigned canonicalOrientation(unsigned vertices, const std::vector<EntityId> &ids) {
-      unsigned chosen = 0 ;
-      std::vector<EntityId> least = ids, candidate(ids.size()) ;
-      for(unsigned orientation = 1; orientation < 2*vertices; ++orientation) {
-        for(unsigned vertex = 0; vertex < ids.size(); ++vertex)
-          candidate[orientedVertex(vertices, orientation, vertex)] = ids[vertex] ;
-        if(candidate < least) {
-          least = candidate ;
-          chosen = orientation ;
-        }
-      }
-      return chosen ;
+    /// Distinct IDs fix the start at the smallest vertex and the direction toward its smaller neighbor.
+    unsigned canonicalOrientation(const std::vector<EntityId> &ids) {
+      const unsigned n = ids.size() ;
+      const unsigned first = std::min_element(ids.begin(), ids.end()) - ids.begin() ;
+      const unsigned next = first+1 == n ? 0 : first+1 ;
+      const unsigned previous = first == 0 ? n-1 : first-1 ;
+
+      // Rotate the first vertex to index zero, or reflect the loop about it.
+      if(ids[next] < ids[previous]) return first == 0 ? 0 : n-first ;
+      return n+first ;
     }
 
     /// Locate an exact point on a reference edge and return its fractional position.
@@ -177,7 +174,7 @@ namespace FVMAdapt {
       std::vector<EntityId> ids ;
       for(unsigned vertex = 0; vertex < boundary.vertexCount; ++vertex)
         ids.push_back(vertices_[boundary.vertices[vertex]]) ;
-      faceOrientations_.push_back(canonicalOrientation(boundary.vertexCount, ids)) ;
+      faceOrientations_.push_back(canonicalOrientation(ids)) ;
     }
   }
 
@@ -226,7 +223,7 @@ namespace FVMAdapt {
         usedVertices.insert(a) ;
       }
 
-      faceOrientations_.push_back(canonicalOrientation(loop.size(), ids)) ;
+      faceOrientations_.push_back(canonicalOrientation(ids)) ;
     }
     // Opposite uses of every edge define the face adjacency of the closed shell.
     std::vector<std::vector<unsigned>> adjacent(faces_.size()) ;

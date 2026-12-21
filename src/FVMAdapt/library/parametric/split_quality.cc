@@ -86,7 +86,7 @@ namespace FVMAdapt {
 
       try {
         // Keep the map's piece boundaries and exact integration directions available.
-        result.measure = affine ? detail::measureAffineHex(map) : geometryMeasure(map, options.measure) ;
+        result.measure = affine ? detail::measureAffineBox(map, options.measure) : geometryMeasure(map, options.measure) ;
         if(!result.measure.converged)
           problem(report, GeometryQualityStatus::unresolved, parent, child, "integration did not converge within its bounds") ;
       } catch(const std::bad_alloc &) { throw ; }

@@ -5,6 +5,9 @@
 #include <FVMAdapt/parametric/face_plan.h>
 #include <FVMAdapt/parametric/surface_map.h>
 #include <FVMAdapt/parametric/geometry_quality.h>
+#include <FVMAdapt/parametric/hex_plan.h>
+#include "parametric/geometry_integration.h"
+#include "parametric/geometry_validity.h"
 #include "parametric/record_io.h"
 #include "parametric/exact_geometry.h"
 #include <functional>
@@ -16,6 +19,14 @@ namespace FVMAdapt {
     constexpr auto absent = noBoundary ;
 
     void require(bool ok, const char *message) { if(!ok) throw std::invalid_argument(message) ; }
+
+    /// The face Jacobian is constant when every placement and the source map are affine.
+    bool affinePatchMap(const GeometryMap &map) {
+      if(const auto *child = dynamic_cast<const RestrictedMap *>(&map))
+        return detail::affineCorners(*child->referenceMap()) && affinePatchMap(*child->parent()) ;
+      if(const auto *hex = dynamic_cast<const HexCellMap *>(&map)) return hex->affine() ;
+      return detail::affineCorners(map) ;
+    }
 
     void bytes(detail::RecordWriter &w, const ParametricRecord &r) {
       w.u64(r.size()) ;
@@ -535,7 +546,8 @@ namespace FVMAdapt {
       patch.bounds = {{std::min(corners[0][0], corners[2][0]), std::min(corners[0][1], corners[2][1]),
                        std::max(corners[0][0], corners[2][0]), std::max(corners[0][1], corners[2][1])}} ;
       patch.mappedArea = true ;
-      const auto measure = geometryMeasure(geometry, options) ;
+      const bool affine = geometry.shape() == Shape::quad && affinePatchMap(geometry) ;
+      const auto measure = affine ? measureAffineBox(geometry, options) : geometryMeasure(geometry, options) ;
       require(measure.converged && measure.measure > 0, "corner face area integration did not converge") ;
       patch.area = measure.measure ;
       return patch ;
