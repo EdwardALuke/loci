@@ -1,0 +1,121 @@
+// Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
+
+$include "FVMAdapt/parametric_adapt.lh"
+#include <FVMAdapt/defines.h>
+#include "cell_data.h"
+#include "boundary_data.h"
+
+#include <algorithm>
+#include <FVMAdapt/xml_region.h>
+#include <FVMAdapt/spacing_source.h>
+
+// Refinement inputs
+
+/// Parsed query controls, shared by cell requests and quality acceptance.
+$type parametricControls blackbox<Loci::FVMAdapt::AdaptationControls> ;
+
+/// Compiled physical region, shared by all cell requests on a process.
+$type parametricRegion blackbox<Loci::FVMAdapt::XMLRegionP> ;
+
+/// Spacing sources shared by all cell requests on a process.
+$type parametricSources blackbox<std::vector<Loci::FVMAdapt::SpacingSource> > ;
+
+/// Control or geometric-input failure, checked before applying cell requests.
+$type parametricInputError blackbox<std::string> ;
+
+// Original mesh
+
+/// Source geometry agreed from accepted cell histories, including on restart.
+$type parametricSourceEdgeGeometry store<Loci::FVMAdapt::EdgeGeometryData> ;
+
+/// Source topology or geometry could not be initialized.
+$type parametricInitialError store<std::string> ;
+
+/// Connectivity of each original cell in file numbering.
+$type parametricTopology store<std::vector<int> > ;
+
+/// Initialize cells from the original mesh and any saved history.
+$type parametricReadSource Constraint ;
+
+/// Reuse source cells validated by the driver.
+$type parametricUsePreparedSource Constraint ;
+
+// Cell histories and balancing
+
+/// Accepted input state shared by tag conversion, balancing and transfer.
+$type initialParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Accepted cell after balancing and mesh checks.
+$type balancedParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Balanced candidate before checking the emitted mesh.
+$type candidateParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Input, marking or balancing error for this original cell. Empty on success.
+$type candidateParametricError store<std::string> ;
+
+/// True when balancing completed without a local or remote failure.
+$type parametricBalanced param<bool> ;
+
+/// Distinct interior edge nodes of the balanced candidate, in canonical edge order.
+$type candidateParametricEdgeNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Left cell already available on this interior face at convergence.
+$type parametricFaceLeftCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Right cell already available on this interior face at convergence.
+$type parametricFaceRightCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Shared face pieces retained from the last balancing round for standard cell splits.
+$type candidateParametricFaceDivisions store<Loci::FineFaces> ;
+
+// Quality checks
+
+/// Output geometry errors and any requested quality measurements.
+$type parametricMeshReport param<Loci::FVMAdapt::MeshQualityReport> ;
+
+/// Quality calculations completed and met the selected acceptance policy.
+$type parametricQualityAccepted param<bool> ;
+
+// Output nodes and faces
+
+/// New positions in owner order, before publication to the grid.
+$type parametricNodePositions store<Loci::FineNodes> ;
+
+/// Keys of nodes created inside each original face.
+$type parametricFaceNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Keys of nodes created inside each original cell.
+$type parametricCellNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// The edge, face or cell produced its candidate nodes and connectivity.
+$type parametricOutputValid store<bool> ;
+
+/// Distinct output points in the nine-integer node-key format.
+$type parametricOutputPoints store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Rows [left leaf, right leaf, point indices...] into parametricOutputPoints.
+$type parametricOutputFaces store<Loci::FineFaces> ;
+
+/// Optional face patches in output order for face correspondence.
+$type parametricOutputPatches store<Loci::FacePatches> ;
+
+/// A patch error leaves the mesh available for quality checks.
+$type parametricOutputPatchError store<std::string> ;
+
+namespace {
+  /// Combine incident-cell edge divisions as sorted, distinct rows.
+  template<class T> struct ParametricTraceUnion {
+    void operator()(T &target, const T &source) {
+      if(&target == &source) return ;
+      target.insert(target.end(), source.begin(), source.end()) ;
+      std::sort(target.begin(), target.end()) ;
+      target.erase(std::unique(target.begin(), target.end()), target.end()) ;
+    }
+  } ;
+
+  /// Merge contributions to the same shared entity.
+  template<class T> struct ParametricMerge {
+    void operator()(T &target, const T &source) { target.merge(source) ; }
+  } ;
+}

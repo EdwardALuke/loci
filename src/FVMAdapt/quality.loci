@@ -1,0 +1,368 @@
+// Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
+
+#include <Loci.h>
+#include <FVMAdapt/quality.h>
+
+#include <map>
+#include <iostream>
+$include "FVM.lh"
+$include "fvmadapt_internal.lh"
+$include "parametric_internal.lh"
+
+namespace {
+  namespace Q = Loci::FVMAdapt ;
+
+  template <class T> struct QualityMaximum {
+    void operator()(T &a, const T &b) { a.include(b) ; }
+  } ;
+
+  /// Record the failing root, leaf, and face and print the geometry diagnostic.
+  void invalidGeometry(Q::MeshQualityReport &report, int root, int leaf, int face, const std::exception &error) {
+    report.invalidRoot = root ;
+    report.invalidLeaf = leaf ;
+    report.invalidFace = face ;
+    std::cerr << "Invalid output geometry at root " << root << ", leaf " << leaf
+      << ", face " << face << ": " << error.what() << std::endl ;
+  }
+
+  /// Match indexed polygon vertices to the positions that will be published.
+  class Positions {
+    Q::ParametricNodeNumbers numbers ;
+    Loci::FineNodes nodes ;
+    std::map<int, vect3d> vertices ;
+
+  public:
+    void vertex(int file, const vect3d &point) {
+      vertices.emplace(file, point) ;
+    }
+
+    void add(const Q::NodeRecords &keys, const Loci::FineNodes &positions) {
+      if(keys.size() != positions.size())
+        throw std::invalid_argument("output node positions differ from keys") ;
+      numbers.add(keys, nodes.size()) ;
+      nodes.insert(nodes.end(), positions.begin(), positions.end()) ;
+    }
+
+    Loci::FineNodes resolve(const Q::NodeRecords &keys) const {
+      const auto indices = numbers.number(keys) ;
+      Loci::FineNodes result ;
+      result.reserve(indices.size()) ;
+      for(std::size_t i = 0; i < indices.size(); ++i) {
+        const bool vertex = keys[i][0] == int(Q::EntityKind::vertex) ;
+        result.push_back(vertex ? vertices.at(indices[i]) : nodes.at(indices[i])) ;
+      }
+      return result ;
+    }
+  } ;
+
+  /// Visit the output loops in their stored orientation, reusing one polygon buffer.
+  template <class Visit>
+  void visitFaces(const Loci::FineFaces &faces, const Loci::FineNodes &nodes, Visit visit) {
+    std::vector<Q::Point> polygon ;
+    for(const auto &face : faces) {
+      polygon.clear() ;
+      for(std::size_t i = 2; i < face.size(); ++i) {
+        const auto &p = nodes.at(face[i]) ;
+        polygon.push_back({ {p.x, p.y, p.z} }) ;
+      }
+      visit(face.at(0), face.at(1), polygon) ;
+    }
+  }
+
+  std::vector<Q::QualityFace> measureFaces(const Loci::FineFaces &faces, const Loci::FineNodes &nodes,
+                                           const std::string &centroid) {
+    std::vector<Q::QualityFace> result ;
+    result.reserve(faces.size()) ;
+    visitFaces(faces, nodes, [&](int left, int right, const std::vector<Q::Point> &polygon) {
+      result.push_back({Q::measurePolygon(polygon, centroid), left, right}) ;
+    }) ;
+    return result ;
+  }
+}
+
+$rule default(parametricQualityMode) { $parametricQualityMode = Q::MeshQualityOptions().mode ; }
+
+$rule default(parametricQualityCentroid) { $parametricQualityCentroid = Q::MeshQualityOptions().centroid ; }
+
+$rule default(parametricMaxNonOrthogonality) { $parametricMaxNonOrthogonality = Q::MeshQualityOptions().maxNonOrthogonality ; }
+
+$rule default(parametricMaxFaceWarpage) { $parametricMaxFaceWarpage = Q::MeshQualityOptions().maxFaceWarpage ; }
+
+$rule default(parametricMaxChildVolumeRatio) { $parametricMaxChildVolumeRatio = Q::MeshQualityOptions().maxChildVolumeRatio ; }
+
+/// Measure mesh quality for reporting or rejection.
+$type parametricQualityEnabled Constraint ;
+
+/// Skip optional quality measurements.
+$type parametricQualityDisabled Constraint ;
+
+$rule constraint(parametricQualityEnabled, parametricQualityDisabled <- parametricQualityMode) {
+  $parametricQualityEnabled = EMPTY ;
+  $parametricQualityDisabled = EMPTY ;
+  if($parametricQualityMode == "off") $parametricQualityDisabled = ~EMPTY ;
+  else $parametricQualityEnabled = ~EMPTY ;
+}
+
+/// Coordinates in the same order as the candidate's indexed polygon vertices.
+$type qualityPolygonNodes store<Loci::FineNodes> ;
+
+/// True if the polygon vertices could not be resolved.
+$type qualityPolygonError store<bool> ;
+
+$rule pointwise(qualityPolygonNodes, qualityPolygonError <-
+    parametricOutputPoints, parametricFaceNodeKeys, parametricNodePositions,
+    parametricOutputValid, face2edge->(candidateParametricEdgeNodeKeys, parametricNodePositions, parametricOutputValid),
+    face2node->(fileNumber(pos), parametricGeometryPos), parametricBalanced), constraint(faces) {
+  $qualityPolygonError = true ;
+  if(!$parametricBalanced || !$parametricOutputValid) return ;
+
+  try {
+    Positions points ;
+    for(int node : $face2node) points.vertex($*fileNumber(pos)[node], $*parametricGeometryPos[node]) ;
+    for(int edge : $face2edge) {
+      if(!$*parametricOutputValid[edge]) return ;
+      points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge]) ;
+    }
+    points.add($parametricFaceNodeKeys, $parametricNodePositions) ;
+    $qualityPolygonNodes = points.resolve($parametricOutputPoints) ;
+    $qualityPolygonError = false ;
+  } catch(const std::exception &error) {
+    std::cerr << "Invalid face nodes at " << _e_ << ": " << error.what() << std::endl ;
+  }
+}
+
+$rule pointwise(qualityPolygonNodes, qualityPolygonError <-
+    parametricOutputPoints, parametricCellNodeKeys, parametricNodePositions,
+    parametricOutputValid, (upper, lower, boundary_map)->(parametricFaceNodeKeys, parametricNodePositions),
+    (upper, lower, boundary_map)->face2edge->(candidateParametricEdgeNodeKeys, parametricNodePositions),
+    (upper, lower, boundary_map)->face2node->(fileNumber(pos), parametricGeometryPos), parametricBalanced),
+    constraint(geom_cells) {
+  $qualityPolygonError = true ;
+  if(!$parametricBalanced || !$parametricOutputValid) return ;
+
+  try {
+    Positions points ;
+    if(!$parametricOutputPoints.empty()) {
+      std::vector<int> edges ;
+      const auto addFace = [&](int face) {
+        for(int node : $*face2node[face])
+          points.vertex($*fileNumber(pos)[node], $*parametricGeometryPos[node]) ;
+        for(int edge : $*face2edge[face]) edges.push_back(edge) ;
+        points.add($*parametricFaceNodeKeys[face], $*parametricNodePositions[face]) ;
+      } ;
+
+      for(int face : $upper) addFace(face) ;
+      for(int face : $lower) addFace(face) ;
+      for(int face : $boundary_map) addFace(face) ;
+
+      std::sort(edges.begin(), edges.end()) ;
+      edges.erase(std::unique(edges.begin(), edges.end()), edges.end()) ;
+      for(int edge : edges)
+        points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge]) ;
+      points.add($parametricCellNodeKeys, $parametricNodePositions) ;
+    }
+    $qualityPolygonNodes = points.resolve($parametricOutputPoints) ;
+    $qualityPolygonError = false ;
+  } catch(const std::exception &error) {
+    std::cerr << "Invalid cell nodes at " << _e_ << ": " << error.what() << std::endl ;
+  }
+}
+
+/// With reporting off, check only the emitted edges, face areas and signed volumes.
+$rule unit(parametricMeshReport), constraint(parametricQualityDisabled, UNIVERSE) { $parametricMeshReport = Q::MeshQualityReport() ; }
+
+$rule apply(parametricMeshReport <- parametricBalanced, candidateParametricCell, fileNumber(geom_cells),
+    parametricOutputFaces, qualityPolygonNodes, qualityPolygonError,
+    (upper, lower, boundary_map)->(parametricOutputFaces, qualityPolygonNodes, qualityPolygonError,
+      fileNumber(face2node)))[QualityMaximum],
+    constraint(parametricQualityDisabled, geom_cells) {
+  if(!$parametricBalanced) return ;
+  int face = -1, leaf = -1 ;
+
+  try {
+    if($qualityPolygonError) throw std::invalid_argument("invalid cell output") ;
+    std::vector<Q::CellVolume> cells($candidateParametricCell.leafCount()) ;
+    visitFaces($parametricOutputFaces, $qualityPolygonNodes, [&](int left, int right, const std::vector<Q::Point> &polygon) {
+      leaf = left ;
+      Q::addFaceVolume(polygon, &cells.at(left), &cells.at(right)) ;
+    }) ;
+    const auto boundary = [&](int id, bool left) {
+      face = $*fileNumber(face2node)[id] ;
+      leaf = -1 ;
+      if($*qualityPolygonError[id]) throw std::invalid_argument("invalid face output") ;
+      visitFaces($*parametricOutputFaces[id], $*qualityPolygonNodes[id], [&](int l, int r, const std::vector<Q::Point> &polygon) {
+        leaf = left ? l : r ;
+        auto *cell = &cells.at(leaf) ;
+        Q::addFaceVolume(polygon, left ? cell : nullptr, left ? nullptr : cell) ;
+      }) ;
+    } ;
+    for(int id : $upper) boundary(id, true) ;
+    for(int id : $lower) boundary(id, false) ;
+    for(int id : $boundary_map) boundary(id, true) ;
+
+    face = -1 ;
+
+    for(leaf = 0; leaf < int(cells.size()); ++leaf)
+      if(!cells[leaf].valid()) throw std::invalid_argument("incomplete or nonpositive output cell") ;
+  } catch(const std::exception &error) {
+    Q::MeshQualityReport report ;
+    invalidGeometry(report, $fileNumber(geom_cells), leaf, face, error) ;
+    join($parametricMeshReport, report) ;
+  }
+}
+
+/// Geometry of the output faces on each original face.
+$type qualityFaces store<std::vector<Q::QualityFace> > ;
+
+/// Geometry errors on an original face.
+$type qualityFaceError store<Q::MeshQualityReport> ;
+
+/// Volume and centroid of each leaf in the candidate cell.
+$type qualityCells store<std::vector<Q::CellMeasure> > ;
+
+/// Worst measurements and geometry errors within an original cell.
+$type qualityCellReport store<Q::MeshQualityReport> ;
+
+/// Measure each polygon on an original face once for both incident cells.
+$rule pointwise(qualityFaces, qualityFaceError <- fileNumber(face2node), cl->fileNumber(geom_cells),
+    parametricOutputFaces, qualityPolygonNodes, qualityPolygonError, parametricQualityCentroid, parametricBalanced),
+    constraint(parametricQualityEnabled, faces) {
+  $qualityFaces.clear() ;
+  $qualityFaceError = Q::MeshQualityReport() ;
+  if(!$parametricBalanced) return ;
+
+  try {
+    if($qualityPolygonError) throw std::invalid_argument("invalid face output") ;
+    $qualityFaces = measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid) ;
+  } catch(const std::exception &error) {
+    invalidGeometry($qualityFaceError, $cl->$fileNumber(geom_cells), -1, $fileNumber(face2node), error) ;
+  }
+}
+
+/// Combine internal and boundary polygons to measure each leaf.
+$rule pointwise(qualityCells, qualityCellReport <-
+    candidateParametricCell, fileNumber(geom_cells), parametricQualityCentroid,
+    parametricOutputFaces, qualityPolygonNodes, qualityPolygonError,
+    (upper, lower, boundary_map)->(qualityFaces, qualityFaceError), parametricBalanced),
+    constraint(parametricQualityEnabled, geom_cells) {
+  $qualityCells.clear() ;
+  $qualityCellReport = Q::MeshQualityReport() ;
+  if(!$parametricBalanced) return ;
+  const int root = $fileNumber(geom_cells) ;
+  int leaf = -1 ;
+
+  try {
+    for(int face : $upper) $qualityCellReport.include($*qualityFaceError[face]) ;
+    for(int face : $lower) $qualityCellReport.include($*qualityFaceError[face]) ;
+    for(int face : $boundary_map) $qualityCellReport.include($*qualityFaceError[face]) ;
+    if($qualityCellReport.invalid()) return ;
+    if($qualityPolygonError) throw std::invalid_argument("invalid cell output") ;
+
+    const auto internal = measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid) ;
+    std::vector<std::vector<Q::MeasuredFace> > uses($candidateParametricCell.leafCount()) ;
+
+    for(const auto &face : internal) {
+      uses.at(face.left).push_back({&face.geometry, 1}) ;
+      uses.at(face.right).push_back({&face.geometry, -1}) ;
+    }
+
+    const auto append = [&](int id, int sign) {
+      for(const auto &face : $*qualityFaces[id])
+        uses.at(sign == 1 ? face.left : face.right).push_back({&face.geometry, sign}) ;
+    } ;
+
+    for(int face : $upper) append(face, 1) ;
+    for(int face : $lower) append(face, -1) ;
+    for(int face : $boundary_map) append(face, 1) ;
+
+    for(leaf = 0; leaf < int(uses.size()); ++leaf)
+      $qualityCells.push_back(Q::measurePolyhedron(uses[leaf], $parametricQualityCentroid)) ;
+    $qualityCellReport.childVolumeRatio = Q::childVolumeRatio($candidateParametricCell.leafPaths(), $qualityCells, root) ;
+
+    for(const auto &face : internal) {
+      Q::includeQualityValue($qualityCellReport.faceWarpage, face.geometry.warpage, root, face.left) ;
+      Q::includeQualityValue($qualityCellReport.nonOrthogonality,
+        Q::faceNonOrthogonality(face.geometry,
+          $qualityCells.at(face.left).center,
+          $qualityCells.at(face.right).center),
+        root, face.left) ;
+    }
+  } catch(const std::exception &error) {
+    invalidGeometry($qualityCellReport, root, leaf, -1, error) ;
+  }
+}
+
+$rule unit(parametricQualityReport), constraint(parametricQualityEnabled, UNIVERSE) {
+  $parametricQualityReport = Q::MeshQualityReport() ;
+}
+
+$rule apply(parametricQualityReport <- qualityCellReport)[QualityMaximum],
+    constraint(parametricQualityEnabled, geom_cells) {
+  join($parametricQualityReport, $qualityCellReport) ;
+}
+
+/// Use the line between the two leaf centers to measure interior face angles.
+$rule apply(parametricQualityReport <- qualityFaces, qualityFaceError, fileNumber(face2node), cl->fileNumber(geom_cells),
+    (cl, cr)->(qualityCells, qualityCellReport), parametricBalanced)[QualityMaximum],
+    constraint(parametricQualityEnabled, interior_faces) {
+  if(!$parametricBalanced) return ;
+
+  Q::MeshQualityReport report = $qualityFaceError ;
+  const int root = $cl->$fileNumber(geom_cells) ;
+
+  if(!report.invalid() && !($cl->$qualityCellReport.invalid() || $cr->$qualityCellReport.invalid()))
+    try {
+      for(const auto &face : $qualityFaces) {
+        Q::includeQualityValue(report.faceWarpage, face.geometry.warpage, root, face.left, $fileNumber(face2node)) ;
+        Q::includeQualityValue(report.nonOrthogonality,
+          Q::faceNonOrthogonality(face.geometry,
+            $cl->$qualityCells.at(face.left).center,
+            $cr->$qualityCells.at(face.right).center),
+          root, face.left, $fileNumber(face2node)) ;
+      }
+    } catch(const std::exception &error) {
+      invalidGeometry(report, root, -1, $fileNumber(face2node), error) ;
+    }
+
+  join($parametricQualityReport, report) ;
+}
+
+/// Use the line from the leaf center to the face center on the boundary.
+$rule apply(parametricQualityReport <- qualityFaces, qualityFaceError, fileNumber(face2node), cl->fileNumber(geom_cells),
+    cl->(qualityCells, qualityCellReport), parametricBalanced)[QualityMaximum],
+    constraint(parametricQualityEnabled, boundary_faces) {
+  if(!$parametricBalanced) return ;
+
+  Q::MeshQualityReport report = $qualityFaceError ;
+  const int root = $cl->$fileNumber(geom_cells) ;
+
+  if(!report.invalid() && !($cl->$qualityCellReport.invalid()))
+    try {
+      for(const auto &face : $qualityFaces) {
+        Q::includeQualityValue(report.faceWarpage, face.geometry.warpage, root, face.left, $fileNumber(face2node)) ;
+        Q::includeQualityValue(report.nonOrthogonality,
+          Q::faceNonOrthogonality(face.geometry,
+            $cl->$qualityCells.at(face.left).center,
+            face.geometry.center),
+          root, face.left, $fileNumber(face2node)) ;
+      }
+    } catch(const std::exception &error) {
+      invalidGeometry(report, root, -1, $fileNumber(face2node), error) ;
+    }
+
+  join($parametricQualityReport, report) ;
+}
+
+$rule singleton(parametricQualityReport), constraint(parametricQualityDisabled) {
+  $parametricQualityReport = Q::MeshQualityReport() ;
+}
+
+$rule singleton(parametricMeshReport <- parametricQualityReport), constraint(parametricQualityEnabled) {
+  $parametricMeshReport = $parametricQualityReport ;
+}
+
+$rule singleton(parametricQualityAccepted <- parametricMeshReport, parametricControls, parametricInputError) {
+  const auto &options = $parametricControls.quality ;
+  $parametricQualityAccepted = $parametricInputError.empty() && !$parametricMeshReport.invalid() &&
+    (options.mode != "reject" || !$parametricMeshReport.exceeds(options)) ;
+}

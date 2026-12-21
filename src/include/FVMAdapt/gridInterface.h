@@ -20,12 +20,17 @@
 //#############################################################################
 #ifndef GRID_INTERFACE_H
 #define GRID_INTERFACE_H
-#include <store_rep.h>
+
+#include <Loci.h>
+#include <FVMAdapt/defines.h>
 #include <FVMAdapt/face_history.h>
+#include <FVMAdapt/quality.h>
 #include <memory>
 
 namespace Loci {
   class FaceRecording ;
+  struct FacePatch ;
+
   /// Net change from the preceding mesh; unknown when loading only a saved plan.
   enum CellChange {
     CELL_UNCHANGED = 0,
@@ -34,17 +39,112 @@ namespace Loci {
     CELL_CHANGE_UNKNOWN = 3
   } ;
 
-  /// Optional outputs; every MPI rank must request the same fields.
-  struct RefinementOptions {
-    bool cellState = false;
-    bool edgeLengths = false;
-    /// Record face state; supply previousFaceState to also compute face history.
-    bool faceHistory = false;
-    /// Face state of the mesh being adapted, for comparison with the new mesh.
-    std::shared_ptr<const FaceState> previousFaceState;
+  /// XYZ offsets from the chord thirds between displaced endpoints, in grid units.
+  /// The edge runs from this row's original vertex file ID to otherVertex.
+  struct EdgeDisplacementInput {
+    int otherVertex = -1 ; ///< Higher original vertex file ID.
+    vector3d<double> first{0,0,0}, second{0,0,0} ;
   } ;
 
-  void parallelClassifyCell(fact_db &facts) ;
+  /// Write the other endpoint and its two control offsets.
+  inline std::ostream &operator<<(std::ostream &out, const EdgeDisplacementInput &edge) {
+    return out << edge.otherVertex << ' ' << edge.first << ' ' << edge.second ;
+  }
+
+  /// Read the other endpoint and its two control offsets.
+  inline std::istream &operator>>(std::istream &in, EdgeDisplacementInput &edge) {
+    return in >> edge.otherVertex >> edge.first >> edge.second ;
+  }
+
+  /// Describe edge offsets for Loci containers.
+  template<> struct data_schema_traits<EdgeDisplacementInput> {
+    typedef IDENTITY_CONVERTER Schema_Converter ;
+
+    static DatatypeP get_type() {
+      CompoundDatatypeP type = CompoundFactory(EdgeDisplacementInput()) ;
+      LOCI_INSERT_TYPE(type, EdgeDisplacementInput, otherVertex) ;
+      LOCI_INSERT_TYPE(type, EdgeDisplacementInput, first) ;
+      LOCI_INSERT_TYPE(type, EdgeDisplacementInput, second) ;
+      return DatatypeP(type) ;
+    }
+  } ;
+
+  /// Split modes shared by online adaptation, marker and refine.
+  enum class RefinementMode { automatic = 0, planar = 1, isotropic = 2 } ;
+
+  /// Input, geometry and balancing controls for online adaptation.
+  struct RefinementOptions {
+    // Original geometry and quality.
+
+    /// Optional store<vector3d<double>> of offsets from original node positions.
+    /// File rows cover all original nodes; zero entries leave nodes unchanged.
+    /// Null retains saved offsets, or means zero on first initialization.
+    storeRepP nodeDisplacements = 0 ;
+
+    /// Optional store<vector<EdgeDisplacementInput>>, partitioned in original-node file order.
+    /// Rank-ordered contiguous ranges cover all original nodes; empty rows are allowed.
+    /// Null retains saved offsets, or means straight edges on first initialization.
+    /// Supplied geometry must match saved geometry on replay.
+    storeRepP edgeDisplacements = 0 ;
+    FVMAdapt::MeshQualityOptions quality ; ///< Optional physical-mesh quality acceptance.
+
+    // Marking inputs.
+    std::string sourceFile ; ///< Optional spacing source file; choose this or regionFile.
+    std::string regionFile ; ///< Optional XML region, recursively refined using minEdgeLength.
+    std::string tagLocation = "cells" ; ///< "cells" or "nodes" of the current mesh, in file order.
+
+    // Split construction and balancing.
+    std::string splitFamily = "native" ; ///< "native", "corner", "mixed" (native hex/prism, corner otherwise), or "extruded".
+
+    /// Corner/extruded splits also accept "weighted" and "integrated"; curved pyramid corner splits require "reference".
+    std::string centerMethod = "reference" ;
+    std::string grading = "vertices" ; ///< Grade shared faces, edges or vertices.
+    std::string faceBalance = "none" ; ///< "none", "majority", or "opposite" (also includes majority).
+    bool directionalBalance = false ; ///< Native hex/prism balance splits follow active divided-face directions.
+
+    // Split size and direction.
+    bool automaticSplit = false ; ///< Choose native hex/prism directions from leaf edge lengths.
+    double splitAspectRatio = 2 ; ///< Split only long directions when this ratio is exceeded.
+
+    /// Half-edge cutoff in grid units for tagged and geometric requests; zero disables it.
+    /// Uses endpoint lengths, excluding the protected axis; equality permits a split.
+    /// Explicit cuts and balancing may refine further.
+    double minEdgeLength = 0 ;
+    int extrusionAxis = -1 ; ///< -1 for 3D; 0/1/2 protects an X/Y/Z extrusion.
+
+    // Refinement limits.
+    int maxDepth = 10 ; ///< Maximum split depth, at most thirty.
+    int maxNodes = 1000000 ; ///< Retained tree nodes per original cell.
+    int levelDifference = 1 ; ///< Allowed depth difference across the selected contacts.
+    int maxRounds = 32 ; ///< Maximum neighbor-grading rounds.
+    int refinementLevels = 1 ; ///< Subdivision levels requested by each refine tag; coarsen tags merge one level.
+
+    // Optional outputs.
+    bool faceHistory = false ; ///< Record old/new face donors and physical area fractions.
+    bool cellState = false ; ///< Return refinementDepth, rootCellFileNumber and cellChange.
+    bool edgeLengths = false ; ///< Return maxEdgeLength and maxEdgeLengthXY from leaf edge endpoints.
+
+    /// Set the split family, center method, extrusion axis and automatic direction selection together.
+    void setSplitMode(RefinementMode mode) {
+      automaticSplit = mode == RefinementMode::automatic ;
+      extrusionAxis = mode == RefinementMode::planar ? 2 : -1 ;
+      splitFamily = automaticSplit ? "mixed" : mode == RefinementMode::planar ? "extruded" : "corner" ;
+      centerMethod = automaticSplit ? "reference" : "weighted" ;
+    }
+  } ;
+
+  /// Accepted histories and root weights in distributed file order. Keep with the original VOG.
+  struct RefinementState {
+    storeRepP histories ; ///< store<vector<unsigned char>>: accepted records for original cells.
+    storeRepP weights ; ///< store<int>: partition weights for the original cells.
+    std::string source ; ///< Original VOG path.
+    storeRepP nodeDisplacements = 0 ; ///< Accepted original-node offsets in file order.
+    storeRepP edgeDisplacements = 0 ; ///< Accepted original-edge offsets in node file rows.
+
+    /// Installed face state of the accepted mesh, when requested.
+    /// Refresh from getFaceState(newFacts) after installing each accepted mesh.
+    FaceStateP faces ;
+  } ;
 
   void createVOGNode(store<vector3d<double> > &new_pos,
                      const store<Loci::FineNodes> &inner_nodes_cell,
@@ -52,7 +152,8 @@ namespace Loci {
                      const store<Loci::FineNodes> &inner_nodes_edge,
                      int& num_nodes,
                      fact_db & facts,//in global numbering
-                     vector<entitySet>& nodes_ptn) ;
+                     vector<entitySet> & nodes_ptn,
+                     const store<vector3d<double> > &pos) ;
 
   void createVOGFace(int numNodes,
                      const store<Loci::FineFaces> &fine_faces_cell,
@@ -64,7 +165,7 @@ namespace Loci {
                      Map& cr,
                      multiMap& face2node,
                      vector<entitySet>& local_faces,
-                     vector<entitySet>& local_cells) ;
+                     vector<entitySet> & local_cells, store<FacePatch> * patches = nullptr) ;
 
 
   // Map a store from the parent cells to the child cells of the adapted mesh
@@ -110,29 +211,30 @@ namespace Loci {
     friend struct FaceHistoryAccess;
   } ;
 
-  void initializeGridFromPlan(Loci::CPTR<refinedGridData> &gridDataP,
-			      int &level,
-			      rule_db &refmesh_rdb,
-			      string casename, string weightfile,
-			      string restartplanfile) ;
+  /// Adapt `store<char>` tags (0 keep, 1 refine, 2 coarsen), retaining geometry across calls.
+  /// Rank-ordered contiguous chunks cover the current mesh in file order; store entity IDs are ignored.
+  /// Null tags replay history unless a geometric input file is set; geometric requests may accompany tags.
+  /// Load the fvmadapt module into rules first. Use the same options on every rank.
+  /// A reported rejection returns false without changing grid, state or transfer data. All ranks participate.
+  /// The optional report identifies invalid output geometry even when quality limits are off.
+  /// Unexpected output failures may abort.
+  bool onlineRefineMesh(CPTR<refinedGridData> &grid, rule_db &rules, RefinementState &state,
+      storeRepP tags, const std::string &casename, const RefinementOptions &options, std::string &error,
+      FVMAdapt::MeshQualityReport *qualityReport = nullptr) ;
 
-  /// Reconstruct requested cell fields; cellChange is unknown for saved plans.
-  void initializeGridFromPlan(Loci::CPTR<refinedGridData> &gridDataP,
-                              int &level, rule_db &refmesh_rdb,
-                              string casename, string weightfile,
-                              string restartplanfile, const RefinementOptions &options) ;
+  /// Record an installed original mesh before its first adaptation. Collective outside queries.
+  /// Initialize state and the faceState fact; leave DataXFER_DB unchanged.
+  bool recordRefinementBaseFaces(fact_db &facts, rule_db &rules, RefinementState &state,
+      const std::string &casename, const RefinementOptions &options, std::string &error) ;
 
-  void onlineRefineMesh(Loci::CPTR<refinedGridData> &gridDataP,
-			rule_db &refmesh_rdb,
-			int adaptmode,
-			int level,
-			storeRepP tags,
-			string casename  ) ;
+  /// Rebind restored face patches and connectivity to the accepted parametric history.
+  void restoreRefinementFaceState(refinedGridData &grid, const std::string &casename, const RefinementState &state) ;
 
-  /// Return requested fields on the final balanced mesh.
-  void onlineRefineMesh(Loci::CPTR<refinedGridData> &gridDataP,
-                       rule_db &refmesh_rdb, int adaptmode, int level,
-                       storeRepP tags, string casename, const RefinementOptions &options) ;
+  /// Replay state.histories without marking. Request files and preceding face donors are ignored.
+  /// Quality mode "reject" is treated as "report" when replaying accepted history.
+  /// Load a saved plan into state first; all ranks participate. Rejection leaves state and grid unchanged.
+  bool initializeGridFromPlan(CPTR<refinedGridData> &grid, rule_db &rules, RefinementState &state,
+      const std::string &casename, const RefinementOptions &options, std::string &error) ;
 
   storeRepP getC2PGlobal(fact_db &facts) ;
 

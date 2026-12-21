@@ -1,0 +1,544 @@
+// Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
+
+#include <Loci.h>
+#include <FVMAdapt/cell.h>
+#include "boundary_data.h"
+#include <FVMAdapt/gridInterface.h>
+#include <FVMAdapt/parametric/geometry_quality.h>
+#include <FVMAdapt/parametric/hex_plan.h>
+
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+$include "FVM.lh"
+$include "fvmadapt_internal.lh"
+$include "parametric_internal.lh"
+
+namespace {
+  namespace P = Loci::FVMAdapt ;
+
+  /// A failed cell stops the round even when another cell needs more refinement.
+  enum BalanceStatus { converged, needsRefinement, balanceFailed } ;
+
+  /// Select trace rows belonging to the requested original edge.
+  Loci::FineFaces edgeRows(const Loci::FineFaces &rows, int edge) {
+    Loci::FineFaces result ;
+    for(const auto &row : rows)
+      if(P::EdgeTraceRow(row).edge() == edge) result.push_back(row) ;
+    return result ;
+  }
+}
+
+//-----------------------------------------------------------------------------
+// Requested edits and shared-face agreement
+//-----------------------------------------------------------------------------
+
+$type Cells store<Loci::FVMAdapt::ParametricCellData> ;
+$type Errors store<std::string> ;
+
+/// Divisions contributed by the incident cells before edits or during balancing.
+$type sharedFacePlan(Cells,Errors) store<Loci::FVMAdapt::FacePlanData> ;
+
+$rule unit(sharedFacePlan(Cells,Errors)), constraint(faces) {
+  $sharedFacePlan(Cells,Errors) = P::FacePlanData() ;
+}
+
+$rule apply((lower, upper, boundary_map)->sharedFacePlan(Cells,Errors) <- Cells, Errors,
+    (lower, upper, boundary_map)->fileNumber(face2node))[ParametricMerge], constraint(geom_cells) {
+  if(!$Errors.empty()) return ;
+
+  const auto contribute = [&](int face) {
+    P::FacePlanData value ;
+
+    try {
+      value.plan = $Cells.facePlan($*fileNumber(face2node)[face]) ;
+    } catch(const std::exception &) {
+      value.failed = true ;
+    }
+    join($*sharedFacePlan(Cells,Errors)[face], value) ;
+  } ;
+
+  for(int face : $lower) contribute(face) ;
+  for(int face : $upper) contribute(face) ;
+  for(int face : $boundary_map) contribute(face) ;
+}
+
+/// Candidate cell entering a balancing round.
+$type tmpParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Error carried into the current balancing round.
+$type tmpParametricError store<std::string> ;
+
+/// Cell after applying this round's balancing requests.
+$type nextParametricCell store<Loci::FVMAdapt::ParametricCellData> ;
+
+/// Error from the current balancing round.
+$type nextParametricError store<std::string> ;
+
+/// True if this round left the cell unchanged.
+$type parametricCellUnchanged store<bool> ;
+
+/// Highest BalanceStatus across all cells.
+$type parametricBalanceStatus param<int> ;
+
+/// Stop balancing when all cells agree or any cell fails.
+$type finishParametricBalancing param<bool> ;
+
+/// Merge shared face choices and apply requested cell edits.
+$rule pointwise(tmpParametricCell{parametricBalance=0}, tmpParametricError{parametricBalance=0} <-
+    initialParametricCell, parametricInitialError,
+    (lower, upper, boundary_map)->(sharedFacePlan(initialParametricCell,parametricInitialError), fileNumber(face2node)),
+    (lower, upper, boundary_map)->face2edge->parametricSourceEdgeGeometry,
+    parametricRequests, parametricControls, parametricRegion, parametricSources, parametricInputError),
+    constraint(geom_cells) {
+  $tmpParametricCell{parametricBalance=0} = $initialParametricCell ;
+  $tmpParametricError{parametricBalance=0} = $parametricInitialError ;
+  if(!$parametricInitialError.empty()) return ;
+  if(!$parametricInputError.empty()) {
+    $tmpParametricError{parametricBalance=0} = $parametricInputError ;
+    return ;
+  }
+  try {
+    const auto &options = $parametricControls.refinement ;
+    P::GeometricRefinement selection ;
+    if($parametricRegion)
+      selection = P::GeometricRefinement::region(
+        [&](const P::Point &p) { return ($parametricRegion)->contains(p) ; }, options.minEdgeLength) ;
+    else if(!$parametricSources.empty())
+      selection = P::GeometricRefinement::sources($parametricSources, options.minEdgeLength) ;
+
+    P::IncomingFacePlans incoming ;
+
+    const auto checkFace = [&](int face) {
+      for(int edge : $*face2edge[face]) {
+        const auto &curve = $*parametricSourceEdgeGeometry[edge] ;
+        if(!curve.assigned || curve.failed)
+          throw std::invalid_argument("incident cells disagree on source edge geometry") ;
+      }
+      const auto &shared = $*sharedFacePlan(initialParametricCell,parametricInitialError)[face] ;
+      if(shared.failed)
+        throw std::invalid_argument("shared face plans have invalid or conflicting divisions") ;
+
+      const P::EntityId id = $*fileNumber(face2node)[face] ;
+      if($initialParametricCell.needsFaceMerge(id, shared.plan)) incoming.push_back({id, shared.plan}) ;
+    } ;
+
+    for(int face : $lower) checkFace(face) ;
+    for(int face : $upper) checkFace(face) ;
+    for(int face : $boundary_map) checkFace(face) ;
+
+    $tmpParametricCell{parametricBalance=0} =
+      $initialParametricCell.applyRequests($parametricRequests, options, incoming, selection) ;
+  } catch(const std::exception &error) {
+    $tmpParametricError{parametricBalance=0} = error.what() ;
+  }
+}
+
+//-----------------------------------------------------------------------------
+// Neighbor grading
+//-----------------------------------------------------------------------------
+
+/// Intervals contributed by this cell on its original edges.
+$type parametricCellEdges store<Loci::FineFaces> ;
+
+/// Flat triples [original vertex file ID, touching leaf index, leaf depth].
+$type parametricCellVertexLeaves store<std::vector<int>> ;
+
+/// Leaf indices requiring refinement within this cell.
+$type parametricLocalRequests store<std::vector<int> > ;
+
+/// Per-original-cell failure while collecting boundary data and local requests.
+$type parametricCheckError store<std::string> ;
+
+/// Compare leaf depths at shared vertices.
+$type parametricVertexGrading Constraint ;
+
+/// Skip vertex comparisons when balancing by faces or edges.
+$type parametricNoVertexGrading Constraint ;
+
+$rule constraint(parametricVertexGrading, parametricNoVertexGrading <- parametricGrading) {
+  $parametricVertexGrading = $parametricGrading == "vertices" ? ~EMPTY : EMPTY ;
+  $parametricNoVertexGrading = $parametricGrading == "vertices" ? EMPTY : ~EMPTY ;
+}
+
+/// Current leaf indices requiring refinement to meet shared vertex depths.
+$type parametricVertexRequests store<std::vector<int> > ;
+
+/// Failure while forming vertex-grading requests.
+$type parametricVertexError store<std::string> ;
+
+/// Refinement requests and active divided-face votes from both sides of an original face.
+$type parametricFaceRequests store<std::vector<Loci::FVMAdapt::FaceBalanceRequest>> ;
+
+/// Error reconciling the cells on this face.
+$type parametricFaceError store<std::string> ;
+
+/// Common face pieces for standard cell splits in this round.
+$type parametricFaceDivisions store<Loci::FineFaces> ;
+
+/// Union of intervals contributed by cells sharing this original edge.
+$type parametricEdgeTrace store<Loci::FineFaces> ;
+
+/// Greatest depth of any leaf touching this original vertex.
+$type parametricVertexDepth store<int> ;
+
+/// Collect the edge intervals and local splits required by face or edge balancing.
+$rule pointwise(parametricCellEdges, parametricLocalRequests, parametricCheckError <- tmpParametricCell, tmpParametricError,
+    parametricTopology, parametricControls), constraint(parametricNoVertexGrading, geom_cells) {
+  $parametricCellEdges.clear() ;
+  $parametricLocalRequests.clear() ;
+  $parametricCheckError = $tmpParametricError ;
+
+  if($tmpParametricError.empty())
+    try {
+      const auto topology = $tmpParametricCell.sourceTopology($parametricTopology) ;
+      auto result = $tmpParametricCell.localQueries(*topology, $parametricControls.levelDifference,
+        $parametricControls.grading, $parametricControls.refinement.extrusionAxis) ;
+      $parametricLocalRequests = std::move(result.requests) ;
+      $parametricCellEdges = std::move(result.edges) ;
+    } catch(const std::exception &error) {
+      $parametricCheckError = error.what() ;
+      $parametricCellEdges.clear() ;
+      $parametricLocalRequests.clear() ;
+    }
+}
+
+/// Also record which leaves touch each original vertex.
+$rule pointwise(parametricCellEdges, parametricLocalRequests, parametricCellVertexLeaves, parametricCheckError <-
+    tmpParametricCell, tmpParametricError,
+    parametricTopology, parametricControls), constraint(parametricVertexGrading, geom_cells) {
+  $parametricCellEdges.clear() ;
+  $parametricLocalRequests.clear() ;
+  $parametricCellVertexLeaves.clear() ;
+  $parametricCheckError = $tmpParametricError ;
+
+  if($tmpParametricError.empty())
+    try {
+      const auto topology = $tmpParametricCell.sourceTopology($parametricTopology) ;
+      auto result = $tmpParametricCell.localQueries(*topology, $parametricControls.levelDifference,
+        $parametricControls.grading, $parametricControls.refinement.extrusionAxis) ;
+      $parametricLocalRequests = std::move(result.requests) ;
+      $parametricCellEdges = std::move(result.edges) ;
+      $parametricCellVertexLeaves.reserve(3*result.vertices.size()) ;
+
+      for(const auto &row : result.vertices)
+        $parametricCellVertexLeaves.insert($parametricCellVertexLeaves.end(), row.begin(), row.end()) ;
+    } catch(const std::exception &error) {
+      $parametricCheckError = error.what() ;
+      $parametricCellEdges.clear() ;
+      $parametricLocalRequests.clear() ;
+      $parametricCellVertexLeaves.clear() ;
+    }
+}
+
+/// Compare the two cells across this face and retain their agreed divisions.
+$rule pointwise(parametricFaceRequests, parametricFaceDivisions, parametricFaceError <-
+    (cl, cr)->(tmpParametricCell, parametricTopology, parametricCheckError), fileNumber(face2node),
+    parametricControls), constraint(interior_faces) {
+  $parametricFaceRequests.clear() ;
+  $parametricFaceDivisions.clear() ;
+  $parametricFaceError.clear() ;
+
+  if($cl->$parametricCheckError.empty() && $cr->$parametricCheckError.empty())
+    try {
+      const auto left = $cl->$tmpParametricCell.sourceTopology($cl->$parametricTopology) ;
+      const auto right = $cr->$tmpParametricCell.sourceTopology($cr->$parametricTopology) ;
+
+      auto result = $cl->$tmpParametricCell.faceQueries($fileNumber(face2node), *left, $cr->$tmpParametricCell, *right,
+        $parametricControls.levelDifference, $parametricControls.grading,
+        $parametricControls.faceBalance != P::FaceBalance::none, $parametricControls.directionalBalance) ;
+      $parametricFaceRequests = std::move(result.requests) ;
+      $parametricFaceDivisions = std::move(result.divisions) ;
+    } catch(const std::exception &error) {
+      $parametricFaceError = error.what() ;
+    }
+}
+
+$rule pointwise(parametricFaceRequests, parametricFaceError), constraint(boundary_faces) {
+  $parametricFaceRequests.clear() ;
+  $parametricFaceError.clear() ;
+}
+
+$rule unit(parametricEdgeTrace), constraint(edge2node->pos) { $parametricEdgeTrace.clear() ; }
+
+$rule unit(parametricVertexDepth), constraint(parametricVertexGrading, pos) { $parametricVertexDepth = 0 ; }
+
+/// Each cell contributes its intervals once per edge.
+$rule apply((lower, upper, boundary_map)->face2edge->parametricEdgeTrace <-
+    parametricCellEdges, (lower, upper, boundary_map)->face2edge->fileNumber(edge2node))[ParametricTraceUnion],
+    constraint(geom_cells) {
+  std::set<int> visited ;
+  const auto addFace = [&](int face) {
+    for(int edge : $*face2edge[face])
+      if(visited.insert(edge).second)
+        join($*parametricEdgeTrace[edge], edgeRows($parametricCellEdges, $*fileNumber(edge2node)[edge])) ;
+  } ;
+
+  for(int face : $lower) addFace(face) ;
+  for(int face : $upper) addFace(face) ;
+  for(int face : $boundary_map) addFace(face) ;
+}
+
+/// Reduce the greatest touching leaf depth at each original vertex.
+$rule apply((lower, upper, boundary_map)->face2node->parametricVertexDepth <-
+    parametricCellVertexLeaves, (lower, upper, boundary_map)->face2node->fileNumber(pos))[Loci::Maximum],
+    constraint(parametricVertexGrading, geom_cells) {
+  std::map<int, int> depths ;
+  for(std::size_t i = 0; i < $parametricCellVertexLeaves.size(); i += 3) {
+    auto &depth = depths[$parametricCellVertexLeaves[i]] ;
+    depth = std::max(depth, $parametricCellVertexLeaves[i+2]) ;
+  }
+
+  const auto addFace = [&](int face) {
+    for(int node : $*face2node[face]) {
+      const auto it = depths.find($*fileNumber(pos)[node]) ;
+      if(it != depths.end()) join($*parametricVertexDepth[node], it->second) ;
+    }
+  } ;
+
+  for(int face : $lower) addFace(face) ;
+  for(int face : $upper) addFace(face) ;
+  for(int face : $boundary_map) addFace(face) ;
+}
+
+/// Convert shared vertex depths to leaf requests within each original cell.
+$rule pointwise(parametricVertexRequests, parametricVertexError <- parametricCellVertexLeaves, parametricCheckError,
+    (lower, upper, boundary_map)->face2node->(fileNumber(pos), parametricVertexDepth), parametricControls),
+    constraint(parametricVertexGrading, geom_cells) {
+  $parametricVertexRequests.clear() ;
+  $parametricVertexError = $parametricCheckError ;
+
+  if($parametricCheckError.empty())
+    try {
+      std::map<P::EntityId, int> vertices ;
+      const auto addFace = [&](int face) {
+        for(int node : $*face2node[face])
+          vertices[$*fileNumber(pos)[node]] = $*parametricVertexDepth[node] ;
+      } ;
+
+      for(int face : $lower) addFace(face) ;
+      for(int face : $upper) addFace(face) ;
+      for(int face : $boundary_map) addFace(face) ;
+
+      std::set<int> requests ;
+      for(std::size_t i = 0; i < $parametricCellVertexLeaves.size(); i += 3) {
+        const int other = vertices.at($parametricCellVertexLeaves[i]), own = $parametricCellVertexLeaves[i+2] ;
+        if(other > own && other-own > $parametricControls.levelDifference)
+          requests.insert($parametricCellVertexLeaves[i+1]) ;
+      }
+      $parametricVertexRequests.assign(requests.begin(), requests.end()) ;
+    } catch(const std::exception &error) {
+      $parametricVertexError = error.what() ;
+    }
+}
+
+$rule pointwise(parametricVertexRequests, parametricVertexError), constraint(parametricNoVertexGrading, geom_cells) {
+  $parametricVertexRequests.clear() ;
+  $parametricVertexError.clear() ;
+}
+
+/// Apply the required splits and shared face divisions to each candidate cell.
+$rule pointwise(nextParametricCell{parametricBalance}, nextParametricError{parametricBalance},
+    parametricCellUnchanged{parametricBalance} <-
+    tmpParametricCell{parametricBalance}, parametricCheckError{parametricBalance},
+    $parametricBalance{parametricBalance}, parametricLocalRequests{parametricBalance},
+    parametricTopology, initialParametricCell,
+    (lower, upper, boundary_map)->(parametricFaceRequests{parametricBalance},
+      parametricFaceError{parametricBalance}, sharedFacePlan(tmpParametricCell,tmpParametricError){parametricBalance},
+      fileNumber(face2node)),
+    (lower, upper, boundary_map)->face2edge->parametricEdgeTrace{parametricBalance},
+    parametricVertexRequests{parametricBalance}, parametricVertexError{parametricBalance},
+    parametricControls), constraint(geom_cells) {
+  $nextParametricCell{parametricBalance} = $tmpParametricCell{parametricBalance} ;
+  $nextParametricError{parametricBalance} = $parametricCheckError{parametricBalance} ;
+  $parametricCellUnchanged{parametricBalance} = true ;
+
+  if(!$parametricCheckError{parametricBalance}.empty()) return ;
+  if(!$parametricVertexError{parametricBalance}.empty()) {
+    $nextParametricError{parametricBalance} = $parametricVertexError{parametricBalance} ;
+    return ;
+  }
+
+  try {
+    const auto &cell = $tmpParametricCell{parametricBalance} ;
+    const auto &controls = $parametricControls ;
+    const auto topology = cell.sourceTopology($parametricTopology) ;
+    P::IncomingFacePlans sharedFacePlans ;
+
+    std::set<int> leavesToRefine($parametricLocalRequests{parametricBalance}.begin(),
+      $parametricLocalRequests{parametricBalance}.end()) ;
+    leavesToRefine.insert($parametricVertexRequests{parametricBalance}.begin(),
+      $parametricVertexRequests{parametricBalance}.end()) ;
+
+    // Collect shared face cuts and neighbor requests, visiting each edge once.
+    std::set<int> visitedEdges ;
+    std::vector<P::FaceBalanceRequest> dividedFaces ;
+
+    const auto collectFace = [&](int face) {
+      if(!$*parametricFaceError{parametricBalance}[face].empty())
+        throw std::invalid_argument($*parametricFaceError{parametricBalance}[face]) ;
+      const auto &shared = $*sharedFacePlan(tmpParametricCell,tmpParametricError){parametricBalance}[face] ;
+      if(shared.failed)
+        throw std::invalid_argument("shared face plans have invalid or conflicting divisions") ;
+
+      const P::EntityId id = $*fileNumber(face2node)[face] ;
+      if(cell.needsFaceMerge(id, shared.plan)) sharedFacePlans.push_back({id, shared.plan}) ;
+
+      for(const auto &request : $*parametricFaceRequests{parametricBalance}[face])
+        if(P::EntityId(request.root) == topology->id()) {
+          if(request.face < 0) leavesToRefine.insert(request.leaf) ;
+          else dividedFaces.push_back(request) ;
+        }
+
+      for(int edge : $*face2edge[face])
+        if(visitedEdges.insert(edge).second) {
+          const auto edgeRequests = P::parametricEdgeRequests(topology->id(), $*parametricEdgeTrace{parametricBalance}[edge],
+            controls.levelDifference, controls.grading) ;
+          leavesToRefine.insert(edgeRequests.begin(), edgeRequests.end()) ;
+        }
+    } ;
+
+    for(int face : $lower) collectFace(face) ;
+    for(int face : $upper) collectFace(face) ;
+    for(int face : $boundary_map) collectFace(face) ;
+
+    // Apply the selected face policy to the collected divisions.
+    std::map<int, unsigned> splitDirections ;
+    const auto faceRequests = cell.faceBalanceRequests(*topology, dividedFaces,
+      controls.faceBalance, controls.directionalBalance ? &splitDirections : nullptr) ;
+    leavesToRefine.insert(faceRequests.begin(), faceRequests.end()) ;
+
+    if(leavesToRefine.empty() && sharedFacePlans.empty()) return ;
+    if(!leavesToRefine.empty() && $$parametricBalance{parametricBalance} >= controls.maxRounds)
+      throw std::length_error("parametric grading round limit exceeded") ;
+
+    bool changed = false ;
+    const auto balancedCell = cell.balance(leavesToRefine, splitDirections, $initialParametricCell,
+      controls.refinement.center, controls.refinement.extrusionAxis, sharedFacePlans, changed, controls.refinement.prismBase) ;
+    if(!changed) return ;
+    if($$parametricBalance{parametricBalance} >= controls.maxRounds)
+      throw std::length_error("parametric grading round limit exceeded") ;
+
+    $parametricCellUnchanged{parametricBalance} = false ;
+    $nextParametricCell{parametricBalance} = balancedCell ;
+  } catch(const std::exception &error) {
+    $nextParametricError{parametricBalance} = error.what() ;
+  }
+}
+
+/// Advance only when the current pass requires another round.
+$rule pointwise(tmpParametricCell{parametricBalance+1}, tmpParametricError{parametricBalance+1} <-
+    nextParametricCell{parametricBalance}, nextParametricError{parametricBalance}), constraint(geom_cells) {
+  $tmpParametricCell{parametricBalance+1} = $nextParametricCell{parametricBalance} ;
+  $tmpParametricError{parametricBalance+1} = $nextParametricError{parametricBalance} ;
+}
+
+//-----------------------------------------------------------------------------
+// Collective acceptance and retained history
+//-----------------------------------------------------------------------------
+
+$rule unit(parametricBalanceStatus), constraint(UNIVERSE) {
+  $parametricBalanceStatus = converged ;
+}
+
+/// A failed cell takes precedence over requests for another round.
+$rule apply(parametricBalanceStatus <- parametricCellUnchanged, nextParametricError)[Loci::Maximum],
+    constraint(geom_cells) {
+  if(!$nextParametricError.empty()) join($parametricBalanceStatus, int(balanceFailed)) ;
+  else if(!$parametricCellUnchanged) join($parametricBalanceStatus, int(needsRefinement)) ;
+}
+
+$rule singleton(finishParametricBalancing <- parametricBalanceStatus), constraint(UNIVERSE) {
+  $finishParametricBalancing = $parametricBalanceStatus != needsRefinement ;
+}
+
+/// A mesh-wide decision also applies to edges and faces on ranks without cells.
+$type parametricBalanceDomain Constraint ;
+
+$rule constraint(parametricBalanceDomain), constraint(geom_cells) {
+  $parametricBalanceDomain = ~EMPTY ;
+}
+
+/// The last round already includes failures on all ranks.
+$rule singleton(parametricBalanced <- parametricBalanceStatus{parametricBalance}, finishParametricBalancing{parametricBalance}),
+    conditional(finishParametricBalancing{parametricBalance}), constraint(parametricBalanceDomain) {
+  $parametricBalanced = $parametricBalanceStatus{parametricBalance} == converged ;
+}
+
+$rule pointwise(candidateParametricCell, candidateParametricError <-
+    nextParametricCell{parametricBalance}, nextParametricError{parametricBalance}, initialParametricCell,
+    parametricBalanceStatus{parametricBalance}, finishParametricBalancing{parametricBalance}),
+    conditional(finishParametricBalancing{parametricBalance}), constraint(geom_cells) {
+  $candidateParametricError = $nextParametricError{parametricBalance} ;
+  $candidateParametricCell =
+    $parametricBalanceStatus{parametricBalance} == balanceFailed ? ($initialParametricCell) : ($nextParametricCell{parametricBalance}) ;
+}
+
+$rule singleton(parametricAccepted <- parametricBalanced, parametricQualityAccepted), constraint(geom_cells) {
+  $parametricAccepted = $parametricBalanced && $parametricQualityAccepted ;
+}
+
+/// Keep the input cell if any rank rejects the proposed mesh.
+$rule pointwise(balancedParametricCell, parametricError <- candidateParametricCell, candidateParametricError,
+    parametricAccepted, initialParametricCell, parametricMeshReport, parametricControls, fileNumber(geom_cells)),
+    constraint(geom_cells) {
+  $balancedParametricCell = $parametricAccepted ? ($candidateParametricCell) : ($initialParametricCell) ;
+  $parametricError = $candidateParametricError ;
+  if(!$parametricAccepted && $parametricError.empty()) {
+    const auto &q = $parametricMeshReport ;
+    const int root = $fileNumber(geom_cells) ;
+    if(q.invalidRoot == root || q.nonOrthogonality.root == root ||
+      q.faceWarpage.root == root || q.childVolumeRatio.root == root) {
+      $parametricError = q.description($parametricControls.quality) ;
+    }
+  }
+}
+
+/// Serialize only when a caller requests the accepted history.
+$rule pointwise(balancedParametricHistory <- balancedParametricCell), constraint(geom_cells, parametricUsePreparedSource) {
+  $balancedParametricHistory = $balancedParametricCell.record() ;
+}
+
+/// A direct query must preserve the input record if the cell could not be read.
+$rule pointwise(balancedParametricHistory <- balancedParametricCell, parametricCellHistory),
+    constraint(geom_cells, parametricReadSource) {
+  $balancedParametricHistory =
+    $balancedParametricCell.initialized() ? ($balancedParametricCell.record()) : ($parametricCellHistory) ;
+}
+
+/// Retain the candidate's edge nodes after balancing has finished with its intervals.
+$rule pointwise(candidateParametricEdgeNodeKeys <- parametricEdgeTrace{parametricBalance}, fileNumber(edge2node),
+    parametricBalanceStatus{parametricBalance}, finishParametricBalancing{parametricBalance}),
+    conditional(finishParametricBalancing{parametricBalance}), constraint(edge2node->pos) {
+  $candidateParametricEdgeNodeKeys.clear() ;
+  if($parametricBalanceStatus{parametricBalance} == balanceFailed) return ;
+
+  try {
+    $candidateParametricEdgeNodeKeys = P::encodeParametricNodeKeys(
+      P::parametricEdgeNodes($fileNumber(edge2node), $parametricEdgeTrace{parametricBalance})) ;
+  } catch(const std::exception &error) {
+    std::cerr << "Invalid adapted edge nodes at entity " << _e_ << ": " << error.what() << std::endl ;
+    Loci::Abort() ;
+  }
+}
+
+/// At convergence no cell changed. Keep the same two cells used to check the face.
+/// Copies share the immutable histories already received for this round.
+$rule pointwise(parametricFaceLeftCell, parametricFaceRightCell, candidateParametricFaceDivisions <-
+    (cl, cr)->tmpParametricCell{parametricBalance}, parametricFaceDivisions{parametricBalance},
+    parametricBalanceStatus{parametricBalance}, finishParametricBalancing{parametricBalance}),
+    conditional(finishParametricBalancing{parametricBalance}), constraint(interior_faces) {
+  if($parametricBalanceStatus{parametricBalance} == balanceFailed) {
+    $parametricFaceLeftCell = P::ParametricCellData() ;
+    $parametricFaceRightCell = P::ParametricCellData() ;
+    $candidateParametricFaceDivisions.clear() ;
+    return ;
+  }
+
+  $parametricFaceLeftCell = $cl->$tmpParametricCell{parametricBalance} ;
+  $parametricFaceRightCell = $cr->$tmpParametricCell{parametricBalance} ;
+  $candidateParametricFaceDivisions = $parametricFaceDivisions{parametricBalance} ;
+}

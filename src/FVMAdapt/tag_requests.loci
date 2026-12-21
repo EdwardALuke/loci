@@ -1,0 +1,143 @@
+// Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
+
+#include <Loci.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+$include "FVM.lh"
+$include "fvmadapt_internal.lh"
+$include "parametric_internal.lh"
+
+using namespace Loci::FVMAdapt ;
+
+namespace {
+  /// Associate accepted node keys with tags and reject conflicting values.
+  void addNodeTags(const NodeRecords &record, const std::vector<char> &tags, std::map<ParametricNodeKey, char> &marking) {
+    const auto keys = decodeParametricNodeKeys(record) ;
+    if(keys.size() != tags.size())
+      throw std::invalid_argument("parametric node tag count differs from accepted nodes") ;
+    for(unsigned i = 0; i < keys.size(); ++i) {
+      if(tags[i] < 0 || tags[i] > 2) throw std::invalid_argument("unknown parametric node tag") ;
+      const auto entry = marking.emplace(keys[i], tags[i]) ;
+      if(!entry.second && entry.first->second != tags[i])
+        throw std::invalid_argument("conflicting parametric node tags") ;
+    }
+  }
+}
+
+/// Keys of existing refinement nodes on each original edge, in tag order.
+$type initialEdgeNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Keys of existing refinement nodes inside each original cell, in tag order.
+$type initialCellNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Keys of existing refinement nodes inside each original face, in tag order.
+$type initialFaceNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+/// Accepted source-edge intervals for node-tag numbering.
+$type parametricTagEdges store<Loci::FineFaces> ;
+
+$rule unit(parametricTagEdges), constraint(edge2node->pos) { $parametricTagEdges.clear() ; }
+
+$rule apply((lower, upper, boundary_map)->face2edge->parametricTagEdges <- initialParametricCell, parametricTopology,
+    (lower, upper, boundary_map)->face2edge->fileNumber(edge2node))[ParametricTraceUnion], constraint(geom_cells) {
+  const auto trace = $initialParametricCell.edgeTrace(decodeParametricTopology($parametricTopology)) ;
+  std::set<int> edges ;
+
+  const auto addFace = [&](int face) {
+    for(int edge : $*face2edge[face]) edges.insert(edge) ;
+  } ;
+
+  for(int face : $lower) addFace(face) ;
+  for(int face : $upper) addFace(face) ;
+  for(int face : $boundary_map) addFace(face) ;
+
+  for(int edge : edges) {
+    Loci::FineFaces rows ;
+    for(const auto &row : trace)
+      if(row[0] == $*fileNumber(edge2node)[edge]) rows.push_back(row) ;
+    join($*parametricTagEdges[edge], rows) ;
+  }
+}
+
+$rule pointwise(initialCellNodeKeys <- initialParametricCell, parametricTopology), constraint(geom_cells) {
+  $initialCellNodeKeys = encodeParametricNodeKeys($initialParametricCell.cellNodes($parametricTopology)) ;
+}
+
+$rule pointwise(initialFaceNodeKeys <- fileNumber(face2node), (cl, cr)->(parametricTopology, initialParametricCell)),
+    constraint(interior_faces) {
+  const auto &left = $cl->$parametricTopology, &right = $cr->$parametricTopology ;
+  $initialFaceNodeKeys = encodeParametricNodeKeys(
+    $cl->$initialParametricCell.faceNodes($fileNumber(face2node), left, &$cr->$initialParametricCell, &right)) ;
+}
+
+$rule pointwise(initialFaceNodeKeys <- fileNumber(face2node), cl->(parametricTopology, initialParametricCell)),
+    constraint(boundary_faces) {
+  const auto &left = $cl->$parametricTopology ;
+  $initialFaceNodeKeys = encodeParametricNodeKeys($cl->$initialParametricCell.faceNodes($fileNumber(face2node), left)) ;
+}
+
+$rule pointwise(initialEdgeNodeKeys <- parametricTagEdges, fileNumber(edge2node)), constraint(edge2node->pos) {
+  $initialEdgeNodeKeys = encodeParametricNodeKeys(parametricEdgeNodes($fileNumber(edge2node), $parametricTagEdges)) ;
+}
+
+/// Give the tagging rules one local node order, including shared faces and edges.
+$type initialParametricNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
+
+$rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialEdgeNodeKeys), constraint(edge2node->pos) {
+  $initialParametricNodeKeys = $initialEdgeNodeKeys ;
+  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+}
+
+$rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialCellNodeKeys), constraint(geom_cells) {
+  $initialParametricNodeKeys = $initialCellNodeKeys ;
+  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+}
+
+$rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialFaceNodeKeys), constraint(faces) {
+  $initialParametricNodeKeys = $initialFaceNodeKeys ;
+  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+}
+
+/// Any own vertex tagged 1 refines; all own vertices tagged 2 request coarsening.
+$rule pointwise(parametricRequests <- initialParametricCell, parametricTopology, nodeTag, initialParametricNodeKeys,
+    (lower, upper, boundary_map)->(nodeTag, initialParametricNodeKeys),
+    (lower, upper, boundary_map)->face2edge->(nodeTag, initialParametricNodeKeys),
+    (lower, upper, boundary_map)->face2node->(posTag, fileNumber(pos))), constraint(geom_cells) {
+  std::map<ParametricNodeKey, char> marking ;
+  addNodeTags($initialParametricNodeKeys, $nodeTag, marking) ;
+  std::set<int> faces, edges ;
+  for(int face : $lower) faces.insert(face) ;
+  for(int face : $upper) faces.insert(face) ;
+  for(int face : $boundary_map) faces.insert(face) ;
+
+  for(int face : faces) {
+    addNodeTags($*initialParametricNodeKeys[face], $*nodeTag[face], marking) ;
+    for(int edge : $*face2edge[face]) edges.insert(edge) ;
+    for(int node : $*face2node[face]) {
+      const int tag = $*posTag[node] ;
+      if(tag < 0 || tag > 2) throw std::invalid_argument("unknown parametric node tag") ;
+      const ParametricNodeKey key = { {EntityKind::vertex, EntityId($*fileNumber(pos)[node]), { {0,0,0} } }, -1} ;
+      marking[key] = tag ;
+    }
+  }
+  for(int edge : edges) addNodeTags($*initialParametricNodeKeys[edge], $*nodeTag[edge], marking) ;
+  $parametricRequests = $initialParametricCell.nodeTagRequests($parametricTopology, marking) ;
+}
+
+/// Translate solver tags into leaf refinement and complete-family coarsening requests.
+$rule pointwise(parametricRequests <- fineCellTag, initialParametricCell), constraint(geom_cells) {
+  if($fineCellTag.size() != $initialParametricCell.leafCount())
+    throw std::invalid_argument("parametric tag count differs from accepted leaves") ;
+  bool unchanged = true ;
+  for(int tag : $fineCellTag) {
+    if(tag < 0 || tag > 2) throw std::invalid_argument("unknown parametric refinement tag") ;
+    unchanged = unchanged && tag == 0 ;
+  }
+  $parametricRequests.clear() ;
+  if(unchanged) return ;
+  $parametricRequests = $initialParametricCell.tagRequests($fineCellTag) ;
+}

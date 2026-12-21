@@ -1104,8 +1104,6 @@ namespace Loci {
           qrep->readhdf5(group_id, dataspace, dataset, dimension, "data", fi, dom) ;
         } else {
           storeRepP tmp_sp ;
-          if(fi.size)
-            tmp_sp = qrep->new_store(max_set) ;
           for(int p = 0; p < np; ++p) {
             entitySet local_set;
             if(interval_sizes[p] > 0)
@@ -1153,6 +1151,9 @@ namespace Loci {
                 for(std::vector<int>::const_iterator vi = fi.first_level.begin(); vi != fi.first_level.end(); ++vi)
                   tmp_int[t++] = *vi ;
             if(fi.size) {
+              // A zero-length read leaves the previous rank's records untouched.
+              if(tmp_sp == 0 || dimension == 0)
+                tmp_sp = qrep->new_store(max_set) ;
               tmp_sp->readhdf5(group_id, dataspace, dataset, dimension, "data", fi, tmp_set) ;
               tmp_total_size = tmp_sp->pack_size(tmp_set) ;
             } else {

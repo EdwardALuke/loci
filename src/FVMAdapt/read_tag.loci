@@ -20,6 +20,8 @@
 //#############################################################################
 #include <fstream>
 #include <iostream>
+#include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -38,36 +40,11 @@ using std::endl ;
 using std::vector ;
 using std::string ;
 using std::ifstream ;
-using Loci::storeRepP ;
-
-// This file reads in the refinement plan
-// modified 03/12/07, read in cell tags before face tags
 
 $type tagfile_par param<std::string> ;
 $type inputTagsData blackbox<std::vector<char> > ;
 $type inputCellTagsData blackbox<std::vector<char> > ;
 $type cell_tagfile_par param<std::string> ;
-
-// functions from distribute_io
-namespace Loci{
-
-  std::vector<int> all_collect_sizes(int size);
-  // Convert container from local numbering to file numbering
-  // pass in store rep pointer: sp
-  // entitySet to write: dom
-  // return offset in file numbering (each processor will allocate from zero,
-  // add offset to domain to get actual file numbering)
-  // distribution info pointer (dist)
-  // MPI Communicator
-  storeRepP Local2FileOrder(storeRepP sp, entitySet dom, int &offset,
-                            fact_db::distribute_infoP dist, MPI_Comm comm);
-
-  void File2LocalOrder(storeRepP &result, entitySet resultSet,
-                       storeRepP input, int offset,
-                       fact_db::distribute_infoP dist,
-                       MPI_Comm comm);
-
-}
 
 // Read in text version of tags file
 vector<char> read_tags_txt(string filename,MPI_Comm &comm) {
@@ -86,10 +63,13 @@ vector<char> read_tags_txt(string filename,MPI_Comm &comm) {
 
     int cnt = 0 ;
     for(;;) {
+      inFileScan >> std::ws ;
+      if(inFileScan.eof()) break ;
       int tmp = 0 ;
-      inFileScan >> tmp ;
-      if(inFileScan.eof() || inFileScan.fail())
-        break ;
+      if(!(inFileScan >> tmp)) {
+        cerr << "invalid integer tag in '" << filename << "'" << endl ;
+        Loci::Abort() ;
+      }
       cnt++ ;
     }
     inFileScan.close() ;
@@ -222,56 +202,46 @@ void add_to_datamap(entitySet dom, vector<pair<int,int> > &datamap, int offset,
   } ENDFORALL ;
 }
 
-// Take datamap input and return data from the tags file for the
-// nodes requested along with the index of the item that made the
-// request
-void communicateFileData(vector<char> &filedata,
-                         vector<pair<int,int> > &datamap,
-                         vector<pair<int,char> > &returndata,
-                         MPI_Comm &comm) {
-  int p = 1 ;
-  MPI_Comm_size(comm, &p) ;
-  int r = 0 ;
-  MPI_Comm_rank(comm, &r) ;
+/// File range of each rank, followed by the total number of tags.
+static vector<int> tagFileOffsets(int count, MPI_Comm comm) {
+  int ranks = 1 ;
+  MPI_Comm_size(comm, &ranks) ;
+  vector<int> offsets(ranks+1, 0) ;
+  if(ranks == 1) offsets[1] = count ;
+  else {
+    MPI_Allgather(&count, 1, MPI_INT, offsets.data()+1, 1, MPI_INT, comm) ;
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin()) ;
+  }
+  return offsets ;
+}
 
-  int dmsz = datamap.size() ;
+/// Fetch requested file entries and keep the destination index with each tag.
+static void communicateFileData(const vector<char> &filedata, vector<pair<int, int> > &datamap,
+                                vector<pair<int, char> > &returndata, MPI_Comm comm, int expected = -1) {
+  const auto offsets = tagFileOffsets(filedata.size(), comm) ;
+  const int p = offsets.size()-1 ;
+  const int dmsz = datamap.size() ;
+  returndata.resize(dmsz) ;
+  if(expected >= 0 && expected != offsets.back()) {
+    if(Loci::MPI_rank == 0)
+      cerr << "Refinement tag data size mismatch! Looking for " << expected
+           << " tags, but found " << offsets.back() << "!" << endl ;
+    if(expected > offsets.back()) throw std::invalid_argument("incomplete refinement tags") ;
+  }
+
   if(p == 1) {
-    // On one processor then we just need to copy data from filedata
-    // to tag using datamap
-    {
-      vector<pair<int,char> > tmp(dmsz) ;
-      returndata.swap(tmp) ;
-    }
-    for(int i=0;i<dmsz;++i) {
-      returndata[i].first = datamap[i].second ;
-      returndata[i].second = filedata[datamap[i].first] ;
-    }
+    for(int i = 0; i < dmsz; ++i)
+      returndata[i] = {datamap[i].second, filedata.at(datamap[i].first)} ;
     return ;
   }
-  sort(datamap.begin(),datamap.end()) ;
 
-  vector<int> sizes(p) ;
-  int lsize = filedata.size() ;
-  MPI_Allgather(&lsize,1,MPI_INT,&sizes[0],1,MPI_INT,comm) ;
-  vector<int> offsets(p+1) ;
-  offsets[0] = 0 ;
-  for(int i=0;i<p;++i) {
-    offsets[i+1] = offsets[i]+sizes[i] ;
-  }
-  vector<int> datamapoffsets(p+1,dmsz) ;
-  datamapoffsets[0] =0 ;
-
-  int cnt=1 ;
-  for(int i=0;cnt < p && i<=dmsz;++i) {
-    if(i == dmsz) {
-      datamapoffsets[cnt] = i ;
-    }else {
-      while(datamap[i].first >= offsets[cnt]) {
-        datamapoffsets[cnt] = i ;
-        if(cnt == p) break ;
-        cnt++ ;
-      }
-    }
+  // Each rank owns a contiguous range of the file, possibly empty.
+  sort(datamap.begin(), datamap.end()) ;
+  vector<int> datamapoffsets(p+1, 0) ;
+  int next = 0 ;
+  for(int rank = 1; rank < p; ++rank) {
+    while(next < dmsz && datamap[next].first < offsets[rank]) ++next ;
+    datamapoffsets[rank] = next ;
   }
   datamapoffsets[p] = dmsz ;
 
@@ -293,24 +263,16 @@ void communicateFileData(vector<char> &filedata,
   vector<int> sendsizes(p) ;
   MPI_Alltoall(&reqsizes[0],1,MPI_INT,&sendsizes[0],1,MPI_INT, comm) ;
 
-  // Now send item requests
-  int nreq = sendsizes[0] ;
-  for(int i=1; i<p; ++i) {
-    nreq+=sendsizes[i] ;
-  }
-
+  vector<int> sendoffsets(p+1, 0) ;
+  std::partial_sum(sendsizes.begin(), sendsizes.end(), sendoffsets.begin()+1) ;
+  const int nreq = sendoffsets.back() ;
   vector<int> recvreq(nreq) ;
-  vector<int> sendoffsets(p+1) ;
-  sendoffsets[0] = 0 ;
-  for(int i=0; i<p; ++i) {
-    sendoffsets[i+1] = sendoffsets[i]+sendsizes[i] ;
-  }
   MPI_Alltoallv(reqitem.data(),reqsizes.data(),datamapoffsets.data(),MPI_INT,
                 recvreq.data(),sendsizes.data(),sendoffsets.data(),MPI_INT,
                 comm) ;
   vector<char> sendinfo(nreq) ;
   for(int i=0;i<nreq;++i) {
-    sendinfo[i] = filedata[recvreq[i]] ;
+    sendinfo[i] = filedata.at(recvreq[i]) ;
   }
   vector<char> recvinfo(dmsz) ;
   // then return requested items
@@ -318,16 +280,8 @@ void communicateFileData(vector<char> &filedata,
 		recvinfo.data(),reqsizes.data(),datamapoffsets.data(),MPI_CHAR,
                 comm) ;
 
-  // then store requested item in output
-  {
-    vector<pair<int,char> > tmp(dmsz) ;
-    returndata.swap(tmp) ;
-  }
-  for(int i=0;i<dmsz;++i) {
-    returndata[i].first = datamap[i].second ;
-    returndata[i].second = recvinfo[i] ;
-  }
-
+  for(int i = 0; i < dmsz; ++i)
+    returndata[i] = {datamap[i].second, recvinfo[i]} ;
 }
 
 $rule singleton(inputTagsData <- tagfile_par), option(disable_threading) {
@@ -346,7 +300,7 @@ $rule pointwise(posTag <- inputTagsData), constraint(pos),
 option(disable_threading), prelude {
   MPI_Comm comm = MPI_COMM_WORLD ;
 
-  vector<char> filedata  = *$inputTagsData ;
+  const auto &filedata = *$inputTagsData ;
 
   // Now determine what data we need to collect from filedata
   fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
@@ -382,299 +336,44 @@ int getFileNumberOffset(const entitySet& locdom,MPI_Comm &comm){
   return imn ;
 }
 
-// Return node location for each entity based on how many nodes are
-// created through splits input in numsplits, numsplits is accessed
-// over locdom in the local numbering
-int getNodeOffsets(store<int> &nodeloc, const_store<int> &numsplits,
-                   entitySet locdom,
-                   fact_db::distribute_infoP dist,
-                   MPI_Comm &comm) {
-  entitySet my_entities = dist->my_entities ;
-  locdom = locdom & my_entities ;
-
-  // Number of splits in file numbering
-  store<int> fo_numsplits ;
-  int offset = 0 ;
-  fo_numsplits = Local2FileOrder(numsplits.Rep(),locdom,offset,dist,comm) ;
-  int psplits = 0 ;
-  Loci::entitySet filedom = fo_numsplits.domain() ;
-  FORALL(filedom,pt) {
-    psplits += fo_numsplits[pt] ;
-  } ENDFORALL ;
-  int p = 1 ;
-  MPI_Comm_size(comm, &p) ;
-  int r = 0 ;
-  MPI_Comm_rank(comm, &r) ;
-  vector<int> gather_sizes(p) ;
-  MPI_Allgather(&psplits,1,MPI_INT,&gather_sizes[0],1,MPI_INT,comm) ;
-  vector<int> fo_offsets(p) ;
-  fo_offsets[0] = 0 ;
-  for(int i=1;i<p;++i) {
-    fo_offsets[i] = fo_offsets[i-1] + gather_sizes[i-1] ;
+/// Each group starts a new file numbering. All ranks visit the groups in file order.
+static void readSplitTags(const vector<char> &filedata, int start, const vector<entitySet> &groups,
+                          const_store<int> &counts, store<vector<char> > &tags) {
+  const auto dist = Loci::exec_current_fact_db->get_distribute_info() ;
+  MPI_Comm comm = MPI_COMM_WORLD ;
+  vector<pair<int, int> > datamap, locations ;
+  for(const auto &group : groups) {
+    const entitySet owned = group & dist->my_entities ;
+    store<int> offsets ;
+    offsets.allocate(owned) ;
+    const int total = Loci::FVMAdapt::setFileOffsets(offsets, counts, owned, 0, dist) ;
+    for(int entity : owned) {
+      const int count = counts[entity] ;
+      tags[entity].resize(count) ;
+      for(int i = 0; i < count; ++i) {
+        datamap.emplace_back(start+offsets[entity]+i, locations.size()) ;
+        locations.emplace_back(entity, i) ;
+      }
+    }
+    start += total ;
   }
-  int tnodes = fo_offsets[p-1] + gather_sizes[p-1] ;
-  int tot = fo_offsets[r] ;
-  FORALL(filedom,pt) {
-    int sloc = fo_numsplits[pt] ;
-    fo_numsplits[pt] = tot ;
-    tot += sloc ;
-  } ENDFORALL ;
 
-  nodeloc.allocate(locdom) ;
-  storeRepP localVar=nodeloc.Rep();
-  File2LocalOrder(localVar, locdom,
-                  fo_numsplits.Rep(), offset,
-                  dist,
-                  MPI_COMM_WORLD);
-  return tnodes ;
+  vector<pair<int, char> > values ;
+  communicateFileData(filedata, datamap, values, comm, start) ;
+  for(const auto &entry : values) {
+    const auto &location = locations[entry.first] ;
+    tags[location.first][location.second] = entry.second ;
+  }
 }
 
-$rule pointwise(nodeTag <- inputTagsData, num_original_nodes, num_inner_nodes),
-option(disable_threading), prelude {
-  vector<char> filedata  = *$inputTagsData ;
-
-  MPI_Comm comm = MPI_COMM_WORLD ;
-
-  // Now determine what data we need to collect from filedata
-  fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
-  entitySet my_entities = dist->my_entities ;
-
-  int start = *$num_original_nodes ; // skip the posTag part
-
-  Loci::constraint geom_cells, faces ;
-  Loci::storeRepP e2n = (Loci::exec_current_fact_db)->get_variable("edge2node") ;
-  faces = (Loci::exec_current_fact_db)->get_variable("faces") ;
-  geom_cells = (Loci::exec_current_fact_db)->get_variable("geom_cells") ;
-
-  entitySet local_edges, local_faces, local_cells ;
-  // don't know if it's necessray
-  local_edges = (my_entities) & (e2n->domain()) ;
-  local_faces = (my_entities) & (*faces) ;
-  local_cells = (my_entities)&(*geom_cells) ;
-
-  // Gather data maps for nodes created at edges, then cells, then faces
-  // Note, since each of these are given a file number starting from zero
-  // and we are using local2file to get a consistent numbering we need
-  // to process each of these steps one by one.
-  vector<pair<int,int> > datamap ;
-  vector<pair<int,int> > locations ; ;
-  store<int> nodeloc ; // location of nodes
-
-  // get offsets from the beginning of the edge node for each referenced
-  // node
-  int nenodes = getNodeOffsets(nodeloc,$num_inner_nodes,local_edges,dist,comm) ;
-
-  // allocate nodeTag
-  int cnt = 0 ;
-  FORALL(local_edges, cc){
-    if($num_inner_nodes[cc] != 0) {
-      int nn = $num_inner_nodes[cc] ;
-      std::vector<char>(nn).swap($nodeTag[cc]);
-      pair<int,int> loc(cc,0) ;
-      pair<int,int> data(start+nodeloc[cc],cnt)  ;
-      for(int i=0;i<nn;++i) {
-        loc.second = i ;
-        data.second = cnt ;
-        datamap.push_back(data) ;
-        locations.push_back(loc) ;
-        data.first++ ;
-        cnt++ ;
-        $nodeTag[cc][i] = 5 ;
-      }
-    }else {
-      std::vector<char>(1).swap($nodeTag[cc]) ; // to avoid default allocated size for vector
-      $nodeTag[cc].clear() ;
-    }
-  } ENDFORALL;
-  start += nenodes ;
-  nodeloc.allocate(EMPTY) ;
-
-  // Now process cell created nodes
-  int ncnodes = getNodeOffsets(nodeloc,$num_inner_nodes,local_cells,dist,comm) ;
-
-  FORALL(local_cells, cc){
-    if($num_inner_nodes[cc] != 0){
-      std::vector<char>(int($num_inner_nodes[cc])).swap($nodeTag[cc]) ;
-      int nn = $num_inner_nodes[cc] ;
-
-      std::vector<char>(nn).swap($nodeTag[cc]) ;
-      pair<int,int> loc(cc,0) ;
-      pair<int,int> data(start+nodeloc[cc],cnt)  ;
-      for(int i=0;i<nn;++i) {
-        loc.second = i ;
-        data.second = cnt ;
-        datamap.push_back(data) ;
-        locations.push_back(loc) ;
-        data.first++ ;
-        cnt++ ;
-        $nodeTag[cc][i] = 5 ;
-      }
-    }else {
-      std::vector<char>(1).swap($nodeTag[cc]) ;
-      $nodeTag[cc].clear() ;
-    }
-  } ENDFORALL;
-
-  start += ncnodes ;
-
-  nodeloc.allocate(EMPTY) ;
-  // now process face allocated nodes
-  int nfnodes = getNodeOffsets(nodeloc,$num_inner_nodes,local_faces,dist,comm) ;
-
-  FORALL(local_faces, cc){
-    if($num_inner_nodes[cc] != 0) {
-      std::vector<char>(int($num_inner_nodes[cc])).swap($nodeTag[cc]) ;
-      int nn = $num_inner_nodes[cc] ;
-
-      std::vector<char>(nn).swap($nodeTag[cc]) ;
-      pair<int,int> loc(cc,0) ;
-      pair<int,int> data(start+nodeloc[cc],cnt) ;
-      for(int i=0;i<nn;++i) {
-        loc.second = i ;
-        data.second = cnt ;
-        datamap.push_back(data) ;
-        locations.push_back(loc) ;
-        data.first++ ;
-        cnt++ ;
-        $nodeTag[cc][i] = 5 ;
-      }
-    }else {
-      std::vector<char>(1).swap($nodeTag[cc]) ;
-      $nodeTag[cc].clear() ;
-    }
-  } ENDFORALL;
-
-  start += nfnodes ;
-
-  // Sanity Check on file size
-  int local_size = filedata.size() ;
-  int global_size = 0 ;
-  MPI_Allreduce(&local_size,&global_size,1,MPI_INT,MPI_SUM,comm) ;
-
-  // Check to see if the tag file contained enough tags
-  if(start != global_size) {
-    if(Loci::MPI_rank == 0) {
-      cerr << "Refinement tag data size mismatch! Looking for " << start
-           << " tags, but found " << filedata.size() << "!" << endl ;
-    }
-  }
-
-  // Communicate tag file information as requested in datamap
-  vector<pair<int,char> > returndata ;
-  communicateFileData(filedata,datamap,returndata,comm) ;
-
-  // Store node tags in the nodeTag datastructure
-  for(size_t i=0;i<returndata.size();++i) {
-    int locid = returndata[i].first ;
-    int loc = locations[locid].first ;
-    int off = locations[locid].second ;
-    $nodeTag[loc][off] = returndata[i].second ;
-  }
-#ifdef DEBUG
-  entitySet dom2 = entitySet(seq) ;
-
-  FORALL(dom2,ii) {
-    int sz = $nodeTag[ii].size() ;
-    for(int i=0;i<sz;++i)
-      if($nodeTag[ii][i] < 0 || $nodeTag[ii][i] > 2) {
-        cerr <<  "invalid nodeTag " << i << ' ' << int($nodeTag[ii][i]) << endl ;
-      }
-  } ENDFORALL ;
-#endif
+$rule pointwise(nodeTag <- inputTagsData, num_original_nodes, num_inner_nodes, nodeFileGroups),
+    option(disable_threading), prelude {
+  readSplitTags(*$inputTagsData, *$num_original_nodes, *$nodeFileGroups, $num_inner_nodes, $nodeTag) ;
 } ;
 
 $rule pointwise(fineCellTag <- inputCellTagsData, num_fine_cells),
 option(disable_threading), prelude {
-  vector<char> filedata = *$inputCellTagsData ;
-
-  MPI_Comm comm = MPI_COMM_WORLD ;
-
-  // Now determine what data we need to collect from filedata
-  fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
-  entitySet my_entities = dist->my_entities ;
-
-  Loci::constraint geom_cells ;
-  geom_cells = (Loci::exec_current_fact_db)->get_variable("geom_cells") ;
-
-  entitySet  local_cells ;
-  local_cells = (my_entities)&(*geom_cells) ;
-
-  // Gather data maps for nodes created at edges, then cells, then faces
-  // Note, since each of these are given a file number starting from zero
-  // and we are using local2file to get a consistent numbering we need
-  // to process each of these steps one by one.
-  vector<pair<int,int> > datamap ;
-  vector<pair<int,int> > locations ; ;
-  store<int> nodeloc ; // location of nodes
-
-  int start = 0 ;
-  int cnt = 0 ;
-  // Now process cell created nodes
-  int ncnodes = getNodeOffsets(nodeloc,$num_fine_cells,local_cells,dist,comm) ;
-
-  FORALL(local_cells, cc) {
-    if($num_fine_cells[cc] != 0) {
-      std::vector<char>(int($num_fine_cells[cc])).swap($fineCellTag[cc]) ;
-      int nn = $num_fine_cells[cc] ;
-
-      std::vector<char>(nn).swap($fineCellTag[cc]) ;
-      pair<int,int> loc(cc,0) ;
-      pair<int,int> data(start+nodeloc[cc],cnt)  ;
-      for(int i=0;i<nn;++i) {
-        loc.second = i ;
-        data.second = cnt ;
-        datamap.push_back(data) ;
-        locations.push_back(loc) ;
-        data.first++ ;
-        cnt++ ;
-        $fineCellTag[cc][i] = 5 ;
-      }
-    }else {
-      std::cerr << "ERROR:: num_fine_cells is 0" << std::endl ;
-      std::vector<char>(1).swap($fineCellTag[cc]) ;
-      $fineCellTag[cc].clear() ;
-    }
-  } ENDFORALL;
-
-  start += ncnodes ;
-
-  nodeloc.allocate(EMPTY) ;
-
-  // Sanity Check on file size
-  int local_size = filedata.size() ;
-  int global_size = 0 ;
-  MPI_Allreduce(&local_size,&global_size,1,MPI_INT,MPI_SUM,comm) ;
-
-  // Check to see if the tag file contained enough tags
-  if(start != global_size) {
-    if(Loci::MPI_rank == 0) {
-      cerr << "Refinement tag data size mismatch! Looking for " << start
-           << " tags, but found " << filedata.size() << "!" << endl ;
-    }
-  }
-
-  // Communicate tag file information as requested in datamap
-  vector<pair<int,char> > returndata ;
-  communicateFileData(filedata,datamap,returndata,comm) ;
-
-  // Store node tags in the fineCellTag datastructure
-  for(size_t i=0;i<returndata.size();++i) {
-    int locid = returndata[i].first ;
-    int loc = locations[locid].first ;
-    int off = locations[locid].second ;
-    $fineCellTag[loc][off] = returndata[i].second ;
-  }
-#ifdef DEBUG
-  entitySet dom2 = entitySet(seq) ;
-
-  FORALL(dom2,ii) {
-    int sz = $fineCellTag[ii].size() ;
-    for(int i=0;i<sz;++i)
-      if($fineCellTag[ii][i] < 0 || $fineCellTag[ii][i] > 2) {
-        cerr <<  "invalid fineCellTag " << i << ' ' << int($fineCellTag[ii][i]) << endl ;
-      }
-  } ENDFORALL ;
-#endif
+  readSplitTags(*$inputCellTagsData, 0, {entitySet(seq)}, $num_fine_cells, $fineCellTag) ;
 } ;
 
 $rule singleton(inputCellTagsData <- cell_tagfile_par), option(disable_threading) {
@@ -693,7 +392,7 @@ $rule pointwise(cellTag <- inputCellTagsData), constraint(geom_cells),
 option(disable_threading), prelude {
   MPI_Comm comm = MPI_COMM_WORLD ;
 
-  vector<char> filedata  = *$inputCellTagsData ;
+  const auto &filedata = *$inputCellTagsData ;
 
   // Now determine what data we need to collect from filedata
   fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
