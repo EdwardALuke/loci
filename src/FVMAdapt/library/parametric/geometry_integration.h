@@ -56,8 +56,9 @@ namespace detail {
     long double radius = 0, magnitude = 0 ;
   } ;
 
-  /// Volume and centroid from one evaluation. The caller must prove an affine map of the unit cube.
-  GeometryMeasure measureAffineHex(const GeometryMap &geometry) ;
+  /// One sample gives the measure and centroid of an affine map of the unit square or cube.
+  /// The caller must establish that the map is affine.
+  GeometryMeasure measureAffineBox(const GeometryMap &geometry, MeasureOptions options) ;
 
   /// Sum positive pieces under one error tolerance and evaluation budget.
   /// A null scale selects the first centroid and the measured domain size.

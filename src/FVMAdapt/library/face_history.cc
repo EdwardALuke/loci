@@ -231,6 +231,30 @@ namespace Loci {
       return {old.face, a.orientation*b.orientation, fraction, physical} ;
     }
 
+    // A negative sector denotes all sectors from zero to its magnitude, exclusive.
+    static int firstSector(int sector) {
+      return sector < 0 ? 0 : sector ;
+    }
+
+    static int endSector(int sector) {
+      return sector < 0 ? -sector : sector+1 ;
+    }
+
+    /// Compare integer bounds directly for a single rectangular patch.
+    static bool containsRectangle(const FacePatch& outer, const FacePatch& inner) {
+      const auto& a = outer.bounds ;
+      const auto& b = inner.bounds ;
+      return outer.surface == inner.surface &&
+        firstSector(outer.sector) <= firstSector(inner.sector) &&
+        endSector(outer.sector) >= endSector(inner.sector) &&
+        a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] ;
+    }
+
+    bool containsPatch(const FacePatch& outer, const FacePatch& inner) {
+      if(outer.polygon.empty() && inner.polygon.empty()) return containsRectangle(outer,inner) ;
+      return covers(inner,{outer}) ;
+    }
+
     /// Require complete face coverage without gaps or overlapping interiors.
     bool covers(const FacePatch& face, const std::vector<FacePatch>& parts,
                 std::string* reason) {
@@ -253,6 +277,8 @@ namespace Loci {
       }
       if(face.mappedArea && std::abs(physical-face.area) > 1e-9*face.area)
         return fail("incomplete physical face coverage") ;
+      if(parts.size() == 1 && face.polygon.empty() && parts.front().polygon.empty())
+        return containsRectangle(parts.front(),face) || fail("incomplete patch coverage") ;
       if(!face.polygon.empty()) {
         const auto boundary = polygon(face) ;
         const auto total = area(boundary) ;
@@ -271,9 +297,7 @@ namespace Loci {
         }
         return std::abs(covered-total) <= tolerance || fail("incomplete polygon coverage") ;
       }
-      const int first = face.sector < 0 ? 0 : face.sector ;
-      const int last = face.sector < 0 ? -face.sector : face.sector+1 ;
-      for(int sector=first; sector<last; ++sector) {
+      for(int sector=firstSector(face.sector); sector<endSector(face.sector); ++sector) {
         struct Event { long long x, low, high ; int delta ; } ;
         std::vector<Event> events ;
         for(const FacePatch& part : parts) {

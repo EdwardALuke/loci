@@ -432,6 +432,12 @@ namespace FVMAdapt {
 
     const ParametricCell *cell() const { return std::get_if<ParametricCell>(&state_) ; }
 
+    /// An untouched hex has its original corners and no split plan.
+    const ParametricSource *originalHex() const {
+      const auto *source = cell() ? cell()->source() : nullptr ;
+      return source && source->topology.isStandard() && source->topology.shape() == Shape::hex ? source : nullptr ;
+    }
+
     const CompactHexCell *hex() const {
       const auto *value = std::get_if<std::unique_ptr<CompactHexCell>>(&state_) ;
       return value ? value->get() : nullptr ;
@@ -529,6 +535,14 @@ namespace FVMAdapt {
       return ParametricEdgeControls(topology.edgeCount()) ;
     const auto &history = cell->history() ;
     return parametricSourceEdgeControls(topology, *history.geometry().map(history.node(0).map)) ;
+  }
+
+  /// Compact hexes and corner cells retain the connectivity checked at initialization.
+  std::shared_ptr<const CellTopology> ParametricCellData::sourceTopology(const std::vector<int> &record) const {
+    if(compactHex()) return {data_, &data_->hex()->topology} ;
+    const auto cell = workingCell() ;
+    if(cell->source() || cell->hasCornerGeometry()) return {data_, &cell->cornerTopology()} ;
+    return std::make_shared<const CellTopology>(decodeParametricTopology(record)) ;
   }
 
   /// Share accepted working geometry or expand a compact hex into an owned temporary.
@@ -982,13 +996,13 @@ namespace FVMAdapt {
     } else if(compactHex()) {
       setCornerFaces(result, data_->hex()->cellOutput(boundary, &result.positions, recordPatches)) ;
     } else {
-      const auto source = decodeParametricTopology(topology) ;
+      const auto source = sourceTopology(topology) ;
       const auto current = workingCell() ;
-      const auto nodes = parametricCellNodes(source, *current) ;
+      const auto nodes = parametricCellNodes(*source, *current) ;
       result.ownedNodes = encodeParametricNodeKeys(nodes) ;
       result.positions = parametricCellPositions(*current, nodes) ;
       setGeneralFaces(result, recordPatches, [&](bool patches) {
-        return parametricCellFaces(source, *current, boundary, patches) ;
+        return parametricCellFaces(*source, *current, boundary, patches) ;
       }) ;
       return result ;
     }
@@ -1001,6 +1015,22 @@ namespace FVMAdapt {
   MeshOutput ParametricCellData::faceOutput(EntityId face, const std::vector<int> &topology,
       const std::vector<ParametricNodeKey> &edges, bool recordPatches, const FaceNeighbor *neighbor) const {
     MeshOutput result ;
+    const auto *leftHex = cornerHex() ? data_->hex() : nullptr ;
+    const auto *rightHex = neighbor && neighbor->cell.cornerHex() ? neighbor->cell.data_->hex() : nullptr ;
+
+    // An unsplit hex can retain cuts on another face. Its untouched neighbor has an empty plan.
+    std::optional<CompactHexCell> original ;
+    if(neighbor && bool(leftHex) != bool(rightHex)) {
+      const auto *hex = leftHex ? leftHex : rightHex ;
+      const auto &other = leftHex ? neighbor->cell : *this ;
+      const auto *source = other.data_ ? other.data_->originalHex() : nullptr ;
+      if(source && !hex->cubic && hex->plan.leafCount() == 1) {
+        original.emplace(source->topology, source->corners, source->limits) ;
+        if(leftHex) rightHex = &*original ;
+        else leftHex = &*original ;
+      }
+    }
+
     if(nativeOutput() && (!neighbor || neighbor->cell.nativeOutput())) {
       if(neighbor)
         result.mesh = indexedFacePieces(
@@ -1008,18 +1038,16 @@ namespace FVMAdapt {
       else
         result.mesh = indexedFacePieces(face, topology, edges, nullptr, nullptr, &result.positions) ;
       if(recordPatches) setNativePatches(result, *this, topology, &face) ;
-    } else if(cornerHex() && (!neighbor || neighbor->cell.cornerHex())) {
-      const auto *right = neighbor ? neighbor->cell.data_->hex() : nullptr ;
-      setCornerFaces(result, data_->hex()->faceOutput(face, edges, right, &result.positions, recordPatches)) ;
+    } else if(leftHex && (!neighbor || rightHex)) {
+      setCornerFaces(result, leftHex->faceOutput(face, edges, rightHex, &result.positions, recordPatches)) ;
     } else {
-      const auto left = decodeParametricTopology(topology) ;
-      const auto right = neighbor ? std::make_optional(decodeParametricTopology(neighbor->topology)) : std::nullopt ;
+      const auto left = sourceTopology(topology) ;
+      const auto right = neighbor ? neighbor->cell.sourceTopology(neighbor->topology) : nullptr ;
       const auto leftCell = workingCell(), rightCell = neighbor ? neighbor->cell.workingCell() : nullptr ;
-      const auto *other = right ? &*right : nullptr ;
-      result.ownedNodes =
-        encodeParametricNodeKeys(parametricFaceNodes(face, left, *leftCell, other, rightCell.get(), &result.positions)) ;
+      result.ownedNodes = encodeParametricNodeKeys(
+        parametricFaceNodes(face, *left, *leftCell, right.get(), rightCell.get(), &result.positions)) ;
       setGeneralFaces(result, recordPatches, [&](bool patches) {
-        return parametricFacePieces(face, left, *leftCell, edges, other, rightCell.get(), patches) ;
+        return parametricFacePieces(face, *left, *leftCell, edges, right.get(), rightCell.get(), patches) ;
       }) ;
       return result ;
     }
@@ -1139,8 +1167,7 @@ namespace FVMAdapt {
   /// Return a compact plan, an empty original-hex plan, or null for other cells.
   const HexPlan *ParametricCellData::hexPlan() const {
     if(data_ && data_->hex()) return &data_->hex()->plan ;
-    if(data_ && data_->cell() && data_->cell()->source() && data_->cell()->source()->topology.isStandard() &&
-       data_->cell()->source()->topology.shape() == Shape::hex) {
+    if(data_ && data_->originalHex()) {
       static const HexPlan empty ;
       return &empty ;
     }

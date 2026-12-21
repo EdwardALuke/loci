@@ -194,8 +194,8 @@ $rule pointwise(parametricCellEdges, parametricLocalRequests, parametricCheckErr
 
   if($tmpParametricError.empty())
     try {
-      const auto topology = P::decodeParametricTopology($parametricTopology) ;
-      auto result = $tmpParametricCell.localQueries(topology, $parametricControls.levelDifference,
+      const auto topology = $tmpParametricCell.sourceTopology($parametricTopology) ;
+      auto result = $tmpParametricCell.localQueries(*topology, $parametricControls.levelDifference,
         $parametricControls.grading, $parametricControls.refinement.extrusionAxis) ;
       $parametricLocalRequests = std::move(result.requests) ;
       $parametricCellEdges = std::move(result.edges) ;
@@ -217,8 +217,8 @@ $rule pointwise(parametricCellEdges, parametricLocalRequests, parametricCellVert
 
   if($tmpParametricError.empty())
     try {
-      const auto topology = P::decodeParametricTopology($parametricTopology) ;
-      auto result = $tmpParametricCell.localQueries(topology, $parametricControls.levelDifference,
+      const auto topology = $tmpParametricCell.sourceTopology($parametricTopology) ;
+      auto result = $tmpParametricCell.localQueries(*topology, $parametricControls.levelDifference,
         $parametricControls.grading, $parametricControls.refinement.extrusionAxis) ;
       $parametricLocalRequests = std::move(result.requests) ;
       $parametricCellEdges = std::move(result.edges) ;
@@ -244,10 +244,10 @@ $rule pointwise(parametricFaceRequests, parametricFaceDivisions, parametricFaceE
 
   if($cl->$parametricCheckError.empty() && $cr->$parametricCheckError.empty())
     try {
-      const auto left = P::decodeParametricTopology($cl->$parametricTopology),
-                 right = P::decodeParametricTopology($cr->$parametricTopology) ;
+      const auto left = $cl->$tmpParametricCell.sourceTopology($cl->$parametricTopology) ;
+      const auto right = $cr->$tmpParametricCell.sourceTopology($cr->$parametricTopology) ;
 
-      auto result = $cl->$tmpParametricCell.faceQueries($fileNumber(face2node), left, $cr->$tmpParametricCell, right,
+      auto result = $cl->$tmpParametricCell.faceQueries($fileNumber(face2node), *left, $cr->$tmpParametricCell, *right,
         $parametricControls.levelDifference, $parametricControls.grading,
         $parametricControls.faceBalance != P::FaceBalance::none, $parametricControls.directionalBalance) ;
       $parametricFaceRequests = std::move(result.requests) ;
@@ -365,7 +365,7 @@ $rule pointwise(nextParametricCell{parametricBalance}, nextParametricError{param
   try {
     const auto &cell = $tmpParametricCell{parametricBalance} ;
     const auto &controls = $parametricControls ;
-    const auto topology = P::decodeParametricTopology($parametricTopology) ;
+    const auto topology = cell.sourceTopology($parametricTopology) ;
     P::IncomingFacePlans sharedFacePlans ;
 
     std::set<int> leavesToRefine($parametricLocalRequests{parametricBalance}.begin(),
@@ -388,14 +388,14 @@ $rule pointwise(nextParametricCell{parametricBalance}, nextParametricError{param
       if(cell.needsFaceMerge(id, shared.plan)) sharedFacePlans.push_back({id, shared.plan}) ;
 
       for(const auto &request : $*parametricFaceRequests{parametricBalance}[face])
-        if(P::EntityId(request.root) == topology.id()) {
+        if(P::EntityId(request.root) == topology->id()) {
           if(request.face < 0) leavesToRefine.insert(request.leaf) ;
           else dividedFaces.push_back(request) ;
         }
 
       for(int edge : $*face2edge[face])
         if(visitedEdges.insert(edge).second) {
-          const auto edgeRequests = P::parametricEdgeRequests(topology.id(), $*parametricEdgeTrace{parametricBalance}[edge],
+          const auto edgeRequests = P::parametricEdgeRequests(topology->id(), $*parametricEdgeTrace{parametricBalance}[edge],
             controls.levelDifference, controls.grading) ;
           leavesToRefine.insert(edgeRequests.begin(), edgeRequests.end()) ;
         }
@@ -407,7 +407,7 @@ $rule pointwise(nextParametricCell{parametricBalance}, nextParametricError{param
 
     // Apply the selected face policy to the collected divisions.
     std::map<int, unsigned> splitDirections ;
-    const auto faceRequests = cell.faceBalanceRequests(topology, dividedFaces,
+    const auto faceRequests = cell.faceBalanceRequests(*topology, dividedFaces,
       controls.faceBalance, controls.directionalBalance ? &splitDirections : nullptr) ;
     leavesToRefine.insert(faceRequests.begin(), faceRequests.end()) ;
 

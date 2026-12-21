@@ -91,6 +91,26 @@ namespace Loci {
       return value & std::numeric_limits<Word>::max() ;
     }
 
+    /// Send equal IDs to the same rank and check each mesh independently.
+    bool uniqueFaceIds(const std::vector<HistoryFace>& faces, MPI_Comm comm,
+                       std::string& error, FaceExchangeStats* stats) {
+      int p ;
+      MPI_Comm_size(comm,&p) ;
+      Messages send(p), receive ;
+      for(const auto& face : faces) send[mix(face.face)%p].push_back(face.face) ;
+      if(!exchange(send,receive,comm,error,stats)) return false ;
+
+      size_t count = 0 ;
+      for(const auto& buffer : receive) count += buffer.size() ;
+      Buffer ids ;
+      ids.reserve(count) ;
+      for(const auto& buffer : receive) ids.insert(ids.end(),buffer.begin(),buffer.end()) ;
+      std::sort(ids.begin(),ids.end()) ;
+      const bool unique = std::adjacent_find(ids.begin(),ids.end()) == ids.end() ;
+      if(!unique) error = "Duplicate face identity" ;
+      return agree(unique,error,comm) ;
+    }
+
     /// Find a face owner or a unique related cell (-1 means several cells).
     bool lookup(const std::vector<std::pair<Word,Word> >& entries,
                 const std::set<Word>& needed, bool unique, Lookup& result,
@@ -335,12 +355,9 @@ namespace Loci {
       for(const auto& face : *faces) valid = valid && validPatch(face.patch) && face.left >= 0 ;
     for(const auto& pair : cell2parent) valid = valid && pair.first >= 0 && pair.second >= 0 ;
     if(!agree(valid,error,comm)) return false ;
-    Lookup ignored ;
-    for(const auto* faces : {&previous,&next}) {
-      std::vector<std::pair<Word,Word> > identities ;
-      for(const auto& face : *faces) identities.emplace_back(face.face,rank) ;
-      if(!lookup(identities,{},true,ignored,comm,error,stats)) return false ;
-    }
+    for(const auto* faces : {&previous,&next})
+      if(!uniqueFaceIds(*faces,comm,error,stats)) return false ;
+
     Lookup parents, children ; std::set<Word> needed ;
     for(const auto& face : next) { needed.insert(face.left) ; if(face.right >= 0) needed.insert(face.right) ; }
     if(!lookup(cell2parent,needed,false,parents,comm,error,stats)) return false ;
@@ -410,19 +427,30 @@ namespace Loci {
       for(size_t i=0; i<buffer.size();) {
         const int side = buffer[i++] ;
         const size_t index = buffer[i++] ;
-        const auto other = unpack(buffer,i) ;
-        coverage[side][index].push_back(other.patch) ;
+        auto other = unpack(buffer,i) ;
         if(side) {
           const auto& target = next[index] ;
-          neighbors.push_back({target.face,other.left,other.right,target.left,target.right}) ;
-          for(CellId current : {target.left,target.right})
-            for(CellId previous : {other.left,other.right})
-              if(current >= 0 && previous >= 0) neededPairs.emplace(current,previous) ;
+          // Only cells with several donors need a second lookup.
+          const CellId left = parents.at(target.left) ;
+          const CellId right = target.right < 0 ? target.right : parents.at(target.right) ;
+          if(left >= 0 && (target.right < 0 || right >= 0)) {
+            const bool same = left == other.left && right == other.right ;
+            const bool reversed = target.right >= 0 && left == other.right && right == other.left ;
+            if(!same && !reversed)
+              reject("New",target.face,"neighbors disagree with cell correspondence") ;
+          } else {
+            neighbors.push_back({target.face,other.left,other.right,target.left,target.right}) ;
+            for(CellId current : {target.left,target.right})
+              for(CellId previous : {other.left,other.right})
+                if(current >= 0 && previous >= 0) neededPairs.emplace(current,previous) ;
+          }
           result.sources[index].push_back(contribution(other,target)) ;
         }
+        coverage[side][index].push_back(std::move(other.patch)) ;
       }
     Messages().swap(send) ;
     Messages().swap(receive) ;
+    // All ranks check for duplicate cell pairs, even with no local requests.
     if(!cellRelations(cell2parent,neededPairs,foundPairs,comm,error,stats)) return false ;
     for(const auto& cells : neighbors) {
       const CellId a = cells.oldLeft, b = cells.oldRight ;
@@ -446,7 +474,7 @@ namespace Loci {
         if(!covers(face.patch,coverage[1][i],&reason)) reject("New",face.face,reason) ;
         bool split = false ;
         for(const auto& patch : coverage[1][i])
-          split = split || !covers(patch,{face.patch}) ;
+          split = split || !containsPatch(face.patch,patch) ;
         result.change[i] = sources.size() == 1 ? (split ? FACE_SPLIT : FACE_RETAINED) :
           (split ? FACE_RESHAPED : FACE_MERGED) ;
         std::sort(sources.begin(),sources.end(),[](const FaceSource& a, const FaceSource& b) {

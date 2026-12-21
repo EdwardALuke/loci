@@ -34,6 +34,12 @@ namespace FVMAdapt {
 
     using WidePoint = std::array<long double, 3> ;
 
+    void checkMeasureOptions(MeasureOptions options) {
+      if(!std::isfinite(options.relativeTolerance) || options.relativeTolerance <= 0 ||
+         options.maxOrder < 2 || options.maxOrder > 256 || options.maxEvaluations == 0)
+        throw std::invalid_argument("invalid geometry measure bounds or tolerance") ;
+    }
+
     /// Compensated accumulation for measures and first moments.
     struct Sum {
       long double value = 0, correction = 0 ;
@@ -394,9 +400,7 @@ namespace FVMAdapt {
     const std::vector<std::shared_ptr<const GeometryMap>> &pieces, MeasureOptions options, const MeasureScale *scale) {
     if(pieces.empty())
       throw std::invalid_argument("piecewise measure requires at least one piece") ;
-    if(!std::isfinite(options.relativeTolerance) || options.relativeTolerance <= 0 ||
-       options.maxOrder < 2 || options.maxOrder > 256 || options.maxEvaluations == 0)
-      throw std::invalid_argument("invalid geometry measure bounds or tolerance") ;
+    checkMeasureOptions(options) ;
 
     MeasureScale frame = scale ? *scale : MeasureScale{} ;
     for(double x : frame.origin)
@@ -540,9 +544,7 @@ namespace FVMAdapt {
     const unsigned dimension = referenceElement(shape).dimension ;
     if(dimension == 0)
       throw std::invalid_argument("geometry measure requires a curve, surface or volume") ;
-    if(!std::isfinite(options.relativeTolerance) || options.relativeTolerance <= 0 ||
-       options.maxOrder < 2 || options.maxOrder > 256 || options.maxEvaluations == 0)
-      throw std::invalid_argument("invalid geometry measure bounds or tolerance") ;
+    checkMeasureOptions(options) ;
 
     GeometryMeasure result ;
     Integral previous ;
@@ -586,9 +588,12 @@ namespace FVMAdapt {
     return result ;
   }
 
-  /// Measure a proved affine map of the unit cube from its constant Jacobian.
-  GeometryMeasure detail::measureAffineHex(const GeometryMap &geometry) {
-    const auto value = mapSample(geometry, {{.5,.5,.5}}, 3) ;
+  /// The Jacobian is constant and the reference measure is one.
+  GeometryMeasure detail::measureAffineBox(const GeometryMap &geometry, MeasureOptions options) {
+    checkMeasureOptions(options) ;
+    const unsigned dimension = geometry.dimension() ;
+    const Point center{{.5, .5, dimension == 2 ? 0. : .5}} ;
+    const auto value = mapSample(geometry, center, dimension) ;
     for(double x : value.position)
       if(!std::isfinite(x))
         throw detail::InvalidMeasureSample("geometry measure requires finite positions") ;
@@ -608,9 +613,7 @@ namespace FVMAdapt {
 
   /// Measure a retained map, separating surface seams before integration.
   GeometryMeasure geometryMeasure(const GeometryMap &geometry, MeasureOptions options) {
-    if(!std::isfinite(options.relativeTolerance) || options.relativeTolerance <= 0 ||
-       options.maxOrder < 2 || options.maxOrder > 256 || options.maxEvaluations == 0)
-      throw std::invalid_argument("invalid geometry measure bounds or tolerance") ;
+    checkMeasureOptions(options) ;
     if(hasSurfacePieces(geometry)) {
       const auto borrowed = std::shared_ptr<const GeometryMap>(&geometry, [](const GeometryMap *) {}) ;
       if(geometry.dimension() == 1)

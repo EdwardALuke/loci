@@ -1139,15 +1139,11 @@ namespace FVMAdapt {
       }
       if(reverse) std::reverse(out.vertices.begin(), out.vertices.end()) ;
       if(patches) {
-        auto &p = out.patch ;
-        p.surface = detail::originalFaceSurface(face) ;
-        p.sector = loop.size() == 4 ? 0 : -int(loop.size()) ;
-        p.bounds = {{0, 0, faceExtent, faceExtent}} ;
-        p.orientation = reverse ? -1 : 1 ;
-        p.mappedArea = true ;
-        const auto measure = geometryMeasure(*sourceFaceGeometry(shape, positions), MeasureOptions{}) ;
-        require(measure.converged && measure.measure > 0, "corner face area integration did not converge") ;
-        p.area = measure.measure ;
+        FacePatch patch ;
+        patch.surface = detail::originalFaceSurface(face) ;
+        patch.sector = loop.size() == 4 ? 0 : -int(loop.size()) ;
+        patch.orientation = reverse ? -1 : 1 ;
+        out.patch = detail::cornerFacePatch(std::move(patch), {}, *sourceFaceGeometry(shape, positions)) ;
       }
 
       return out ;

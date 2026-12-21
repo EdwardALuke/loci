@@ -146,6 +146,9 @@ namespace FVMAdapt {
     /// Accepted source curves in canonical edge order; straight edges have empty rows.
     ParametricEdgeControls sourceEdgeControls(const CellTopology &topology) const ;
 
+    /// Share the original connectivity, decoding the mesh record only for cells that omit it.
+    std::shared_ptr<const CellTopology> sourceTopology(const std::vector<int> &record) const ;
+
     /// Read-only working geometry; each compact-cell call allocates a temporary expansion.
     /// Other cells share accepted storage. The returned handle owns either lifetime.
     std::shared_ptr<const ParametricCell> workingCell() const ;
