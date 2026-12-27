@@ -84,39 +84,29 @@ namespace Loci {
   }
   
   void execute_chomp::set_seq_table() {
-    // we'll need to set up the chomp_size
-    // and the chomping sequence table
-    entitySet test_alloc = interval(1,1) ;
-    int_type total_obj_size = 0 ;
-    for(vector<storeRepP>::iterator vi=chomp_vars_rep.begin();
-        vi!=chomp_vars_rep.end();++vi) {
-      int_type my_size = (*vi)->pack_size(test_alloc) ;
-      total_obj_size += my_size ;
+    if(total_domain == EMPTY)
+      return ;
+
+    // Estimate before allocation. After the first run, sample a row in
+    // the last chunk, since the stores shift as each chunk runs.
+    const entitySet one_entity = interval(total_domain.Min(),total_domain.Min()) ;
+    size_t bytes_per_entity = 0 ;
+    for(auto &rep : chomp_vars_rep) {
+      const entitySet dom = rep->domain() ;
+      if(dom == EMPTY)
+        bytes_per_entity += rep->estimated_pack_size(one_entity) ;
+      else
+        bytes_per_entity += rep->pack_size(interval(dom.Min(),dom.Min())) ;
     }
 
-    double scale = (double)D_cache_size / (double)total_obj_size ;
-    
-    if(scale <= 1.0)
-      chomp_size = 1 ;
-    else
-      chomp_size = (size_t)(scale+.5) ;
-    
-    // this is to check that the allocated chomping domain
-    // cannot exceed the original total domain of these rules
-    // this is to prevent bugs in the extreme cases where
-    // the container sizes are only accurately known at the
-    // runtime, thus causing the analysis here to predict
-    // a very large chomping allocation domain and leads to
-    // extremely large allocations at the runtime.
-    // for example, a storeMat<double> may have a large matrix
-    // associated with each index (say 100KB), but here at
-    // compile time, it only says that each index has an
-    // allocation size of 4 bytes. Then if we don't check
-    // the original total_domain size, we may end up computing
-    // a very large chomping domain and fail the program
-    if(total_domain.size() < chomp_size)
-      chomp_size = total_domain.size() ;
-    
+    // Fit whole entities in the cache budget, up to the available work.
+    chomp_size = 1 ;
+    if(bytes_per_entity > 0 && D_cache_size > 0) {
+      const size_t count = (D_cache_size + bytes_per_entity/2) / bytes_per_entity ;
+      chomp_size = std::max(size_t(1),count) ;
+    }
+    chomp_size = std::min(chomp_size,total_domain.size()) ;
+
     entitySet copy_total_domain = total_domain ;
     chomp_offset.clear() ;
     seq_table.clear();
@@ -149,7 +139,7 @@ namespace Loci {
     stopWatch stot ;
     stot.start() ;
 
-    {
+    if(total_domain != EMPTY) {
       entitySet first_alloc =
         entitySet(interval(total_domain.Min(),
                            total_domain.Min()+chomp_size-1)
@@ -200,11 +190,8 @@ namespace Loci {
       }
     }
 
-    //first time execute, reset_seq_table
-    if(execute_times==0){
-      set_seq_table();
-     
-    }
+    if(execute_times == 0)
+      set_seq_table() ;
       
     // at last, we deallocate all the chomp_vars
     for(vector<storeRepP>::iterator vi=chomp_vars_rep.begin();
