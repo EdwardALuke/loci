@@ -532,7 +532,7 @@ namespace Loci {
         }
       } else { // level 2 framing only
         if(dim[0] !=0) {
-          read_vector_intS(group_id, "second_level", fi.second_level, dom_size,comm) ;
+          read_vector_intS(group_id, "second_level", fi.second_level, dom_size*fi.size,comm) ;
         }
       }
       return fi ;
@@ -581,7 +581,7 @@ namespace Loci {
         }
       } else { // level 2 framing only
         if(dim[0] !=0) {
-          read_vector_intP(group_id, "second_level", fi.second_level, dom_size,comm) ;
+          read_vector_intP(group_id, "second_level", fi.second_level, dom_size*fi.size,comm) ;
         }
       }
       return fi ;
@@ -1011,9 +1011,10 @@ namespace Loci {
         offset = dom.Min() ;
         dom <<= offset ;
       }
-      qrep->allocate(dom) ;
-
       frame_info fi = read_frame_infoS(group_id,dom.size(),comm) ;
+      if(fi.size)
+        qrep->set_elem_size(fi.size) ;
+      qrep->allocate(dom) ;
       int array_size = 0 ;
       int vec_size = 0 ;
 
@@ -1023,8 +1024,6 @@ namespace Loci {
             array_size += *vi ;
           vec_size = fi.second_level.size() ;
         } else {
-          if(fi.size > 1)
-            qrep->set_elem_size(fi.size) ;
           array_size = fi.size * dom.size() ;
         }
       } else {
@@ -1044,15 +1043,10 @@ namespace Loci {
       int max_eset_size = *std::max_element(interval_sizes.begin(), interval_sizes.end()) ;
       std::vector<int> tmp_int(max_tmp_size) ;
       std::vector<int> arr_sizes = all_collect_sizes(array_size,comm) ;
-      //      size_t tot_arr_size = 0 ;
-      //      for(int i = 0; i < np; ++i)
-      //        tot_arr_size += size_t(max(0,arr_sizes[i])) ;
       MPI_Status status ;
       if(prank != 0) {
         int t = 0 ;
         if(fi.size) {
-          if(fi.size > 1)
-            qrep->set_elem_size(fi.size) ;
           if(fi.is_stat)
             for(std::vector<int>::const_iterator vi = fi.second_level.begin(); vi != fi.second_level.end(); ++vi)
               tmp_int[t++] = *vi ;
@@ -1081,8 +1075,10 @@ namespace Loci {
       } else {
         // processor zero
 
-        hid_t dataset =  H5Dopen(group_id, "data",H5P_DEFAULT) ;
-        hid_t dataspace = H5Dget_space(dataset) ;
+        // The writer omits the data set when every record is empty.
+        const bool has_data = *std::max_element(arr_sizes.begin(),arr_sizes.end()) > 0 ;
+        hid_t dataset = has_data ? H5Dopen(group_id,"data",H5P_DEFAULT) : H5I_INVALID_HID ;
+        hid_t dataspace = has_data ? H5Dget_space(dataset) : H5I_INVALID_HID ;
 
         hsize_t start = 0 ;
         hsize_t stride = 1 ;
@@ -1094,13 +1090,10 @@ namespace Loci {
         if(max_eset_size > 0)
           max_set = interval(0, max_eset_size-1) ;
         if(np == 1) {
-          qrep->allocate(dom) ;
-          if(fi.size)
-            if(fi.size > 1)
-              qrep->set_elem_size(fi.size) ;
           hsize_t dimension = arr_sizes[0] ;
           count = dimension ;
-          H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride, &count, NULL) ;
+          if(count)
+            H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride, &count, NULL) ;
           qrep->readhdf5(group_id, dataspace, dataset, dimension, "data", fi, dom) ;
         } else {
           storeRepP tmp_sp ;
@@ -1144,8 +1137,9 @@ namespace Loci {
               }
               continue ;
             }
-            H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride,
-                                &count, NULL) ;
+            if(count)
+              H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride,
+                                  &count, NULL) ;
             storeRepP t_sp ;
             int t = 0 ;
             if(p == 0)
@@ -1174,12 +1168,7 @@ namespace Loci {
             if(p == 0) {
               int loc_unpack = 0 ;
 
-              if(fi.size)
-                if(fi.size > 1)
-                  qrep->set_elem_size(fi.size) ;
-
               sequence tmp_seq = sequence(dom) ;
-              qrep->allocate(dom) ;
               qrep->unpack(tmp_buf.data(), loc_unpack, total_size, tmp_seq) ;
             } else {
               MPI_Send(&total_size, 1, MPI_INT, p, 11, comm) ;
@@ -1187,8 +1176,10 @@ namespace Loci {
             }
           }
         }
-        H5Dclose(dataset) ;
-        H5Sclose(dataspace) ;
+        if(has_data) {
+          H5Dclose(dataset) ;
+          H5Sclose(dataspace) ;
+        }
       }
 #ifdef io_performance
       MPI_Barrier(MPI_COMM_WORLD);
@@ -1240,13 +1231,14 @@ namespace Loci {
         qrep->allocate(q_dom) ;
         return ;
       }
-      offset = dom.Min() ;
-      dom <<= offset ;
-      qrep->allocate(dom) ;
-    
-
-      //each process read in frame_info and compute vez_size and array_size
+      if(dom != EMPTY) {
+        offset = dom.Min() ;
+        dom <<= offset ;
+      }
       frame_info fi = read_frame_infoP(group_id,dom.size(),comm) ;
+      if(fi.size)
+        qrep->set_elem_size(fi.size) ;
+      qrep->allocate(dom) ;
       int array_size = 0 ;
     
       if(fi.size) {
@@ -1254,8 +1246,6 @@ namespace Loci {
           for(std::vector<int>::const_iterator vi = fi.second_level.begin(); vi != fi.second_level.end(); ++vi)
             array_size += *vi ;
         } else {
-          if(fi.size > 1)
-            qrep->set_elem_size(fi.size) ;
           array_size = fi.size * dom.size() ;
         }
       } else {
@@ -1268,47 +1258,29 @@ namespace Loci {
         }
       }
    
-      //all_collect, now each process also know array_size and vec_size of others
-    
       std::vector<int> arr_sizes = all_collect_sizes(array_size,comm) ;
-         
-      //  each process open dataset and read in data
-      hid_t dataset =  H5Dopen(group_id, "data",H5P_DEFAULT) ;
 
-      hid_t dataspace = H5Dget_space(dataset) ;
-
-      hsize_t start = 0 ;
-      hsize_t stride = 1 ;
-      hsize_t count = 0 ;
-      
-      if(np == 1) {
-        qrep->allocate(dom) ;
-        if(fi.size)
-          if(fi.size > 1)
-            qrep->set_elem_size(fi.size) ;
-        hsize_t dimension = arr_sizes[0] ;
-        count = dimension ;
-        H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride, &count, NULL) ;
-        qrep->readhdf5(group_id, dataspace, dataset, dimension, "data", fi, dom) ;
+      // All ranks must agree whether there is a data set to read.
+      if(*std::max_element(arr_sizes.begin(),arr_sizes.end()) == 0) {
+        qrep->readhdf5(group_id,H5I_INVALID_HID,H5I_INVALID_HID,0,"data",fi,dom) ;
       } else {
-        qrep->allocate(dom) ;
-        if(fi.size)
-          if(fi.size > 1)
-            qrep->set_elem_size(fi.size) ;
-        
-        //first compute  start
-        for(int p = 0; p < prank; ++p){
-          start +=  arr_sizes[p] ;
+        hid_t dataset = H5Dopen(group_id,"data",H5P_DEFAULT) ;
+        hid_t dataspace = H5Dget_space(dataset) ;
+        hsize_t start = 0 ;
+        for(int p=0;p<prank;++p)
+          start += arr_sizes[p] ;
+        hsize_t count = arr_sizes[prank] ;
+        H5Sselect_hyperslab(dataspace,H5S_SELECT_SET,&start,NULL,&count,NULL) ;
+        if(np == 1) {
+          qrep->readhdf5(group_id,dataspace,dataset,count,"data",fi,dom) ;
+        } else {
+          hid_t xfer_plist = create_xfer_plist(Loci::hdf5_const::dxfer_coll_type) ;
+          qrep->readhdf5P(group_id,dataspace,dataset,count,"data",fi,dom,xfer_plist) ;
+          H5Pclose(xfer_plist) ;
         }
-        hsize_t dimension = arr_sizes[prank] ;
-        count = dimension ;
-        H5Sselect_hyperslab(dataspace, H5S_SELECT_SET, &start, &stride, &count, NULL) ;
-        hid_t xfer_plist = create_xfer_plist(Loci::hdf5_const::dxfer_coll_type);
-        qrep->readhdf5P(group_id, dataspace, dataset, dimension, "data", fi, dom, xfer_plist) ;
-        H5Pclose(xfer_plist);
-      }          
-      H5Dclose(dataset) ;
-      H5Sclose(dataspace) ;
+        H5Sclose(dataspace) ;
+        H5Dclose(dataset) ;
+      }
 #ifdef io_performance
       MPI_Barrier(MPI_COMM_WORLD);
       double wall_time = s.stop();
