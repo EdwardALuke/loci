@@ -531,5 +531,5 @@ $rule apply((lower, upper, boundary_map)->face2edge->parametricSourceEdgeGeometr
 
 /// Input leaf counts for file-order marking.
 $rule pointwise(num_fine_cells <- initialParametricCell), constraint(geom_cells) {
-  $num_fine_cells = int($initialParametricCell.leafCount()) ;
+  $num_fine_cells = static_cast<int>($initialParametricCell.leafCount()) ;
 }

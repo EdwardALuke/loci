@@ -89,17 +89,17 @@ $type initialParametricNodeKeys store<Loci::FVMAdapt::NodeRecords> ;
 
 $rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialEdgeNodeKeys), constraint(edge2node->pos) {
   $initialParametricNodeKeys = $initialEdgeNodeKeys ;
-  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+  $num_inner_nodes = static_cast<int>($initialParametricNodeKeys.size()) ;
 }
 
 $rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialCellNodeKeys), constraint(geom_cells) {
   $initialParametricNodeKeys = $initialCellNodeKeys ;
-  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+  $num_inner_nodes = static_cast<int>($initialParametricNodeKeys.size()) ;
 }
 
 $rule pointwise(initialParametricNodeKeys, num_inner_nodes <- initialFaceNodeKeys), constraint(faces) {
   $initialParametricNodeKeys = $initialFaceNodeKeys ;
-  $num_inner_nodes = int($initialParametricNodeKeys.size()) ;
+  $num_inner_nodes = static_cast<int>($initialParametricNodeKeys.size()) ;
 }
 
 /// Any own vertex tagged 1 refines; all own vertices tagged 2 request coarsening.

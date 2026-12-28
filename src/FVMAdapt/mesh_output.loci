@@ -224,22 +224,22 @@ $rule pointwise(inner_nodes_cell <- parametricNodePositions), conditional(parame
 
 $rule pointwise(balanced_num_inner_nodes <- candidateParametricEdgeNodeKeys),
     conditional(parametricAccepted), constraint(edge2node->pos) {
-  $balanced_num_inner_nodes = int($candidateParametricEdgeNodeKeys.size()) ;
+  $balanced_num_inner_nodes = static_cast<int>($candidateParametricEdgeNodeKeys.size()) ;
 }
 
 $rule pointwise(balanced_num_inner_nodes <- parametricFaceNodeKeys), conditional(parametricAccepted), constraint(faces) {
-  $balanced_num_inner_nodes = int($parametricFaceNodeKeys.size()) ;
+  $balanced_num_inner_nodes = static_cast<int>($parametricFaceNodeKeys.size()) ;
 }
 
 $rule pointwise(balanced_num_inner_nodes <- parametricCellNodeKeys),
     conditional(parametricAccepted), constraint(geom_cells) {
-  $balanced_num_inner_nodes = int($parametricCellNodeKeys.size()) ;
+  $balanced_num_inner_nodes = static_cast<int>($parametricCellNodeKeys.size()) ;
 }
 
 /// Leaf counts remain available when rejection selects the preceding cell state.
 $rule pointwise(balanced_num_fine_cells <- balancedParametricCell), constraint(geom_cells) {
   try {
-    $balanced_num_fine_cells = int($balancedParametricCell.leafCount()) ;
+    $balanced_num_fine_cells = static_cast<int>($balancedParametricCell.leafCount()) ;
   } catch(const std::exception &error) {
     parametricOutputError(_e_, error) ;
   }

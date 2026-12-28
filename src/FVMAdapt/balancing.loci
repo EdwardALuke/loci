@@ -447,8 +447,10 @@ $rule unit(parametricBalanceStatus), constraint(UNIVERSE) {
 /// A failed cell takes precedence over requests for another round.
 $rule apply(parametricBalanceStatus <- parametricCellUnchanged, nextParametricError)[Loci::Maximum],
     constraint(geom_cells) {
-  if(!$nextParametricError.empty()) join($parametricBalanceStatus, int(balanceFailed)) ;
-  else if(!$parametricCellUnchanged) join($parametricBalanceStatus, int(needsRefinement)) ;
+  if(!$nextParametricError.empty())
+    join($parametricBalanceStatus, static_cast<int>(balanceFailed)) ;
+  else if(!$parametricCellUnchanged)
+    join($parametricBalanceStatus, static_cast<int>(needsRefinement)) ;
 }
 
 $rule singleton(finishParametricBalancing <- parametricBalanceStatus), constraint(UNIVERSE) {

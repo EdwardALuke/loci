@@ -48,6 +48,8 @@ $type parametricParentError store<std::string> ;
 /// Cell restored from the earlier plan for validation before replay.
 $type restoredParametricDonorCell store<Loci::FVMAdapt::ParametricCellData> ;
 
+namespace P = Loci::FVMAdapt ;
+
 $rule pointwise(parametricParentHistory <- parametricParentHistoryInput),
     constraint(geom_cells), option(disable_threading), prelude {
   const entitySet cells = entitySet(seq) ;
@@ -70,7 +72,6 @@ $rule pointwise(restoredParametricDonorCell, parametricParentError <-
   $parametricParentError.clear() ;
 
   try {
-    namespace P = Loci::FVMAdapt ;
     const auto topology = P::decodeParametricTopology($parametricTopology) ;
     std::map<P::EntityId, P::Point> positions ;
     const auto addFace = [&](int face) {
@@ -119,7 +120,7 @@ $rule pointwise(parametricDonorLeaves, parametricParentLeaf <- parametricDonorCe
 
 /// Donor leaf counts for parent numbering.
 $rule pointwise(parent_num_fine_cells <- parametricDonorCell), constraint(geom_cells) {
-  $parent_num_fine_cells = int($parametricDonorCell.leafCount()) ;
+  $parent_num_fine_cells = static_cast<int>($parametricDonorCell.leafCount()) ;
 }
 
 //-----------------------------------------------------------------------------
@@ -153,7 +154,7 @@ $rule pointwise(cell2parent <- parametricDonorLeaves, balanced_cell_offset, pare
   $cell2parent.reserve($parametricDonorLeaves.size()) ;
   for(std::size_t child = 0; child < $parametricDonorLeaves.size(); ++child)
     for(int parent : $parametricDonorLeaves[child])
-      $cell2parent.emplace_back($balanced_cell_offset+int(child)+1, $parent_cell_offset+parent+1) ;
+      $cell2parent.emplace_back($balanced_cell_offset+static_cast<int>(child)+1, $parent_cell_offset+parent+1) ;
 }
 
 //-----------------------------------------------------------------------------

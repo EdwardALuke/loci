@@ -202,7 +202,7 @@ $rule apply(parametricMeshReport <- parametricBalanced, candidateParametricCell,
 
     face = -1 ;
 
-    for(leaf = 0; leaf < int(cells.size()); ++leaf)
+    for(leaf = 0; leaf < static_cast<int>(cells.size()); ++leaf)
       if(!cells[leaf].valid()) throw std::invalid_argument("incomplete or nonpositive output cell") ;
   } catch(const std::exception &error) {
     Q::MeshQualityReport report ;
@@ -275,7 +275,7 @@ $rule pointwise(qualityCells, qualityCellReport <-
     for(int face : $lower) append(face, -1) ;
     for(int face : $boundary_map) append(face, 1) ;
 
-    for(leaf = 0; leaf < int(uses.size()); ++leaf)
+    for(leaf = 0; leaf < static_cast<int>(uses.size()); ++leaf)
       $qualityCells.push_back(Q::measurePolyhedron(uses[leaf], $parametricQualityCentroid)) ;
     $qualityCellReport.childVolumeRatio = Q::childVolumeRatio($candidateParametricCell.leafPaths(), $qualityCells, root) ;
 
