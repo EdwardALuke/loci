@@ -20,6 +20,7 @@
 //#############################################################################
 #include <Loci.h>
 #include <gpuparameter.h>
+#include <gpublackbox.h>
 #include <gpustore.h>
 #include <gpuMap.h>
 #include <gpuMapVec.h>
