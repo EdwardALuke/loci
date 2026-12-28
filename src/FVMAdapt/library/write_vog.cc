@@ -580,7 +580,7 @@ namespace Loci {
         dvs[i] = W*dv ;
       }
       vector<vector3d<double> > wts(dsz) ;
-      computeWeights(&wts[0],&dvs[0],&areas[0],dsz) ;
+      computeWeights(wts.data(),dvs.data(),areas.data(),dsz) ;
       // store weights in local store
       for(int i=0;i<sz;++i) {
         wghts_l[cnt][i] = wts[i] ;
