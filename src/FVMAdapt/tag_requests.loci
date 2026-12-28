@@ -47,13 +47,9 @@ $rule apply((lower, upper, boundary_map)->face2edge->parametricTagEdges <- initi
   const auto trace = $initialParametricCell.edgeTrace(decodeParametricTopology($parametricTopology)) ;
   std::set<int> edges ;
 
-  const auto addFace = [&](int face) {
-    for(int edge : $*face2edge[face]) edges.insert(edge) ;
-  } ;
-
-  for(int face : $lower) addFace(face) ;
-  for(int face : $upper) addFace(face) ;
-  for(int face : $boundary_map) addFace(face) ;
+  for(auto group : {$lower, $upper, $boundary_map})
+    for(int face : group)
+      for(int edge : $*face2edge[face]) edges.insert(edge) ;
 
   for(int edge : edges) {
     Loci::FineFaces rows ;
@@ -119,8 +115,8 @@ $rule pointwise(parametricRequests <- initialParametricCell, parametricTopology,
     for(int edge : $*face2edge[face]) edges.insert(edge) ;
     for(int node : $*face2node[face]) {
       const int tag = $*posTag[node] ;
-      if(tag < 0 || tag > 2) throw std::invalid_argument("unknown parametric node tag") ;
-      const ParametricNodeKey key = { {EntityKind::vertex, EntityId($*fileNumber(pos)[node]), { {0,0,0} } }, -1} ;
+      fatal(tag < 0 || tag > 2) ;
+      const ParametricNodeKey key = { {EntityKind::vertex, static_cast<EntityId>($*fileNumber(pos)[node]), { {0,0,0} } }, -1} ;
       marking[key] = tag ;
     }
   }
@@ -130,14 +126,9 @@ $rule pointwise(parametricRequests <- initialParametricCell, parametricTopology,
 
 /// Translate solver tags into leaf refinement and complete-family coarsening requests.
 $rule pointwise(parametricRequests <- fineCellTag, initialParametricCell), constraint(geom_cells) {
-  if($fineCellTag.size() != $initialParametricCell.leafCount())
-    throw std::invalid_argument("parametric tag count differs from accepted leaves") ;
-  bool unchanged = true ;
-  for(int tag : $fineCellTag) {
-    if(tag < 0 || tag > 2) throw std::invalid_argument("unknown parametric refinement tag") ;
-    unchanged = unchanged && tag == 0 ;
-  }
   $parametricRequests.clear() ;
-  if(unchanged) return ;
-  $parametricRequests = $initialParametricCell.tagRequests($fineCellTag) ;
+  // Only skip conversion for a complete set of unmarked leaves.
+  bool unchanged = $fineCellTag.size() == $initialParametricCell.leafCount() ;
+  for(char tag : $fineCellTag) unchanged = unchanged && tag == 0 ;
+  if(!unchanged) $parametricRequests = $initialParametricCell.tagRequests($fineCellTag) ;
 }

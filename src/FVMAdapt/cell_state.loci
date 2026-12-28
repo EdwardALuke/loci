@@ -92,16 +92,12 @@ $rule pointwise(fineCellChange <- parametricDonorLeaves, parent_num_fine_cells, 
 /// Measure each leaf's own edges, before shared faces acquire neighboring subdivisions.
 $rule pointwise(fineMaxEdgeLength, fineMaxEdgeLengthXY <- balancedParametricCell),
     conditional(parametricAccepted), constraint(geom_cells) {
-  try {
-    const auto lengths = $balancedParametricCell.edgeLengths() ;
-    $fineMaxEdgeLength.resize(lengths.size()) ;
-    $fineMaxEdgeLengthXY.resize(lengths.size()) ;
-    for(std::size_t i = 0; i < lengths.size(); ++i) {
-      $fineMaxEdgeLength[i] = lengths[i][0] ;
-      $fineMaxEdgeLengthXY[i] = lengths[i][1] ;
-    }
-  } catch(const std::exception &error) {
-    std::cerr << "Parametric cell edge lengths: " << error.what() << std::endl ;
-    Loci::Abort() ;
+  fatal(!$balancedParametricCell.initialized()) ;
+  const auto lengths = $balancedParametricCell.edgeLengths() ;
+  $fineMaxEdgeLength.resize(lengths.size()) ;
+  $fineMaxEdgeLengthXY.resize(lengths.size()) ;
+  for(std::size_t i = 0; i < lengths.size(); ++i) {
+    $fineMaxEdgeLength[i] = lengths[i][0] ;
+    $fineMaxEdgeLengthXY[i] = lengths[i][1] ;
   }
 }

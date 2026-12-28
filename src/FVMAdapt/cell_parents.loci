@@ -64,35 +64,41 @@ $rule pointwise(parametricParentHistory <- parametricParentHistoryInput),
   }
 } ;
 
+namespace {
+  /// An earlier plan must describe the same original cell and edge geometry.
+  std::string restoreDonor(const std::vector<int> &record, const std::map<P::EntityId, P::Point> &positions,
+      const P::ParametricCellData &source, const P::ParametricRecord &history, int maxDepth, int maxNodes,
+      const std::string &family, int axis, P::ParametricCellData &donor) {
+    try {
+      const auto topology = P::decodeParametricTopology(record) ;
+      std::vector<P::Point> corners ;
+      for(unsigned v = 0; v < topology.vertexCount(); ++v)
+        corners.push_back(positions.at(topology.vertexId(v))) ;
+      donor = P::ParametricCellData::initial(topology, corners, history, maxDepth, maxNodes, family, axis,
+        source.sourceEdgeControls(topology)) ;
+      return {} ;
+    } catch(const std::exception &error) {
+      return error.what() ;
+    }
+  }
+}
+
 $rule pointwise(restoredParametricDonorCell, parametricParentError <-
     parametricParentHistory, parametricTopology, initialParametricCell,
     (lower, upper, boundary_map)->face2node->(parametricGeometryPos, fileNumber(pos)), parametricMaxDepth,
     parametricMaxNodes, parametricSplitFamily, parametricExtrusionAxis),
     constraint(geom_cells) {
-  $parametricParentError.clear() ;
-
-  try {
-    const auto topology = P::decodeParametricTopology($parametricTopology) ;
-    std::map<P::EntityId, P::Point> positions ;
-    const auto addFace = [&](int face) {
+  std::map<P::EntityId, P::Point> positions ;
+  for(auto group : {$lower, $upper, $boundary_map})
+    for(int face : group)
       for(int node : $*face2node[face]) {
         const auto &p = $*parametricGeometryPos[node] ;
-        positions[$*fileNumber(pos)[node]] = P::Point{p.x, p.y, p.z} ;
+        positions[$*fileNumber(pos)[node]] = {p.x, p.y, p.z} ;
       }
-    } ;
 
-    for(int face : $lower) addFace(face) ;
-    for(int face : $upper) addFace(face) ;
-    for(int face : $boundary_map) addFace(face) ;
-    std::vector<P::Point> corners ;
-    for(unsigned v = 0; v < topology.vertexCount(); ++v)
-      corners.push_back(positions.at(topology.vertexId(v))) ;
-    $restoredParametricDonorCell = P::ParametricCellData::initial(topology, corners, $parametricParentHistory,
-      $parametricMaxDepth, $parametricMaxNodes, $parametricSplitFamily, $parametricExtrusionAxis,
-      $initialParametricCell.sourceEdgeControls(topology)) ;
-  } catch(const std::exception &error) {
-    $parametricParentError = error.what() ;
-  }
+  $parametricParentError = restoreDonor($parametricTopology, positions, $initialParametricCell,
+    $parametricParentHistory, $parametricMaxDepth, $parametricMaxNodes, $parametricSplitFamily,
+    $parametricExtrusionAxis, $restoredParametricDonorCell) ;
 }
 
 /// Donors supplied by refmesh after all ranks validate the earlier plan.

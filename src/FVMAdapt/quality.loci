@@ -17,12 +17,12 @@ namespace {
   } ;
 
   /// Record the failing root, leaf, and face and print the geometry diagnostic.
-  void invalidGeometry(Q::MeshQualityReport &report, int root, int leaf, int face, const std::exception &error) {
+  void invalidGeometry(Q::MeshQualityReport &report, int root, int leaf, int face, const std::string &reason) {
     report.invalidRoot = root ;
     report.invalidLeaf = leaf ;
     report.invalidFace = face ;
     std::cerr << "Invalid output geometry at root " << root << ", leaf " << leaf
-      << ", face " << face << ": " << error.what() << std::endl ;
+      << ", face " << face << ": " << reason << std::endl ;
   }
 
   /// Match indexed polygon vertices to the positions that will be published.
@@ -36,48 +36,129 @@ namespace {
       vertices.emplace(file, point) ;
     }
 
-    void add(const Q::NodeRecords &keys, const Loci::FineNodes &positions) {
-      if(keys.size() != positions.size())
-        throw std::invalid_argument("output node positions differ from keys") ;
-      numbers.add(keys, nodes.size()) ;
-      nodes.insert(nodes.end(), positions.begin(), positions.end()) ;
+    /// Node records and physical positions have the same owner and order.
+    bool add(const Q::NodeRecords &keys, const Loci::FineNodes &positions) {
+      if(keys.size() != positions.size()) return false ;
+      try {
+        numbers.add(keys, nodes.size()) ;
+        nodes.insert(nodes.end(), positions.begin(), positions.end()) ;
+        return true ;
+      } catch(const std::exception &error) {
+        std::cerr << "Invalid output nodes: " << error.what() << std::endl ;
+        return false ;
+      }
     }
 
-    Loci::FineNodes resolve(const Q::NodeRecords &keys) const {
-      const auto indices = numbers.number(keys) ;
-      Loci::FineNodes result ;
-      result.reserve(indices.size()) ;
-      for(std::size_t i = 0; i < indices.size(); ++i) {
-        const bool vertex = keys[i][0] == int(Q::EntityKind::vertex) ;
-        result.push_back(vertex ? vertices.at(indices[i]) : nodes.at(indices[i])) ;
+    /// Put all polygon vertices in the order used by the output faces.
+    bool resolve(const Q::NodeRecords &keys, Loci::FineNodes &result) const {
+      result.clear() ;
+      try {
+        const auto indices = numbers.number(keys) ;
+        result.reserve(indices.size()) ;
+        for(std::size_t i = 0; i < indices.size(); ++i) {
+          const bool vertex = keys[i][0] == static_cast<int>(Q::EntityKind::vertex) ;
+          result.push_back(vertex ? vertices.at(indices[i]) : nodes.at(indices[i])) ;
+        }
+        return true ;
+      } catch(const std::exception &error) {
+        std::cerr << "Invalid polygon vertices: " << error.what() << std::endl ;
+        return false ;
       }
-      return result ;
     }
   } ;
 
-  /// Visit the output loops in their stored orientation, reusing one polygon buffer.
-  template <class Visit>
-  void visitFaces(const Loci::FineFaces &faces, const Loci::FineNodes &nodes, Visit visit) {
-    std::vector<Q::Point> polygon ;
-    for(const auto &face : faces) {
-      polygon.clear() ;
-      for(std::size_t i = 2; i < face.size(); ++i) {
-        const auto &p = nodes.at(face[i]) ;
-        polygon.push_back({ {p.x, p.y, p.z} }) ;
-      }
-      visit(face.at(0), face.at(1), polygon) ;
+  /// Each face row starts with its two leaf indices, followed by vertex indices.
+  void readPolygon(const std::vector<int> &face, const Loci::FineNodes &nodes, std::vector<Q::Point> &polygon) {
+    polygon.clear() ;
+    for(std::size_t i = 2; i < face.size(); ++i) {
+      const auto &p = nodes.at(face[i]) ;
+      polygon.push_back({p.x, p.y, p.z}) ;
     }
   }
 
-  std::vector<Q::QualityFace> measureFaces(const Loci::FineFaces &faces, const Loci::FineNodes &nodes,
-                                           const std::string &centroid) {
-    std::vector<Q::QualityFace> result ;
-    result.reserve(faces.size()) ;
-    visitFaces(faces, nodes, [&](int left, int right, const std::vector<Q::Point> &polygon) {
-      result.push_back({Q::measurePolygon(polygon, centroid), left, right}) ;
-    }) ;
-    return result ;
+  /// Internal faces contribute to both leaves. A boundary contributes to just one side.
+  std::string addVolumes(const Loci::FineFaces &faces, const Loci::FineNodes &nodes, int sign,
+      std::vector<Q::CellVolume> &cells, int &leaf) {
+    std::vector<Q::Point> polygon ;
+    try {
+      for(const auto &face : faces) {
+        leaf = face.at(sign < 0 ? 1 : 0) ;
+        readPolygon(face, nodes, polygon) ;
+        Q::addFaceVolume(polygon, sign >= 0 ? &cells.at(face.at(0)) : nullptr,
+          sign <= 0 ? &cells.at(face.at(1)) : nullptr) ;
+      }
+      return {} ;
+    } catch(const std::exception &error) {
+      return error.what() ;
+    }
   }
+
+  /// Measure a group of output polygons with the selected finite-volume centroid.
+  std::string measureFaces(const Loci::FineFaces &faces, const Loci::FineNodes &nodes,
+      const std::string &centroid, std::vector<Q::QualityFace> &result) {
+    std::vector<Q::Point> polygon ;
+    result.reserve(faces.size()) ;
+    try {
+      for(const auto &face : faces) {
+        readPolygon(face, nodes, polygon) ;
+        result.push_back({Q::measurePolygon(polygon, centroid), face.at(0), face.at(1)}) ;
+      }
+      return {} ;
+    } catch(const std::exception &error) {
+      return error.what() ;
+    }
+  }
+
+  /// Measure angles between leaf centers, or from the leaf to the boundary face center.
+  void includeFaceQuality(Q::MeshQualityReport &report, int root, int file, const std::vector<Q::QualityFace> &faces,
+      const std::vector<Q::CellMeasure> &left, const std::vector<Q::CellMeasure> *right = nullptr) {
+    try {
+      for(const auto &face : faces) {
+        const auto &target = right ? right->at(face.right).center : face.geometry.center ;
+        Q::includeQualityValue(report.faceWarpage, face.geometry.warpage, root, face.left, file) ;
+        Q::includeQualityValue(report.nonOrthogonality,
+          Q::faceNonOrthogonality(face.geometry, left.at(face.left).center, target), root, face.left, file) ;
+      }
+    } catch(const std::exception &error) {
+      invalidGeometry(report, root, -1, file, error.what()) ;
+    }
+  }
+
+  /// Keep the measured internal faces alive while the leaves borrow their geometry.
+  struct LeafFaces {
+    std::vector<Q::QualityFace> internal ;
+    std::vector<std::vector<Q::MeasuredFace>> uses ;
+
+    /// Internal faces contribute to both leaves in the stored polygon order.
+    bool add(const std::vector<Q::QualityFace> &faces, int sign) {
+      for(const auto &face : faces) {
+        if(sign >= 0) {
+          if(face.left < 0 || static_cast<std::size_t>(face.left) >= uses.size()) return false ;
+          uses[face.left].push_back({&face.geometry, 1}) ;
+        }
+        if(sign <= 0) {
+          if(face.right < 0 || static_cast<std::size_t>(face.right) >= uses.size()) return false ;
+          uses[face.right].push_back({&face.geometry, -1}) ;
+        }
+      }
+      return true ;
+    }
+
+    /// Measure closed leaves before comparing their volumes and internal face angles.
+    void measure(const Q::ParametricCellData &cell, const std::string &centroid, int root,
+        std::vector<Q::CellMeasure> &cells, Q::MeshQualityReport &report) const {
+      int leaf = -1 ;
+      try {
+        for(leaf = 0; leaf < static_cast<int>(uses.size()); ++leaf)
+          cells.push_back(Q::measurePolyhedron(uses[leaf], centroid)) ;
+        report.childVolumeRatio = Q::childVolumeRatio(cell.leafPaths(), cells, root) ;
+      } catch(const std::exception &error) {
+        invalidGeometry(report, root, leaf, -1, error.what()) ;
+        return ;
+      }
+      includeFaceQuality(report, root, -1, internal, cells, &cells) ;
+    }
+  } ;
 }
 
 $rule default(parametricQualityMode) { $parametricQualityMode = Q::MeshQualityOptions().mode ; }
@@ -116,19 +197,14 @@ $rule pointwise(qualityPolygonNodes, qualityPolygonError <-
   $qualityPolygonError = true ;
   if(!$parametricBalanced || !$parametricOutputValid) return ;
 
-  try {
-    Positions points ;
-    for(int node : $face2node) points.vertex($*fileNumber(pos)[node], $*parametricGeometryPos[node]) ;
-    for(int edge : $face2edge) {
-      if(!$*parametricOutputValid[edge]) return ;
-      points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge]) ;
-    }
-    points.add($parametricFaceNodeKeys, $parametricNodePositions) ;
-    $qualityPolygonNodes = points.resolve($parametricOutputPoints) ;
-    $qualityPolygonError = false ;
-  } catch(const std::exception &error) {
-    std::cerr << "Invalid face nodes at " << _e_ << ": " << error.what() << std::endl ;
+  Positions points ;
+  for(int node : $face2node) points.vertex($*fileNumber(pos)[node], $*parametricGeometryPos[node]) ;
+  for(int edge : $face2edge) {
+    if(!$*parametricOutputValid[edge]) return ;
+    if(!points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge])) return ;
   }
+  if(!points.add($parametricFaceNodeKeys, $parametricNodePositions)) return ;
+  $qualityPolygonError = !points.resolve($parametricOutputPoints, $qualityPolygonNodes) ;
 }
 
 $rule pointwise(qualityPolygonNodes, qualityPolygonError <-
@@ -140,32 +216,24 @@ $rule pointwise(qualityPolygonNodes, qualityPolygonError <-
   $qualityPolygonError = true ;
   if(!$parametricBalanced || !$parametricOutputValid) return ;
 
-  try {
-    Positions points ;
-    if(!$parametricOutputPoints.empty()) {
-      std::vector<int> edges ;
-      const auto addFace = [&](int face) {
+  Positions points ;
+  if(!$parametricOutputPoints.empty()) {
+    std::vector<int> edges ;
+    for(auto group : {$upper, $lower, $boundary_map})
+      for(int face : group) {
         for(int node : $*face2node[face])
           points.vertex($*fileNumber(pos)[node], $*parametricGeometryPos[node]) ;
         for(int edge : $*face2edge[face]) edges.push_back(edge) ;
-        points.add($*parametricFaceNodeKeys[face], $*parametricNodePositions[face]) ;
-      } ;
+        if(!points.add($*parametricFaceNodeKeys[face], $*parametricNodePositions[face])) return ;
+      }
 
-      for(int face : $upper) addFace(face) ;
-      for(int face : $lower) addFace(face) ;
-      for(int face : $boundary_map) addFace(face) ;
-
-      std::sort(edges.begin(), edges.end()) ;
-      edges.erase(std::unique(edges.begin(), edges.end()), edges.end()) ;
-      for(int edge : edges)
-        points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge]) ;
-      points.add($parametricCellNodeKeys, $parametricNodePositions) ;
-    }
-    $qualityPolygonNodes = points.resolve($parametricOutputPoints) ;
-    $qualityPolygonError = false ;
-  } catch(const std::exception &error) {
-    std::cerr << "Invalid cell nodes at " << _e_ << ": " << error.what() << std::endl ;
+    std::sort(edges.begin(), edges.end()) ;
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end()) ;
+    for(int edge : edges)
+      if(!points.add($*candidateParametricEdgeNodeKeys[edge], $*parametricNodePositions[edge])) return ;
+    if(!points.add($parametricCellNodeKeys, $parametricNodePositions)) return ;
   }
+  $qualityPolygonError = !points.resolve($parametricOutputPoints, $qualityPolygonNodes) ;
 }
 
 /// With reporting off, check only the emitted edges, face areas and signed volumes.
@@ -178,33 +246,30 @@ $rule apply(parametricMeshReport <- parametricBalanced, candidateParametricCell,
     constraint(parametricQualityDisabled, geom_cells) {
   if(!$parametricBalanced) return ;
   int face = -1, leaf = -1 ;
+  std::vector<Q::CellVolume> cells($candidateParametricCell.leafCount()) ;
+  std::string error = $qualityPolygonError ? "invalid cell output" :
+    addVolumes($parametricOutputFaces, $qualityPolygonNodes, 0, cells, leaf) ;
 
-  try {
-    if($qualityPolygonError) throw std::invalid_argument("invalid cell output") ;
-    std::vector<Q::CellVolume> cells($candidateParametricCell.leafCount()) ;
-    visitFaces($parametricOutputFaces, $qualityPolygonNodes, [&](int left, int right, const std::vector<Q::Point> &polygon) {
-      leaf = left ;
-      Q::addFaceVolume(polygon, &cells.at(left), &cells.at(right)) ;
-    }) ;
-    const auto boundary = [&](int id, bool left) {
+  for(auto group : {std::make_pair($upper, 1), std::make_pair($lower, -1), std::make_pair($boundary_map, 1)}) {
+    if(!error.empty()) break ;
+    for(int id : group.first) {
       face = $*fileNumber(face2node)[id] ;
       leaf = -1 ;
-      if($*qualityPolygonError[id]) throw std::invalid_argument("invalid face output") ;
-      visitFaces($*parametricOutputFaces[id], $*qualityPolygonNodes[id], [&](int l, int r, const std::vector<Q::Point> &polygon) {
-        leaf = left ? l : r ;
-        auto *cell = &cells.at(leaf) ;
-        Q::addFaceVolume(polygon, left ? cell : nullptr, left ? nullptr : cell) ;
-      }) ;
-    } ;
-    for(int id : $upper) boundary(id, true) ;
-    for(int id : $lower) boundary(id, false) ;
-    for(int id : $boundary_map) boundary(id, true) ;
+      error = $*qualityPolygonError[id] ? "invalid face output" :
+        addVolumes($*parametricOutputFaces[id], $*qualityPolygonNodes[id], group.second, cells, leaf) ;
+      if(!error.empty()) break ;
+    }
+  }
 
+  if(error.empty()) {
     face = -1 ;
-
     for(leaf = 0; leaf < static_cast<int>(cells.size()); ++leaf)
-      if(!cells[leaf].valid()) throw std::invalid_argument("incomplete or nonpositive output cell") ;
-  } catch(const std::exception &error) {
+      if(!cells[leaf].valid()) {
+        error = "incomplete or nonpositive output cell" ;
+        break ;
+      }
+  }
+  if(!error.empty()) {
     Q::MeshQualityReport report ;
     invalidGeometry(report, $fileNumber(geom_cells), leaf, face, error) ;
     join($parametricMeshReport, report) ;
@@ -231,12 +296,10 @@ $rule pointwise(qualityFaces, qualityFaceError <- fileNumber(face2node), cl->fil
   $qualityFaceError = Q::MeshQualityReport() ;
   if(!$parametricBalanced) return ;
 
-  try {
-    if($qualityPolygonError) throw std::invalid_argument("invalid face output") ;
-    $qualityFaces = measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid) ;
-  } catch(const std::exception &error) {
+  const std::string error = $qualityPolygonError ? "invalid face output" :
+    measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid, $qualityFaces) ;
+  if(!error.empty())
     invalidGeometry($qualityFaceError, $cl->$fileNumber(geom_cells), -1, $fileNumber(face2node), error) ;
-  }
 }
 
 /// Combine internal and boundary polygons to measure each leaf.
@@ -249,47 +312,31 @@ $rule pointwise(qualityCells, qualityCellReport <-
   $qualityCellReport = Q::MeshQualityReport() ;
   if(!$parametricBalanced) return ;
   const int root = $fileNumber(geom_cells) ;
-  int leaf = -1 ;
+  for(auto group : {$upper, $lower, $boundary_map})
+    for(int face : group) $qualityCellReport.include($*qualityFaceError[face]) ;
+  if($qualityCellReport.invalid()) return ;
 
-  try {
-    for(int face : $upper) $qualityCellReport.include($*qualityFaceError[face]) ;
-    for(int face : $lower) $qualityCellReport.include($*qualityFaceError[face]) ;
-    for(int face : $boundary_map) $qualityCellReport.include($*qualityFaceError[face]) ;
-    if($qualityCellReport.invalid()) return ;
-    if($qualityPolygonError) throw std::invalid_argument("invalid cell output") ;
-
-    const auto internal = measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid) ;
-    std::vector<std::vector<Q::MeasuredFace> > uses($candidateParametricCell.leafCount()) ;
-
-    for(const auto &face : internal) {
-      uses.at(face.left).push_back({&face.geometry, 1}) ;
-      uses.at(face.right).push_back({&face.geometry, -1}) ;
-    }
-
-    const auto append = [&](int id, int sign) {
-      for(const auto &face : $*qualityFaces[id])
-        uses.at(sign == 1 ? face.left : face.right).push_back({&face.geometry, sign}) ;
-    } ;
-
-    for(int face : $upper) append(face, 1) ;
-    for(int face : $lower) append(face, -1) ;
-    for(int face : $boundary_map) append(face, 1) ;
-
-    for(leaf = 0; leaf < static_cast<int>(uses.size()); ++leaf)
-      $qualityCells.push_back(Q::measurePolyhedron(uses[leaf], $parametricQualityCentroid)) ;
-    $qualityCellReport.childVolumeRatio = Q::childVolumeRatio($candidateParametricCell.leafPaths(), $qualityCells, root) ;
-
-    for(const auto &face : internal) {
-      Q::includeQualityValue($qualityCellReport.faceWarpage, face.geometry.warpage, root, face.left) ;
-      Q::includeQualityValue($qualityCellReport.nonOrthogonality,
-        Q::faceNonOrthogonality(face.geometry,
-          $qualityCells.at(face.left).center,
-          $qualityCells.at(face.right).center),
-        root, face.left) ;
-    }
-  } catch(const std::exception &error) {
-    invalidGeometry($qualityCellReport, root, leaf, -1, error) ;
+  LeafFaces leaves ;
+  const std::string error = $qualityPolygonError ? "invalid cell output" :
+    measureFaces($parametricOutputFaces, $qualityPolygonNodes, $parametricQualityCentroid, leaves.internal) ;
+  if(!error.empty()) {
+    invalidGeometry($qualityCellReport, root, -1, -1, error) ;
+    return ;
   }
+
+  leaves.uses.resize($candidateParametricCell.leafCount()) ;
+  if(!leaves.add(leaves.internal, 0)) {
+    invalidGeometry($qualityCellReport, root, -1, -1, "invalid internal face leaf") ;
+    return ;
+  }
+  for(auto group : {std::make_pair($upper, 1), std::make_pair($lower, -1), std::make_pair($boundary_map, 1)})
+    for(int face : group.first)
+      if(!leaves.add($*qualityFaces[face], group.second)) {
+        invalidGeometry($qualityCellReport, root, -1, -1, "invalid boundary face leaf") ;
+        return ;
+      }
+
+  leaves.measure($candidateParametricCell, $parametricQualityCentroid, root, $qualityCells, $qualityCellReport) ;
 }
 
 $rule unit(parametricQualityReport), constraint(parametricQualityEnabled, UNIVERSE) {
@@ -308,22 +355,9 @@ $rule apply(parametricQualityReport <- qualityFaces, qualityFaceError, fileNumbe
   if(!$parametricBalanced) return ;
 
   Q::MeshQualityReport report = $qualityFaceError ;
-  const int root = $cl->$fileNumber(geom_cells) ;
-
-  if(!report.invalid() && !($cl->$qualityCellReport.invalid() || $cr->$qualityCellReport.invalid()))
-    try {
-      for(const auto &face : $qualityFaces) {
-        Q::includeQualityValue(report.faceWarpage, face.geometry.warpage, root, face.left, $fileNumber(face2node)) ;
-        Q::includeQualityValue(report.nonOrthogonality,
-          Q::faceNonOrthogonality(face.geometry,
-            $cl->$qualityCells.at(face.left).center,
-            $cr->$qualityCells.at(face.right).center),
-          root, face.left, $fileNumber(face2node)) ;
-      }
-    } catch(const std::exception &error) {
-      invalidGeometry(report, root, -1, $fileNumber(face2node), error) ;
-    }
-
+  if(!report.invalid() && !$cl->$qualityCellReport.invalid() && !$cr->$qualityCellReport.invalid())
+    includeFaceQuality(report, $cl->$fileNumber(geom_cells), $fileNumber(face2node),
+      $qualityFaces, $cl->$qualityCells, &$cr->$qualityCells) ;
   join($parametricQualityReport, report) ;
 }
 
@@ -334,22 +368,8 @@ $rule apply(parametricQualityReport <- qualityFaces, qualityFaceError, fileNumbe
   if(!$parametricBalanced) return ;
 
   Q::MeshQualityReport report = $qualityFaceError ;
-  const int root = $cl->$fileNumber(geom_cells) ;
-
-  if(!report.invalid() && !($cl->$qualityCellReport.invalid()))
-    try {
-      for(const auto &face : $qualityFaces) {
-        Q::includeQualityValue(report.faceWarpage, face.geometry.warpage, root, face.left, $fileNumber(face2node)) ;
-        Q::includeQualityValue(report.nonOrthogonality,
-          Q::faceNonOrthogonality(face.geometry,
-            $cl->$qualityCells.at(face.left).center,
-            face.geometry.center),
-          root, face.left, $fileNumber(face2node)) ;
-      }
-    } catch(const std::exception &error) {
-      invalidGeometry(report, root, -1, $fileNumber(face2node), error) ;
-    }
-
+  if(!report.invalid() && !$cl->$qualityCellReport.invalid())
+    includeFaceQuality(report, $cl->$fileNumber(geom_cells), $fileNumber(face2node), $qualityFaces, $cl->$qualityCells) ;
   join($parametricQualityReport, report) ;
 }
 
