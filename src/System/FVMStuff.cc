@@ -51,20 +51,30 @@ namespace Loci{
                           MPI_Comm comm) ;
   extern  bool useDomainKeySpaces  ;
 
-  /// Map from local numbering to input file numbering.
+  /// Map local IDs to one-based file order.
   /// Assumes the union of nodes on all processors will be either all the
   /// nodes, all the faces, or all the cells. i.e., one interval in file
   /// numbering.
   storeRepP get_node_remap(fact_db &facts, entitySet nodes, int keyspace) {
     REPORTMEM() ;
     if(MPI_processes == 1) {
-      int minNode = nodes.Min() ;
-
       Map nm ;
-      nm.allocate(nodes) ;
-      FORALL(nodes,nd) {
-        nm[nd] = nd - minNode + 1 ;
-      } ENDFORALL ;
+      fact_db::distribute_infoP df = facts.get_distribute_info() ;
+      // Serial scheduling can reorder entities. Match the file order of the fields.
+      if(df != 0 && (nodes - df->l2f.domain()) == EMPTY) {
+        getL2FMap(nm,nodes,df) ;
+        // getL2FMap starts at zero. Topology IDs start at one.
+        FORALL(nodes,nd) {
+          ++nm[nd] ;
+        } ENDFORALL ;
+      } else {
+        // Without a file map, preserve the caller's ordering.
+        int minNode = nodes.Min() ;
+        nm.allocate(nodes) ;
+        FORALL(nodes,nd) {
+          nm[nd] = nd - minNode + 1 ;
+        } ENDFORALL ;
+      }
       REPORTMEM() ;
       return nm.Rep() ;
     }
