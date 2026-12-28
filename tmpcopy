@@ -97,6 +97,10 @@ while [ $# -ne 0 ]; do
 	    shift
 	    COMP=$1
 	    ;;
+        --use-cuda)
+            shift
+            USE_CUDA=$1
+            ;;
 	*)
             break
             ;;
@@ -223,6 +227,10 @@ fi
 if [ ! -e comp.conf ]; then
   echo cp $source/src/conf/${COMP}.conf comp.conf
   cp $source/src/conf/${COMP}.conf comp.conf
+  if [ $USE_CUDA == 1 ]; then
+    echo "cat $source/src/conf/nvcc.conf >> comp.conf"
+    cat $source/src/conf/nvcc.conf >> comp.conf
+  fi
 fi
 if [ ! -e sys.conf ]; then
     if [ -e $source/src/conf/${ARCH}.conf ]; then
