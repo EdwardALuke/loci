@@ -1012,6 +1012,11 @@ extern AST_type::ASTP parseFunctionArguments(AST_type::ASTP objname,
                                              const string &fileName,
                                              varmap &typemap) ;
 
+/// Parse a brace-enclosed initializer list starting at '{'
+extern AST_type::ASTP parseBraceInitList(std::istream &is, int &linecount,
+                                         const string &fileName,
+                                         varmap &typemap) ;
+
 /// Parse a lambda expression starting at its capture list '['
 extern AST_type::ASTP parseLambdaExpression(std::istream &is, int &linecount,
                                             const string &fileName,

@@ -1336,6 +1336,52 @@ bool scanForCStyleCast(std::istream &is, int &linecount,varmap &typemap) {
   return castop ;
 }
 
+/// Parse a brace-enclosed initializer list, e.g. "{}", "{1,2,3}", or
+/// "{{1,2},{3,4},}".  Returns an OP_BRACEBLOCK node whose single term (if
+/// any) is the element expression or an OP_COMMA list of the elements.
+AST_type::ASTP parseBraceInitList(std::istream &is, int &linecount,
+                                  const string &fileName,
+                                  varmap &typemap) {
+  CPTR<AST_Token> token = getToken(is,linecount) ;
+  if(!ASTEqual(token,TK_OPENBRACE)) {
+    pushToken(token) ;
+    return AST_type::ASTP(new AST_syntaxError("expecting '{' to begin brace initializer",token->lineno,fileName)) ;
+  }
+  CPTR<AST_exprOper> br = new AST_exprOper ;
+  br->nodeType = OP_BRACEBLOCK ;
+  AST_type::ASTList elements ;
+  token = getToken(is,linecount) ;
+  // A trailing comma before '}' is allowed and dropped
+  while(!ASTEqual(token,TK_CLOSEBRACE)) {
+    pushToken(token) ;
+    AST_type::ASTP elem =
+      parseExpression(is,linecount,fileName,typemap,
+                      AST_type::operatorPrecedence::PREC_COMMA) ;
+    if(elem == 0) {
+      token = getToken(is,linecount) ;
+      pushToken(token) ;
+      return AST_type::ASTP(new AST_syntaxError("expecting expression in brace initializer",token->lineno,fileName)) ;
+    }
+    elements.push_back(elem) ;
+    token = getToken(is,linecount) ;
+    if(ASTEqual(token,TK_COMMA)) {
+      token = getToken(is,linecount) ;
+    } else if(!ASTEqual(token,TK_CLOSEBRACE)) {
+      pushToken(token) ;
+      return AST_type::ASTP(new AST_syntaxError("expecting '}' in brace initializer",token->lineno,fileName)) ;
+    }
+  }
+  if(elements.size() == 1) {
+    br->terms.push_back(elements.front()) ;
+  } else if(elements.size() > 1) {
+    CPTR<AST_exprOper> list = new AST_exprOper ;
+    list->nodeType = OP_COMMA ;
+    list->terms = elements ;
+    br->terms.push_back(AST_type::ASTP(list)) ;
+  }
+  return AST_type::ASTP(br) ;
+}
+
 /// Parse the part of an expression that is not a binary or ternary operator
 AST_type::ASTP parseExpressionPartial(std::istream &is, int &linecount,
 				      const string &fileName,
@@ -1446,27 +1492,10 @@ AST_type::ASTP parseExpressionPartial(std::istream &is, int &linecount,
     return AST_type::ASTP(cast) ;
   }
   // Brace-enclosed initializer list: { expr, ... }  (commas inside do not end
-  // the outer declaration; parseExpression stops before '}').
+  // the outer declaration).
   if(ASTEqual(openToken,TK_OPENBRACE)) {
-    CPTR<AST_Token> afterBrace = getToken(is,linecount) ;
-    if(ASTEqual(afterBrace,TK_CLOSEBRACE)) {
-      CPTR<AST_exprOper> br = new AST_exprOper ;
-      br->nodeType = OP_BRACEBLOCK ;
-      return AST_type::ASTP(br) ;
-    }
-    pushToken(afterBrace) ;
-    AST_type::ASTP inner =
-      parseExpression(is,linecount,fileName,typemap) ;
-    CPTR<AST_Token> closeTok = getToken(is,linecount) ;
-    if(closeTok->nodeType != TK_CLOSEBRACE) {
-      pushToken(closeTok) ;
-      return AST_type::ASTP(new AST_syntaxError(
-                                                "expecting '}' in brace initializer", closeTok->lineno,fileName)) ;
-    }
-    CPTR<AST_exprOper> br = new AST_exprOper ;
-    br->nodeType = OP_BRACEBLOCK ;
-    br->terms.push_back(inner) ;
-    return AST_type::ASTP(br) ;
+    pushToken(openToken) ;
+    return parseBraceInitList(is,linecount,fileName,typemap) ;
   }
   // A '[' at the start of an expression term can only begin a lambda
   // (array indexing is handled as a postfix operator)
@@ -1546,6 +1575,18 @@ AST_type::ASTP parseExpressionPartial(std::istream &is, int &linecount,
      ASTEqual(openToken,TK_SCOPE)) {
     pushToken(openToken) ;
     AST_type::ASTP objname = parseIdentifier(is,linecount,fileName,typemap) ;
+    // Direct list initialization of a variable (e.g. "val{1,2}" in a
+    // declaration) or a braced temporary (e.g. "vector3d<real>{1,2,3}")
+    openToken = getToken(is,linecount) ;
+    pushToken(openToken) ;
+    if(ASTEqual(openToken,TK_OPENBRACE) && !ASTEqual(objname,OP_FUNC)) {
+      CPTR<AST_exprOper> init = new AST_exprOper ;
+      init->nodeType = OP_FUNC_BRACE ;
+      init->terms.push_back(objname) ;
+      init->terms.push_back(parseBraceInitList(is,linecount,fileName,
+                                               typemap)) ;
+      return AST_type::ASTP(init) ;
+    }
     return objname ;
   }
 
@@ -3724,6 +3765,7 @@ void AST_simplePrint::visit(AST_exprOper &s) {
 	(*ii)->accept(*this) ;
     break ;
   case OP_CONTAINS:
+  case OP_FUNC_BRACE:
     for(auto ii=s.terms.begin();ii!=s.terms.end();++ii)
       if(*ii != 0)
 	(*ii)->accept(*this) ;
