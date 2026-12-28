@@ -1484,6 +1484,4 @@ namespace Loci {
     //
     //    data_collector.accumulateTime(timer,EXEC_COMPUTATION,oss.str()) ;
   }
-  
-
 }
