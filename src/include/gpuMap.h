@@ -181,6 +181,7 @@ namespace Loci {
   }
 
   template<class T> void copyVectorToGPU(T **gpuptr, vector<T> &cpudat) {
+#ifdef USE_CUDA_RT
     cudaError_t err = cudaMalloc((void **) gpuptr,
                                  sizeof(T)*cpudat.size()) ;
     if(err != cudaSuccess) {
@@ -196,6 +197,7 @@ namespace Loci {
       cerr << "error = " << cudaGetErrorString(err) << endl;
       Loci::Abort() ;
     }
+#endif
   }
 
   template<int BLOCK_SIZE> struct ApplyMapLoopInfo_t {
