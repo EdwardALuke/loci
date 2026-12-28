@@ -252,6 +252,7 @@ std::string NTtoString(AST_type::elementType val) {
   case OP_NEW: return "OP_NEW" ;
   case OP_DELETE: return "OP_DELETE" ;
   case OP_SIZEOF: return "OP_SIZEOF" ;
+  case OP_LAMBDA: return "OP_LAMBDA" ;
   case TK_BRACEBLOCK: return "TK_BRACEBLOCK" ;
   case TK_SCOPE: return "TK_SCOPE" ;
   case TK_AT: return "TK_AT" ;
@@ -734,6 +735,22 @@ AST_type::ASTP AST_LociDirective::clone() const {
   return ASTP(p) ;
 }
 
+/// Acceptor method AST node, passes node to visitor object for AST_lambda
+void AST_lambda::accept(AST_visitor &v) { v.visit(*this) ; }
+
+AST_type::ASTP AST_lambda::clone() const {
+  CPTR<AST_lambda> p = new AST_lambda ;
+  p->nodeType = nodeType ;
+  cloneList(p->captures,captures) ;
+  cloneList(p->params,params) ;
+  cloneList(p->specifiers,specifiers) ;
+  if(returnType != 0)
+    p->returnType = returnType->clone() ;
+  if(body != 0)
+    p->body = body->clone() ;
+  return ASTP(p) ;
+}
+
 /// Check if token is a terminal symbol
 inline bool isTerm(AST_type::elementType e) {
   switch(e) {
@@ -743,6 +760,7 @@ inline bool isTerm(AST_type::elementType e) {
   case TK_TRUE:
   case TK_FALSE:
   case TK_NULLPTR:
+  case TK_THIS:
   case TK_LOCI_VARIABLE:
   case TK_LOCI_CONTAINER:
     return true ;
@@ -1449,6 +1467,12 @@ AST_type::ASTP parseExpressionPartial(std::istream &is, int &linecount,
     br->nodeType = OP_BRACEBLOCK ;
     br->terms.push_back(inner) ;
     return AST_type::ASTP(br) ;
+  }
+  // A '[' at the start of an expression term can only begin a lambda
+  // (array indexing is handled as a postfix operator)
+  if(ASTEqual(openToken,TK_OPENBRACKET)) {
+    pushToken(openToken) ;
+    return parseLambdaExpression(is,linecount,fileName,typemap) ;
   }
   // Check for unary operators
   if(checkUnaryToken(openToken)) {
@@ -2190,6 +2214,152 @@ AST_type::ASTP parseNewExpression(
   }
 
   return AST_type::ASTP(new_expr) ;
+}
+
+/// Parse a single lambda parameter declaration, e.g. "const real_t &x = 0",
+/// registering the parameter name as a local identifier in typemap
+static AST_type::ASTP parseLambdaParameter(std::istream &is, int &linecount,
+                                           const string &fileName,
+                                           varmap &typemap) {
+  CPTR<AST_declaration> param = new AST_declaration ;
+  param->type_decl.push_back(parseTypeSpecifier(is,linecount,fileName,
+                                                typemap)) ;
+  CPTR<AST_Token> token = getToken(is,linecount) ;
+  while(ASTEqual(token,TK_TIMES) || ASTEqual(token,TK_AND) ||
+        ASTEqual(token,TK_LOGICAL_AND) || ASTEqual(token,TK_CONST)) {
+    param->decls.push_back(AST_type::ASTP(token)) ;
+    token = getToken(is,linecount) ;
+  }
+  if(ASTEqual(token,TK_NAME)) {
+    typemap[token->text] = localIdentifier() ;
+    param->decl_varnames.push_back(token->text) ;
+    param->decls.push_back(AST_type::ASTP(token)) ;
+    token = getToken(is,linecount) ;
+  }
+  if(ASTEqual(token,TK_ASSIGN)) {
+    param->decls.push_back(AST_type::ASTP(token)) ;
+    AST_type::ASTP defval =
+      parseExpression(is,linecount,fileName,typemap,
+                      AST_type::operatorPrecedence::PREC_COMMA) ;
+    if(defval == 0)
+      defval = AST_type::ASTP(new AST_syntaxError("expecting default value for lambda parameter",token->lineno,fileName)) ;
+    param->decls.push_back(defval) ;
+  } else {
+    pushToken(token) ;
+  }
+  return AST_type::ASTP(param) ;
+}
+
+/// Return the name introduced by an init-capture (e.g. "x" for "x = expr"
+/// or "&x = expr"), or an empty string if the capture does not introduce one
+static string initCaptureName(AST_type::ASTP cap) {
+  if(!ASTEqual(cap,OP_ASSIGN))
+    return string() ;
+  AST_type::ASTP lhs = CPTR<AST_exprOper>(cap)->terms.front() ;
+  if(ASTEqual(lhs,OP_AMPERSAND))
+    lhs = CPTR<AST_exprOper>(lhs)->terms.front() ;
+  if(!ASTEqual(lhs,TK_NAME))
+    return string() ;
+  return CPTR<AST_Token>(lhs)->text ;
+}
+
+/// Parse a lambda expression of the form
+///   [captures] (params) specifiers -> returnType { body }
+/// where the parameter list, specifiers, and trailing return type are
+/// optional.
+AST_type::ASTP parseLambdaExpression(std::istream &is, int &linecount,
+                                     const string &fileName,
+                                     varmap &typemap) {
+  CPTR<AST_Token> token = getToken(is,linecount) ;
+#ifdef VERBOSE
+  cerr << "in parseLambdaExpression, token = " << token->text
+       << ", file: " << __FILE__ << ":" << __LINE__
+       << endl ;
+#endif
+  if(!ASTEqual(token,TK_OPENBRACKET)) {
+    pushToken(token) ;
+    return AST_type::ASTP(new AST_syntaxError("expecting '[' to begin lambda expression",token->lineno,fileName)) ;
+  }
+  CPTR<AST_lambda> lambda = new AST_lambda ;
+  // Parameters and init-captures are only visible inside the lambda body
+  varmap lambdaScope = typemap ;
+
+  // Capture list
+  token = getToken(is,linecount) ;
+  if(!ASTEqual(token,TK_CLOSEBRACKET)) {
+    pushToken(token) ;
+    do {
+      token = getToken(is,linecount) ;
+      CPTR<AST_Token> next = getToken(is,linecount) ;
+      pushToken(next) ;
+      if((ASTEqual(token,TK_AND) || ASTEqual(token,TK_ASSIGN)) &&
+         (ASTEqual(next,TK_COMMA) || ASTEqual(next,TK_CLOSEBRACKET))) {
+        // default capture by reference '&' or by value '='
+        lambda->captures.push_back(AST_type::ASTP(token)) ;
+      } else {
+        pushToken(token) ;
+        AST_type::ASTP cap =
+          parseExpression(is,linecount,fileName,typemap,
+                          AST_type::operatorPrecedence::PREC_COMMA) ;
+        if(cap == 0) {
+          token = getToken(is,linecount) ;
+          pushToken(token) ;
+          return AST_type::ASTP(new AST_syntaxError("malformed lambda capture",token->lineno,fileName)) ;
+        }
+        string name = initCaptureName(cap) ;
+        if(!name.empty())
+          lambdaScope[name] = localIdentifier() ;
+        lambda->captures.push_back(cap) ;
+      }
+      token = getToken(is,linecount) ;
+    } while(ASTEqual(token,TK_COMMA)) ;
+    if(!ASTEqual(token,TK_CLOSEBRACKET)) {
+      pushToken(token) ;
+      return AST_type::ASTP(new AST_syntaxError("expecting ']' to close lambda capture list",token->lineno,fileName)) ;
+    }
+  }
+
+  // Optional parameter list
+  token = getToken(is,linecount) ;
+  if(ASTEqual(token,TK_OPENPAREN)) {
+    token = getToken(is,linecount) ;
+    if(!ASTEqual(token,TK_CLOSEPAREN)) {
+      pushToken(token) ;
+      do {
+        lambda->params.push_back(parseLambdaParameter(is,linecount,fileName,
+                                                      lambdaScope)) ;
+        token = getToken(is,linecount) ;
+      } while(ASTEqual(token,TK_COMMA)) ;
+      if(!ASTEqual(token,TK_CLOSEPAREN)) {
+        pushToken(token) ;
+        return AST_type::ASTP(new AST_syntaxError("expecting ')' to close lambda parameter list",token->lineno,fileName)) ;
+      }
+    }
+    token = getToken(is,linecount) ;
+  }
+
+  // Optional specifiers
+  while(ASTEqual(token,TK_MUTABLE) || ASTEqual(token,TK_NOEXCEPT) ||
+        (ASTEqual(token,TK_NAME) &&
+         (token->text == "constexpr" || token->text == "consteval"))) {
+    lambda->specifiers.push_back(AST_type::ASTP(token)) ;
+    token = getToken(is,linecount) ;
+  }
+
+  // Optional trailing return type
+  if(ASTEqual(token,TK_ARROW)) {
+    lambda->returnType = parseTypeSpecifier(is,linecount,fileName,typemap) ;
+    token = getToken(is,linecount) ;
+  }
+
+  // Lambda body
+  if(!ASTEqual(token,TK_OPENBRACE)) {
+    pushToken(token) ;
+    return AST_type::ASTP(new AST_syntaxError("expecting '{' to begin lambda body",token->lineno,fileName)) ;
+  }
+  pushToken(token) ;
+  lambda->body = parseBlock(is,linecount,fileName,lambdaScope) ;
+  return AST_type::ASTP(lambda) ;
 }
 
 AST_type::ASTP parseCaseStatement(std::istream &is, int &linecount,
@@ -3217,6 +3387,7 @@ AST_type::ASTP parseStatement(std::istream &is, int &linecount,
     break ;
 
   case TK_OPENPAREN:
+  case TK_OPENBRACKET:
   case TK_PLUS:
   case TK_MINUS:
   case TK_NOT:
@@ -3385,6 +3556,22 @@ void AST_visitor::visit(AST_controlStatement &s) {
 void AST_visitor::visit(AST_LociDirective &s) {
   if(s.type != 0)
     s.type->accept(*this) ;
+  if(s.body != 0)
+    s.body->accept(*this) ;
+}
+
+void AST_visitor::visit(AST_lambda &s) {
+  for(auto ii=s.captures.begin();ii!=s.captures.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  for(auto ii=s.params.begin();ii!=s.params.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  for(auto ii=s.specifiers.begin();ii!=s.specifiers.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  if(s.returnType != 0)
+    s.returnType->accept(*this) ;
   if(s.body != 0)
     s.body->accept(*this) ;
 }
@@ -3713,6 +3900,33 @@ void AST_simplePrint::visit(AST_Token &s) {
   }
 }
 
+void AST_simplePrint::visit(AST_lambda &s) {
+  out << '[' ;
+  for(size_t i=0;i<s.captures.size();++i) {
+    if(i > 0)
+      out << ',' ;
+    if(s.captures[i] != 0)
+      s.captures[i]->accept(*this) ;
+  }
+  out << "](" ;
+  for(size_t i=0;i<s.params.size();++i) {
+    if(i > 0)
+      out << ',' ;
+    if(s.params[i] != 0)
+      s.params[i]->accept(*this) ;
+  }
+  out << ") " ;
+  for(auto ii=s.specifiers.begin();ii!=s.specifiers.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  if(s.returnType != 0) {
+    out << "-> " ;
+    s.returnType->accept(*this) ;
+  }
+  if(s.body != 0)
+    s.body->accept(*this) ;
+}
+
 void AST_editJoin::visit(AST_SimpleStatement & s) {
   if(ASTEqual(s.exp, OP_FUNC)) {
     CPTR<AST_exprOper> func(s.exp) ;
@@ -3947,6 +4161,53 @@ void AST_printObjectTree::visit(AST_LociDirective &s) {
 
   pushindent() ;
   s.body->accept(*this) ;
+  popindent() ;
+
+  popindent() ;
+}
+
+void AST_printObjectTree::visit(AST_lambda &s) {
+  indent() ;
+  out << "AST_lambda(" << NTtoString(s.nodeType) << ")" << endl ;
+
+  pushindent() ;
+
+  indent() ;
+  out << "captures" << endl ;
+  pushindent() ;
+  for(auto ii=s.captures.begin();ii!=s.captures.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  popindent() ;
+
+  indent() ;
+  out << "params" << endl ;
+  pushindent() ;
+  for(auto ii=s.params.begin();ii!=s.params.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  popindent() ;
+
+  indent() ;
+  out << "specifiers" << endl ;
+  pushindent() ;
+  for(auto ii=s.specifiers.begin();ii!=s.specifiers.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  popindent() ;
+
+  indent() ;
+  out << "returnType" << endl ;
+  pushindent() ;
+  if(s.returnType != 0)
+    s.returnType->accept(*this) ;
+  popindent() ;
+
+  indent() ;
+  out << "body" << endl ;
+  pushindent() ;
+  if(s.body != 0)
+    s.body->accept(*this) ;
   popindent() ;
 
   popindent() ;
