@@ -906,37 +906,33 @@ namespace Loci {
   void storeVecRepI<T>::hdf5read(hid_t group_id, hid_t dataspace, hid_t dataset, hsize_t dimension, const char* name, USER_DEFINED_CONVERTER c, frame_info &fi, entitySet &eset)
   {
     typedef data_schema_traits<T> schema_traits ;
+    typedef typename schema_traits::Converter_Base_Type dtype ;
+    scratchBuffer<dtype> tmp_array(dimension) ;
     if(dimension != 0) {
-      T *alloc_ptr = get_alloc_ptr() ;
-      int base_offset = get_base_offset() ;
       storeRepP qrep = getRep() ;
       int rank = 1 ;
       DatatypeP dp = qrep->getType() ;
       hid_t datatype = dp->get_hdf5_type() ;
       hid_t memspace = H5Screate_simple(rank, &dimension, NULL) ;
-      std::vector<int> vint = fi.second_level ;
-      typedef typename schema_traits::Converter_Base_Type dtype;
-      scratchBuffer<dtype> tmp_array(dimension) ;    
       hid_t err = H5Dread(dataset,  datatype, memspace, dataspace,
                           H5P_DEFAULT, tmp_array.data()) ;
-      if(err < 0) {
-        std::string error = "H5Dread: failed" ;
-        throw StringError(error) ;
-      }
-      int qs = fi.size ;
-      size_t tmp = 0 ;
-      int bucsize ;
-      size_t indx = 0 ;
-      for(entitySet::const_iterator si = eset.begin(); si != eset.end(); ++si) 
-        for(int ivec = 0; ivec < qs; ivec++) {
-          typename data_schema_traits<T>::Converter_Type cvtr(alloc_ptr[((*si)-base_offset)*qs+ivec]);
-          bucsize = vint[indx++] ;
-          cvtr.setState(tmp_array.data()+tmp, bucsize) ;
-          tmp += bucsize ;
-        }
-        
       H5Sclose(memspace) ;
       H5Tclose(datatype) ;
+      if(err < 0)
+        throw StringError("H5Dread: failed") ;
+    }
+
+    // A zero-length record still replaces the previous value.
+    size_t offset = 0, index = 0 ;
+    T *alloc_ptr = get_alloc_ptr() ;
+    int base_offset = get_base_offset() ;
+    for(auto e : eset) {
+      for(int j=0;j<fi.size;++j) {
+        typename schema_traits::Converter_Type cvtr(alloc_ptr[(e-base_offset)*fi.size+j]) ;
+        int size = fi.second_level[index++] ;
+        cvtr.setState(tmp_array.data()+offset,size) ;
+        offset += size ;
+      }
     }
   }
 

@@ -2064,33 +2064,25 @@ namespace Loci {
                    vector<entitySet> ptn,
                    vector<entitySet> &out_ptn) {
 
+    // Combine local votes for each (entity, processor) pair.
     std::sort(scratchPad.begin(),scratchPad.end()) ;
-    vector<pair<int,pair<int,int> > >::iterator i1,i2 ;
-
-    // Note, we are assuming scratch pad is non-zero size
-    if(scratchPad.size() > 0) {
-      i1 = scratchPad.begin() ;
-      i2 = i1+1 ;
-      while(i2!=scratchPad.end()) {
-        while(i2!=scratchPad.end() &&
-              i1->first==i2->first && i1->second.first==i2->second.first) {
-          i1->second.second += i2->second.second ;
-          i2++ ;
-        }
-        i1++ ;
-        if(i2!=scratchPad.end()) {
-          *i1 = *i2 ;
-          i2++ ;
-        }
+    auto out = scratchPad.begin() ;
+    for(auto it=scratchPad.begin();it!=scratchPad.end();++out) {
+      *out = *it++ ;
+      while(it!=scratchPad.end() && it->first==out->first &&
+            it->second.first==out->second.first) {
+        out->second.second += it->second.second ;
+        ++it ;
       }
-      scratchPad.erase(i1,scratchPad.end()) ;
     }
+    scratchPad.erase(out,scratchPad.end()) ;
 
     vector<pair<int,pair<int,int> > > nsplits(MPI_processes-1) ;
-    for(int i=1;i<MPI_processes;++i) {
-      nsplits[i-1].first = ptn[i].Min() ;
-      nsplits[i-1].second.first = 0 ;
-      nsplits[i-1].second.second = 0 ;
+    // Empty ranks share the next nonempty rank's lower bound.
+    int next = UNIVERSE_MAX ;
+    for(int i=MPI_processes-1;i>0;--i) {
+      if(ptn[i] != EMPTY) next = ptn[i].Min() ;
+      nsplits[i-1].first = next ;
     }
 
     parSplitSort(scratchPad,nsplits,sortFirstORB,MPI_COMM_WORLD) ;
@@ -2400,12 +2392,12 @@ namespace Loci {
     // Compute face weight (from cell weights) to be used by a
     // weighted partitioning
     //----------------------------------------------------------------------
+    // Ranks without cells must also participate in the weight exchange.
     entitySet cdom = cell_weights.domain() ;
-    if(cdom != EMPTY) {
+    int minc = cdom.Min(), mincg ;
+    MPI_Allreduce(&minc,&mincg,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD) ;
+    if(mincg != UNIVERSE_MAX) {
       dstore<int> cell_weights_tmp ;
-      int minc = cdom.Min();
-      int mincg = minc ;
-      MPI_Allreduce(&minc,&mincg,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD) ;
       int maxc = cdom.Max() ;
       int maxcg = maxc ;
       MPI_Allreduce(&maxc,&maxcg,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD) ;
@@ -2459,7 +2451,8 @@ namespace Loci {
     MPI_Allreduce(&wmaxl,&wmax,1,MPI_DOUBLE,MPI_MAX, MPI_COMM_WORLD) ;
     MPI_Allreduce(&wminl,&wmin,1,MPI_DOUBLE,MPI_MIN, MPI_COMM_WORLD) ;
 
-    double wavg = wsum/usum ;
+    // A mesh can have only boundary faces.
+    double wavg = usum > 0 ? wsum/usum : 0 ;
 
     debugout << "wavg=" << wavg << ", wmax=" << wmax << ", wmin=" << wmin<<endl ;
     double w_low = 0, w_high = 0 ;
