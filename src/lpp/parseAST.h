@@ -198,6 +198,7 @@ public:
     OP_NEW,
     OP_DELETE,
     OP_SIZEOF,
+    OP_LAMBDA,
     TK_BRACEBLOCK,
     TK_SCOPE,
     TK_AT, // For using @ to separate namespaces
@@ -432,6 +433,8 @@ namespace nodeTypes {
     AST_type::elementType::OP_DELETE;
   constexpr AST_type::elementType OP_SIZEOF =
     AST_type::elementType::OP_SIZEOF;
+  constexpr AST_type::elementType OP_LAMBDA =
+    AST_type::elementType::OP_LAMBDA;
   constexpr AST_type::elementType TK_BRACEBLOCK =
     AST_type::elementType::TK_BRACEBLOCK;
   constexpr AST_type::elementType TK_SCOPE =
@@ -845,6 +848,25 @@ public:
   AST_LociDirective() { nodeType = AST_type::elementType::OP_ERROR ; }
 } ;
 
+/// Lambda expression:
+///   [captures] (params) specifiers -> returnType { body }
+class AST_lambda : public AST_type {
+public:
+  /// capture list items (default capture tokens '&' or '=', or expressions)
+  ASTList captures ;
+  /// parameter declarations (AST_declaration nodes)
+  ASTList params ;
+  /// specifiers following the parameter list (e.g. mutable, noexcept)
+  ASTList specifiers ;
+  /// trailing return type, null if not given
+  ASTP returnType ;
+  /// lambda body (brace enclosed block)
+  ASTP body ;
+  void accept(AST_visitor &v) ;
+  ASTP clone() const ;
+  AST_lambda() { nodeType = AST_type::elementType::OP_LAMBDA ; }
+} ;
+
 /// Visitor abstract base class
 class AST_visitor {
 public :
@@ -857,6 +879,7 @@ public :
   virtual void visit(AST_exprOper &)  ;
   virtual void visit(AST_controlStatement &) ;
   virtual void visit(AST_LociDirective &) ;
+  virtual void visit(AST_lambda &) ;
   virtual void visit(AST_Token &) {}
   virtual void visit(AST_syntaxError &) {}
 } ;
@@ -890,6 +913,7 @@ public:
   AST_simplePrint(ostream &s, int line=-1,bool pp=true): out(s),lineno(line),prettyPrint(pp) {}
   virtual void visit(AST_exprOper &)  ;
   virtual void visit(AST_Token &) ;
+  virtual void visit(AST_lambda &) ;
 } ;
 
 class AST_editJoin : public AST_visitor {
@@ -939,6 +963,7 @@ public:
   virtual void visit(AST_SimpleStatement &) ;
   virtual void visit(AST_controlStatement &) ;
   virtual void visit(AST_LociDirective &) ;
+  virtual void visit(AST_lambda &) ;
 } ;
 
 /// parse an identifier
@@ -986,6 +1011,11 @@ extern AST_type::ASTP parseFunctionArguments(AST_type::ASTP objname,
                                              std::istream &is, int &linecount,
                                              const string &fileName,
                                              varmap &typemap) ;
+
+/// Parse a lambda expression starting at its capture list '['
+extern AST_type::ASTP parseLambdaExpression(std::istream &is, int &linecount,
+                                            const string &fileName,
+                                            varmap &typemap) ;
 
 /// Parse a declaration statement
 extern AST_type::ASTP parseDeclaration(std::istream &is, int &linecount,

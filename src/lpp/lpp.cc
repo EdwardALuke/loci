@@ -1638,6 +1638,7 @@ class AST_printTree : public AST_visitor {
   virtual void visit(AST_SimpleStatement &) ;
   virtual void visit(AST_controlStatement &) ;
   virtual void visit(AST_LociDirective &) ;
+  virtual void visit(AST_lambda &) ;
 } ;
 
 void AST_printTree::visit(AST_exprOper &s) {
@@ -1897,6 +1898,29 @@ void AST_printTree::visit(AST_LociDirective &s) {
   s.type->accept(*this) ;
   out << "]][[" ;
   s.body->accept(*this) ;
+  out << "]]" ;
+  popindent() ;
+}
+
+void AST_printTree::visit(AST_lambda &s) {
+  pushindent(s) ;
+  out << "[[" ;
+  for(auto ii=s.captures.begin();ii!=s.captures.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  out << "]][[" ;
+  for(auto ii=s.params.begin();ii!=s.params.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  out << "]][[" ;
+  for(auto ii=s.specifiers.begin();ii!=s.specifiers.end();++ii)
+    if(*ii != 0)
+      (*ii)->accept(*this) ;
+  if(s.returnType != 0)
+    s.returnType->accept(*this) ;
+  out << "]][[" ;
+  if(s.body != 0)
+    s.body->accept(*this) ;
   out << "]]" ;
   popindent() ;
 }
