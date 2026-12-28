@@ -273,8 +273,8 @@ namespace FVMAdapt {
     double minEdgeLength = 0 ; ///< Physical edge cutoff; isotropic splits require shortestEdge >= 2*minEdgeLength.
     static GeometricRefinement region(const std::function<bool(const Point &)> &contains, double minEdgeLength) ;
 
-    /// Borrow a validated source list, which must outlive this selection.
-    static GeometricRefinement sources(const std::vector<SpacingSource> &sources, double minEdgeLength) ;
+    /// Keep the spacing sources for the lifetime of the selection.
+    static GeometricRefinement sources(std::vector<SpacingSource> sources, double minEdgeLength) ;
 
     bool refine(ParametricCell &cell, CenterMethod method, int axis, bool automatic = false, double aspectRatio = 2,
                 PrismBase base = PrismBase::triangles) const ;

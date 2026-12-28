@@ -293,7 +293,7 @@ namespace FVMAdapt {
 
       // Balance requests and select the accepted history and requested mesh outputs.
       const bool transferData = output.target == AdaptationOutput::online ;
-      std::string query = "parametricAccepted,parametricMeshReport,parametricError" ;
+      std::string query = "parametricAccepted,parametricMeshReport,parametricInputError,parametricError" ;
       if(output.target != AdaptationOutput::mesh) query += ",parametricOutputState" ;
       if(output.target != AdaptationOutput::plan) {
         setInputParameter(facts, "meshfile_par", mesh) ;
@@ -321,10 +321,15 @@ namespace FVMAdapt {
         std::cout << "FVMAdapt quality: " << measured->description(options.quality) << std::endl ;
 
       if(!*accepted) {
-        const_store<std::string> reasons = facts.get_variable("parametricError") ;
-        for(int cell : cells)
-          if(!reasons[cell].empty())
-            std::cerr << "Parametric cell " << cell << ": " << reasons[cell] << std::endl ;
+        const_param<std::string> inputError = facts.get_variable("parametricInputError") ;
+        if(!inputError->empty()) {
+          if(MPI_rank == 0) std::cerr << "FVMAdapt input: " << *inputError << std::endl ;
+        } else {
+          const_store<std::string> reasons = facts.get_variable("parametricError") ;
+          for(int cell : cells)
+            if(!reasons[cell].empty())
+              std::cerr << "Parametric cell " << cell << ": " << reasons[cell] << std::endl ;
+        }
         error = "parametric adaptation rejected; accepted mesh retained" ;
         return false ;
       }

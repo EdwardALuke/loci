@@ -32,20 +32,22 @@ $include "FVM.lh"
 $include "fvmadapt_internal.lh"
 $include "parametric_internal.lh"
 
+/// Smallest original cell file number across all ranks.
+$type firstGeomCellFileNumber param<int> ;
+
 $rule unit(firstGeomCellFileNumber), constraint(UNIVERSE) {
   $firstGeomCellFileNumber = std::numeric_limits<int>::max() ;
 }
 
 $rule apply(firstGeomCellFileNumber <- fileNumber(geom_cells))[Loci::Minimum],
-constraint(geom_cells) {
+    constraint(geom_cells) {
   join($firstGeomCellFileNumber, $fileNumber(geom_cells)) ;
 }
 
 /// Assign each original cell its partition-independent base-mesh file number.
 $rule pointwise(planRootFileNumber <- fileNumber(geom_cells),
-firstGeomCellFileNumber, num_original_nodes, num_original_faces),
-constraint(geom_cells) {
-  // Use node count + face count + zero-based cell ordinal on every rank.
+    firstGeomCellFileNumber, num_original_nodes, num_original_faces),
+    constraint(geom_cells) {
   $planRootFileNumber = $num_original_nodes+$num_original_faces+
     $fileNumber(geom_cells)-$firstGeomCellFileNumber ;
 }

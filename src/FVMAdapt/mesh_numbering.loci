@@ -63,6 +63,6 @@ $rule unit(num_original_faces), constraint(UNIVERSE) {
 }
 
 $rule apply(num_original_faces <- num_original_faces)[Loci::Summation],
-constraint(faces), prelude {
+    constraint(faces), prelude {
   *$num_original_faces += seq.size() ;
 } ;

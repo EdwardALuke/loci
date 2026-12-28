@@ -41,12 +41,25 @@ using std::vector ;
 using std::string ;
 using std::ifstream ;
 
+/// Tag file supplied to the refinement driver.
+$type parametricTagFile param<std::string> ;
+
+/// This rank's portion of the node or cell tags in file order.
+$type parametricFileTags blackbox<std::vector<char> > ;
+
+/// Node tag file for direct queries.
 $type tagfile_par param<std::string> ;
+
+/// Node tags in file order, including nodes created by refinement.
 $type inputTagsData blackbox<std::vector<char> > ;
-$type inputCellTagsData blackbox<std::vector<char> > ;
+
+/// Cell tag file for direct queries.
 $type cell_tagfile_par param<std::string> ;
 
-// Read in text version of tags file
+/// Cell tags in file order before distribution to the owning cells.
+$type inputCellTagsData blackbox<std::vector<char> > ;
+
+/// Read text tags on rank zero and distribute contiguous blocks.
 vector<char> read_tags_txt(string filename,MPI_Comm &comm) {
   int p = 1 ;
   MPI_Comm_size(comm, &p) ;
@@ -291,12 +304,6 @@ static vector<char> readTagFile(const string &name) {
   return read_tags_txt(name, comm) ;
 }
 
-/// Tag file supplied to the refinement driver.
-$type parametricTagFile param<std::string> ;
-
-/// Each rank returns one buffer in the original cell numbering space.
-$type parametricFileTags blackbox<std::vector<char> > ;
-
 $rule singleton(parametricFileTags <- parametricTagFile), constraint(geom_cells), option(disable_threading) {
   $parametricFileTags = readTagFile($parametricTagFile) ;
 }
@@ -305,8 +312,12 @@ $rule singleton(inputTagsData <- tagfile_par), option(disable_threading) {
   $inputTagsData = readTagFile($tagfile_par) ;
 }
 
+$rule singleton(inputCellTagsData <- cell_tagfile_par), option(disable_threading) {
+  $inputCellTagsData = readTagFile($cell_tagfile_par) ;
+}
+
 $rule pointwise(posTag <- inputTagsData), constraint(pos),
-option(disable_threading), prelude {
+    option(disable_threading), prelude {
   MPI_Comm comm = MPI_COMM_WORLD ;
 
   const auto &filedata = *$inputTagsData ;
@@ -326,8 +337,7 @@ option(disable_threading), prelude {
   }
 } ;
 
-int getFileNumberOffset(const entitySet& locdom,MPI_Comm &comm){
-  // Now determine what data we need to collect from filedata
+int getFileNumberOffset(const entitySet &locdom, MPI_Comm &comm) {
   fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
   int imn = 0 ;
   entitySet dom = locdom&(dist->my_entities) ;
@@ -381,16 +391,12 @@ $rule pointwise(nodeTag <- inputTagsData, num_original_nodes, num_inner_nodes, n
 } ;
 
 $rule pointwise(fineCellTag <- inputCellTagsData, num_fine_cells),
-option(disable_threading), prelude {
+    option(disable_threading), prelude {
   readSplitTags(*$inputCellTagsData, 0, {entitySet(seq)}, $num_fine_cells, $fineCellTag) ;
 } ;
 
-$rule singleton(inputCellTagsData <- cell_tagfile_par), option(disable_threading) {
-  $inputCellTagsData = readTagFile($cell_tagfile_par) ;
-}
-
 $rule pointwise(cellTag <- inputCellTagsData), constraint(geom_cells),
-option(disable_threading), prelude {
+    option(disable_threading), prelude {
   MPI_Comm comm = MPI_COMM_WORLD ;
 
   const auto &filedata = *$inputCellTagsData ;
@@ -399,7 +405,7 @@ option(disable_threading), prelude {
   fact_db::distribute_infoP dist = (Loci::exec_current_fact_db)->get_distribute_info() ;
   entitySet dom = entitySet(seq) & dist->my_entities ;
 
-  int offset= getFileNumberOffset(dom,comm) ;
+  int offset = getFileNumberOffset(dom, comm) ;
 
   vector<pair<int,int> > datamap ;
   add_to_datamap(dom,datamap,offset,dist) ;
@@ -407,7 +413,7 @@ option(disable_threading), prelude {
   vector<pair<int,char> > returndata ;
   communicateFileData(filedata,datamap,returndata,comm) ;
 
-  for(size_t i=0;i<returndata.size();++i) {
+  for(size_t i=0; i<returndata.size(); ++i) {
     $cellTag[returndata[i].first] = returndata[i].second ;
   }
 } ;

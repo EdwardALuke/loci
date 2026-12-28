@@ -774,10 +774,9 @@ namespace FVMAdapt {
       cutoff} ;
   }
 
-  /// Borrow a validated source list, which must outlive this selection.
-  GeometricRefinement GeometricRefinement::sources(const std::vector<SpacingSource> &sources, double cutoff) {
+  GeometricRefinement GeometricRefinement::sources(std::vector<SpacingSource> sources, double cutoff) {
     require(std::isfinite(cutoff) && cutoff >= 0, "geometric refinement requires a nonnegative finite minEdgeLength") ;
-    return {[&sources](const std::vector<Point> &points, double shortest) {
+    return {[sources = std::move(sources)](const std::vector<Point> &points, double shortest) {
               return refineForSpacing(points, sources, shortest) ;
             },
       cutoff} ;

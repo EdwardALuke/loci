@@ -22,6 +22,7 @@
 // Internal fact types shared by FVMAdapt rules.
 
 $include "FVMAdapt/fvmadapt.lh"
+#include <FVMAdapt/face_history_internal.h>
 
 /// Final leaf depths for each original cell, in fine-cell index order.
 $type fineCellDepth store<std::vector<int> > ;
@@ -29,38 +30,27 @@ $type fineCellDepth store<std::vector<int> > ;
 /// Last adaptation's result for each leaf, in fine-cell index order.
 $type fineCellChange store<std::vector<int> > ;
 
-/// Final leaf edge lengths for each original cell, in fine-cell index order.
+/// Longest edge of each leaf, in fine-cell index order.
 $type fineMaxEdgeLength store<std::vector<double> > ;
+
+/// Longest edge of each leaf projected onto the XY plane.
 $type fineMaxEdgeLengthXY store<std::vector<double> > ;
 
 /// Base-mesh file number of each original cell.
 $type planRootFileNumber store<int> ;
-$type firstGeomCellFileNumber param<int> ;
-
-// Mesh domains
-
-/// Mesh faces used by FVMAdapt edge/face balancing rules.
-$type faces Constraint ;
-
-/// All non-boundary faces.
-$type interior_faces Constraint ;
-
-// Mesh connectivity
-
-/// Mapping from face to edges that bound the face.
-$type face2edge multiMap ;
-
-/// Mapping from edge to its two endpoint nodes.
-$type edge2node MapVec<2> ;
 
 // Refinement requests
 
-/// Adaptation requests for original nodes and refinement-created nodes.
+/// Tag on each original node.
 $type posTag store<char> ;
+
+/// Tags on nodes created inside an original edge, face or cell.
 $type nodeTag store<std::vector<char> > ;
 
-/// Adaptation requests for original cells and current leaf cells.
+/// Tag on each original cell.
 $type cellTag store<char> ;
+
+/// Tags on the current leaves of each original cell.
 $type fineCellTag store<std::vector<char> > ;
 
 // Refined-mesh numbering
@@ -76,39 +66,58 @@ namespace FVMAdapt {
 }
 }
 
-/// Numbers of nodes and faces in the original mesh.
+/// Global node count of the original mesh.
 $type num_original_nodes param<int> ;
+
+/// Global face count of the original mesh.
 $type num_original_faces param<int> ;
 
-/// Numbers of refinement-created nodes before and after plan balancing.
+/// Interior nodes per original entity in the input history.
 $type num_inner_nodes store<int> ;
+
+/// Interior nodes per original entity after balancing.
 $type balanced_num_inner_nodes store<int> ;
 
-/// Numbers of leaf cells in the input, accepted output and donor histories.
+/// Leaf count per original cell in the input history.
 $type num_fine_cells store<int> ;
+
+/// Leaf count per original cell in the accepted mesh.
 $type balanced_num_fine_cells store<int> ;
+
+/// Leaf count per original cell in the donor mesh.
 $type parent_num_fine_cells store<int> ;
 
-/// Offsets used to number nodes and cells in the accepted mesh.
+/// Offset for numbering new nodes in the accepted mesh.
 $type balanced_node_offset store<int> ;
+
+/// Offset for numbering leaf cells in the accepted mesh.
 $type balanced_cell_offset store<int> ;
 
 // Generated refined mesh
 
-/// Coordinates of nodes created inside original cells, faces, and edges.
+/// Positions of new nodes inside each original cell.
 $type inner_nodes_cell store<Loci::FineNodes> ;
+
+/// Positions of new nodes inside each original face.
 $type inner_nodes_face store<Loci::FineNodes> ;
+
+/// Positions of new nodes along each original edge.
 $type inner_nodes_edge store<Loci::FineNodes> ;
 
-/// Fine faces created inside refined cells and from original mesh faces.
+/// Faces created inside each original cell.
 $type fine_faces_cell store<Loci::FineFaces> ;
+
+/// Faces covering each original face.
 $type fine_faces store<Loci::FineFaces> ;
 
 /// Enable face correspondence for the accepted mesh.
 $type recordFaceHistory param<bool> ;
-$type faceHistoryEnabled Constraint ;
-#include <FVMAdapt/face_history_internal.h>
 
-/// Optional face patches in the same order as the generated faces.
+/// Entities for which the caller requested face correspondence.
+$type faceHistoryEnabled Constraint ;
+
+/// Patches in the same order as fine_faces.
 $type fine_face_patches store<Loci::FacePatches> ;
+
+/// Patches in the same order as fine_faces_cell.
 $type fine_face_patches_cell store<Loci::FacePatches> ;

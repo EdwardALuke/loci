@@ -246,8 +246,7 @@ $rule blackbox(volTagInput<-meshfile_par),prelude {
 } ;
 
 $rule singleton(volTag_blackbox <- volTagInput, balanced_num_fine_cells,
-balanced_cell_offset),
-option(disable_threading) {
+    balanced_cell_offset), option(disable_threading) {
   vector<pair<string,entitySet> > origVolTags = $volTagInput ;
   // current volume tags
   $volTag_blackbox = getVOGTagFromLocal(origVolTags, $*balanced_cell_offset,

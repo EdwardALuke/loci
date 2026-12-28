@@ -6,22 +6,17 @@ $include "FVMAdapt/parametric_adapt.lh"
 #include "boundary_data.h"
 
 #include <algorithm>
-#include <FVMAdapt/xml_region.h>
-#include <FVMAdapt/spacing_source.h>
 
 // Refinement inputs
 
 /// Parsed query controls, shared by cell requests and quality acceptance.
 $type parametricControls blackbox<Loci::FVMAdapt::AdaptationControls> ;
 
-/// Compiled physical region, shared by all cell requests on a process.
-$type parametricRegion blackbox<Loci::FVMAdapt::XMLRegionP> ;
+/// Region or spacing test shared by all cells on this rank.
+$type parametricSelection blackbox<Loci::FVMAdapt::GeometricRefinement> ;
 
-/// Spacing sources shared by all cell requests on a process.
-$type parametricSources blackbox<std::vector<Loci::FVMAdapt::SpacingSource> > ;
-
-/// Control or geometric-input failure, checked before applying cell requests.
-$type parametricInputError blackbox<std::string> ;
+/// One input diagnostic shared by all ranks. Empty if every rank succeeded.
+$type parametricInputError param<std::string> ;
 
 // Original mesh
 
@@ -104,6 +99,14 @@ $type parametricOutputPatches store<Loci::FacePatches> ;
 $type parametricOutputPatchError store<std::string> ;
 
 namespace {
+  /// Select the intervals contributed to one original edge, in file numbering.
+  inline Loci::FineFaces edgeRows(const Loci::FineFaces &rows, int edge) {
+    Loci::FineFaces result ;
+    for(const auto &row : rows)
+      if(Loci::FVMAdapt::EdgeTraceRow(row).edge() == edge) result.push_back(row) ;
+    return result ;
+  }
+
   /// Combine incident-cell edge divisions as sorted, distinct rows.
   template<class T> struct ParametricTraceUnion {
     void operator()(T &target, const T &source) {

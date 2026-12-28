@@ -133,10 +133,19 @@ $rule pointwise(parent_num_fine_cells <- parametricDonorCell), constraint(geom_c
 // Parent-cell offsets
 //-----------------------------------------------------------------------------
 
+/// Offset for numbering leaves in the donor mesh.
 $type parent_cell_offset store<int> ;
+
+/// One-based pairs of accepted and donor cell numbers.
 $type cell2parent store<std::vector<std::pair<int32, int32> > > ;
+
+/// Output file for the cell pairs.
 $type cell2parent_file_par param<std::string> ;
+
+/// Request file output of the cell pairs.
 $type cell2parent_output store<bool> ;
+
+/// Publish the cell pairs to the transfer database.
 $type cell2parent_DB store<bool> ;
 
 /// File-numbered donor pairs, retained until the caller publishes the accepted mesh.
@@ -249,11 +258,7 @@ $rule pointwise(cell2parent_output <- cell2parent_file_par, cell2parent),
   delete [] buf ;
   delete [] size_buf ;
 
-  // process 0 close file
-  if(Loci::MPI_rank == 0) {
-    outFile.close() ;
-    //cout << "Finish reading  posTag " << endl ;
-  }
+  if(Loci::MPI_rank == 0) outFile.close() ;
 } ;
 
 $rule blackbox(cell2parentData <- cell2parent), conditional(parametricAccepted), constraint(geom_cells),

@@ -45,18 +45,12 @@ $rule unit(parametricTagEdges), constraint(edge2node->pos) { $parametricTagEdges
 $rule apply((lower, upper, boundary_map)->face2edge->parametricTagEdges <- initialParametricCell, parametricTopology,
     (lower, upper, boundary_map)->face2edge->fileNumber(edge2node))[ParametricTraceUnion], constraint(geom_cells) {
   const auto trace = $initialParametricCell.edgeTrace(decodeParametricTopology($parametricTopology)) ;
-  std::set<int> edges ;
-
+  std::set<int> visited ;
   for(auto group : {$lower, $upper, $boundary_map})
     for(int face : group)
-      for(int edge : $*face2edge[face]) edges.insert(edge) ;
-
-  for(int edge : edges) {
-    Loci::FineFaces rows ;
-    for(const auto &row : trace)
-      if(row[0] == $*fileNumber(edge2node)[edge]) rows.push_back(row) ;
-    join($*parametricTagEdges[edge], rows) ;
-  }
+      for(int edge : $*face2edge[face])
+        if(visited.insert(edge).second)
+          join($*parametricTagEdges[edge], edgeRows(trace, $*fileNumber(edge2node)[edge])) ;
 }
 
 $rule pointwise(initialCellNodeKeys <- initialParametricCell, parametricTopology), constraint(geom_cells) {
@@ -105,21 +99,20 @@ $rule pointwise(parametricRequests <- initialParametricCell, parametricTopology,
     (lower, upper, boundary_map)->face2node->(posTag, fileNumber(pos))), constraint(geom_cells) {
   std::map<ParametricNodeKey, char> marking ;
   addNodeTags($initialParametricNodeKeys, $nodeTag, marking) ;
-  std::set<int> faces, edges ;
-  for(int face : $lower) faces.insert(face) ;
-  for(int face : $upper) faces.insert(face) ;
-  for(int face : $boundary_map) faces.insert(face) ;
 
-  for(int face : faces) {
-    addNodeTags($*initialParametricNodeKeys[face], $*nodeTag[face], marking) ;
-    for(int edge : $*face2edge[face]) edges.insert(edge) ;
-    for(int node : $*face2node[face]) {
-      const int tag = $*posTag[node] ;
-      fatal(tag < 0 || tag > 2) ;
-      const ParametricNodeKey key = { {EntityKind::vertex, static_cast<EntityId>($*fileNumber(pos)[node]), { {0,0,0} } }, -1} ;
-      marking[key] = tag ;
+  std::set<int> edges ;
+  for(auto group : {$lower, $upper, $boundary_map})
+    for(int face : group) {
+      addNodeTags($*initialParametricNodeKeys[face], $*nodeTag[face], marking) ;
+      for(int edge : $*face2edge[face]) edges.insert(edge) ;
+      for(int node : $*face2node[face]) {
+        const int tag = $*posTag[node] ;
+        fatal(tag < 0 || tag > 2) ;
+        const ParametricNodeKey key = { {EntityKind::vertex, static_cast<EntityId>($*fileNumber(pos)[node]), { {0,0,0} } }, -1} ;
+        marking[key] = tag ;
+      }
     }
-  }
+
   for(int edge : edges) addNodeTags($*initialParametricNodeKeys[edge], $*nodeTag[edge], marking) ;
   $parametricRequests = $initialParametricCell.nodeTagRequests($parametricTopology, marking) ;
 }

@@ -38,8 +38,6 @@ $include "parametric_internal.lh"
 using namespace Loci::FVMAdapt ;
 
 namespace {
-  namespace P = Loci::FVMAdapt ;
-
   /// Number each distinct point once, then translate the indexed face loops.
   void numberIndexedFaces(const NodeRecords &points, const Loci::FineFaces &faces,
                           const ParametricNodeNumbers &numbers, int leftOffset, int rightOffset,

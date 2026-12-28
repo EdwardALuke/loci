@@ -8,7 +8,6 @@
 #include <FVMAdapt/parametric/hex_plan.h>
 
 #include <algorithm>
-#include <functional>
 #include <map>
 #include <set>
 
@@ -21,14 +20,6 @@ namespace {
 
   /// A failed cell stops the round even when another cell needs more refinement.
   enum BalanceStatus { converged, needsRefinement, balanceFailed } ;
-
-  /// Select trace rows belonging to the requested original edge.
-  Loci::FineFaces edgeRows(const Loci::FineFaces &rows, int edge) {
-    Loci::FineFaces result ;
-    for(const auto &row : rows)
-      if(P::EdgeTraceRow(row).edge() == edge) result.push_back(row) ;
-    return result ;
-  }
 }
 
 //-----------------------------------------------------------------------------
@@ -106,14 +97,8 @@ namespace {
   /// Keep the accepted history when a requested split or geometric selection fails.
   std::string applyRequests(const P::ParametricCellData &cell, const P::ParametricRecord &requests,
       const P::CellRefinementOptions &options, const P::IncomingFacePlans &incoming,
-      const P::XMLRegionP &region, const std::vector<P::SpacingSource> &sources, P::ParametricCellData &candidate) {
+      const P::GeometricRefinement &selection, P::ParametricCellData &candidate) {
     try {
-      P::GeometricRefinement selection ;
-      if(region)
-        selection = P::GeometricRefinement::region(
-          std::bind(&P::XMLRegion::contains, region.get(), std::placeholders::_1), options.minEdgeLength) ;
-      else if(!sources.empty())
-        selection = P::GeometricRefinement::sources(sources, options.minEdgeLength) ;
       candidate = cell.applyRequests(requests, options, incoming, selection) ;
       return {} ;
     } catch(const std::exception &error) {
@@ -127,7 +112,7 @@ $rule pointwise(tmpParametricCell{parametricBalance=0}, tmpParametricError{param
     initialParametricCell, parametricInitialError,
     (lower, upper, boundary_map)->(sharedFacePlan(initialParametricCell,parametricInitialError), fileNumber(face2node)),
     (lower, upper, boundary_map)->face2edge->parametricSourceEdgeGeometry,
-    parametricRequests, parametricControls, parametricRegion, parametricSources, parametricInputError),
+    parametricRequests, parametricControls, parametricSelection, parametricInputError),
     constraint(geom_cells) {
   $tmpParametricCell{parametricBalance=0} = $initialParametricCell ;
   $tmpParametricError{parametricBalance=0} = $parametricInitialError ;
@@ -154,7 +139,7 @@ $rule pointwise(tmpParametricCell{parametricBalance=0}, tmpParametricError{param
     }
 
   error = applyRequests($initialParametricCell, $parametricRequests, $parametricControls.refinement,
-    incoming, $parametricRegion, $parametricSources, $tmpParametricCell{parametricBalance=0}) ;
+    incoming, $parametricSelection, $tmpParametricCell{parametricBalance=0}) ;
 }
 
 //-----------------------------------------------------------------------------

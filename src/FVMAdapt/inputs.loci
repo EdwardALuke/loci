@@ -3,6 +3,7 @@
 #include <Loci.h>
 #include <FVMAdapt/cell.h>
 #include <FVMAdapt/gridInterface.h>
+#include <FVMAdapt/xml_region.h>
 
 #include <map>
 #include <stdexcept>
@@ -86,59 +87,56 @@ $rule default(parametricRegionFile) { $parametricRegionFile = Loci::RefinementOp
 $rule default(parametricSourceFile) { $parametricSourceFile = Loci::RefinementOptions().sourceFile ; }
 
 namespace {
-  /// Convert the input choices once and return any failure to every cell.
-  std::string readControls(const Loci::RefinementOptions &options, P::AdaptationControls &controls,
-      P::XMLRegionP &region, std::vector<P::SpacingSource> &sources) {
-    controls = P::AdaptationControls() ;
-    region.reset() ;
-    sources.clear() ;
+  /// Resolve named options and check that the requested splits are compatible.
+  std::string validateControls(P::AdaptationControls &controls, const std::string &splitFamily,
+      const std::string &centerMethod, const std::string &grading, const std::string &faceBalance) {
     auto &refinement = controls.refinement ;
-
     try {
-      controls.quality = options.quality ;
       controls.quality.validate() ;
-      controls.grading = P::parametricGrading(options.grading) ;
-      controls.faceBalance = P::parametricFaceBalance(options.faceBalance) ;
-      refinement.center = P::parametricCenterMethod(options.centerMethod) ;
+      controls.grading = P::parametricGrading(grading) ;
+      controls.faceBalance = P::parametricFaceBalance(faceBalance) ;
+      refinement.center = P::parametricCenterMethod(centerMethod) ;
     } catch(const std::exception &error) {
       return error.what() ;
     }
 
-    const bool mixed = options.splitFamily == "mixed" ;
-    const bool native = options.splitFamily == "native" || mixed ;
-    if(options.refinementLevels < 1 || options.refinementLevels > 30)
+    const bool mixed = splitFamily == "mixed" ;
+    const bool native = splitFamily == "native" || mixed ;
+    if(refinement.levels < 1 || refinement.levels > 30)
       return "parametricRefinementLevels must be in [1,30]" ;
-    if(options.levelDifference < 0 || options.levelDifference > 30)
+    if(controls.levelDifference < 0 || controls.levelDifference > 30)
       return "parametricLevelDifference must be in [0,30]" ;
-    if(options.maxRounds < 0)
+    if(controls.maxRounds < 0)
       return "parametricMaxRounds must be nonnegative" ;
-    if(mixed && (refinement.center != P::CenterMethod::reference || options.extrusionAxis != -1))
+    if(mixed && (refinement.center != P::CenterMethod::reference || refinement.extrusionAxis != -1))
       return "mixed splitting requires reference centers and full 3D refinement" ;
-    if(options.directionalBalance && !native)
+    if(controls.directionalBalance && !native)
       return "directional balancing requires native cells" ;
-    if(!std::isfinite(options.minEdgeLength) || options.minEdgeLength < 0)
+    if(!std::isfinite(refinement.minEdgeLength) || refinement.minEdgeLength < 0)
       return "parametricMinEdgeLength must be finite and nonnegative" ;
-    if(options.automaticSplit) {
+    if(refinement.automatic) {
       if(!native) return "automatic splitting requires native cells" ;
-      if(!std::isfinite(options.splitAspectRatio) || options.splitAspectRatio <= 1)
+      if(!std::isfinite(refinement.aspectRatio) || refinement.aspectRatio <= 1)
         return "automatic splitting requires a finite aspect ratio greater than one" ;
       if(mixed) refinement.prismBase = P::PrismBase::quads ;
     }
+    return {} ;
+  }
 
-    refinement.levels = options.refinementLevels ;
-    refinement.extrusionAxis = options.extrusionAxis ;
-    refinement.automatic = options.automaticSplit ;
-    refinement.aspectRatio = options.splitAspectRatio ;
-    refinement.minEdgeLength = options.minEdgeLength ;
-    controls.levelDifference = options.levelDifference ;
-    controls.maxRounds = options.maxRounds ;
-    controls.directionalBalance = options.directionalBalance ;
-
-    if(!options.regionFile.empty() && !options.sourceFile.empty())
+  /// Build the physical-point test once, with its region or source data.
+  std::string readSelection(P::GeometricRefinement &selection, const std::string &regionFile,
+      const std::string &sourceFile, double minEdgeLength) {
+    if(!regionFile.empty() && !sourceFile.empty())
       return "choose either an XML region or spacing source file" ;
+
     try {
-      if(!options.regionFile.empty()) region = std::make_shared<P::XMLRegion>(options.regionFile) ;
-      if(!options.sourceFile.empty()) sources = P::readSpacingSources(options.sourceFile) ;
+      if(!regionFile.empty()) {
+        auto region = std::make_shared<P::XMLRegion>(regionFile) ;
+        selection = P::GeometricRefinement::region(
+          [region](const P::Point &point) { return region->contains(point) ; }, minEdgeLength) ;
+      } else if(!sourceFile.empty()) {
+        selection = P::GeometricRefinement::sources(P::readSpacingSources(sourceFile), minEdgeLength) ;
+      }
     } catch(const std::exception &error) {
       return error.what() ;
     }
@@ -146,33 +144,48 @@ namespace {
   }
 }
 
+/// Control or file error on this rank, including ranks without cells.
+$type localParametricInputError blackbox<std::string> ;
+
 /// Validate the controls and read the region or spacing file once per process.
-$rule blackbox(parametricControls, parametricRegion, parametricSources, parametricInputError <-
+$rule blackbox(parametricControls, parametricSelection, localParametricInputError <-
     parametricCenterMethod, parametricRefinementLevels, parametricExtrusionAxis, parametricAutomaticSplit,
     parametricSplitAspectRatio, parametricMinEdgeLength, parametricSplitFamily,
     parametricLevelDifference, parametricGrading, parametricFaceBalance, parametricDirectionalBalance,
     parametricMaxRounds, parametricRegionFile, parametricSourceFile,
     parametricQualityMode, parametricQualityCentroid,
     parametricMaxNonOrthogonality, parametricMaxFaceWarpage, parametricMaxChildVolumeRatio), prelude {
-  Loci::RefinementOptions options ;
-  options.quality = { (*$parametricQualityMode), (*$parametricQualityCentroid), (*$parametricMaxNonOrthogonality),
+  auto &controls = *$parametricControls ;
+  controls = P::AdaptationControls() ;
+  controls.quality = { (*$parametricQualityMode), (*$parametricQualityCentroid), (*$parametricMaxNonOrthogonality),
     (*$parametricMaxFaceWarpage), (*$parametricMaxChildVolumeRatio) } ;
-  options.centerMethod = *$parametricCenterMethod ;
-  options.refinementLevels = *$parametricRefinementLevels ;
-  options.extrusionAxis = *$parametricExtrusionAxis ;
-  options.automaticSplit = *$parametricAutomaticSplit ;
-  options.splitAspectRatio = *$parametricSplitAspectRatio ;
-  options.minEdgeLength = *$parametricMinEdgeLength ;
-  options.splitFamily = *$parametricSplitFamily ;
-  options.levelDifference = *$parametricLevelDifference ;
-  options.maxRounds = *$parametricMaxRounds ;
-  options.grading = *$parametricGrading ;
-  options.faceBalance = *$parametricFaceBalance ;
-  options.directionalBalance = *$parametricDirectionalBalance ;
-  options.regionFile = *$parametricRegionFile ;
-  options.sourceFile = *$parametricSourceFile ;
+  controls.levelDifference = *$parametricLevelDifference ;
+  controls.maxRounds = *$parametricMaxRounds ;
+  controls.directionalBalance = *$parametricDirectionalBalance ;
 
-  *$parametricInputError = readControls(options, *$parametricControls, *$parametricRegion, *$parametricSources) ;
+  auto &refinement = controls.refinement ;
+  refinement.levels = *$parametricRefinementLevels ;
+  refinement.extrusionAxis = *$parametricExtrusionAxis ;
+  refinement.automatic = *$parametricAutomaticSplit ;
+  refinement.aspectRatio = *$parametricSplitAspectRatio ;
+  refinement.minEdgeLength = *$parametricMinEdgeLength ;
+
+  *$parametricSelection = P::GeometricRefinement() ;
+  auto &error = *$localParametricInputError ;
+  error = validateControls(controls, *$parametricSplitFamily, *$parametricCenterMethod,
+                           *$parametricGrading, *$parametricFaceBalance) ;
+  if(error.empty())
+    error = readSelection(*$parametricSelection, *$parametricRegionFile, *$parametricSourceFile,
+                          refinement.minEdgeLength) ;
+} ;
+
+$rule unit(parametricInputError), constraint(UNIVERSE) {
+  $parametricInputError.clear() ;
+}
+
+/// Each rank contributes once. Any diagnostic sorts after the empty string.
+$rule apply(parametricInputError <- localParametricInputError)[Loci::Maximum], prelude {
+  join(*$parametricInputError, *$localParametricInputError) ;
 } ;
 
 // Original-node file rows keep geometry input independent of generated edge numbering.
@@ -492,9 +505,9 @@ $rule pointwise(parametricTopology, initialParametricCell, parametricInitialErro
 
   SourceCell source ;
   // Lower faces point into the cell. Store every loop in outward order.
-  bool reverse = true ;
-  for(auto group : {$lower, $upper, $boundary_map}) {
-    for(int face : group) {
+  for(auto side : {std::make_pair($lower, -1), std::make_pair($upper, 1), std::make_pair($boundary_map, 1)}) {
+    const bool inward = side.second < 0 ;
+    for(int face : side.first) {
       source.faceIds.push_back($*fileNumber(face2node)[face]) ;
       std::vector<P::EntityId> loop ;
       for(int node : $*face2node[face]) {
@@ -511,7 +524,7 @@ $rule pointwise(parametricTopology, initialParametricCell, parametricInitialErro
         loop.push_back(id) ;
         source.positions[id] = {p.x, p.y, p.z} ;
       }
-      if(reverse) std::reverse(loop.begin(), loop.end()) ;
+      if(inward) std::reverse(loop.begin(), loop.end()) ;
       source.loops.push_back(std::move(loop)) ;
 
       for(int edge : $*face2edge[face]) {
@@ -531,7 +544,6 @@ $rule pointwise(parametricTopology, initialParametricCell, parametricInitialErro
         }
       }
     }
-    reverse = false ;
   }
 
   $parametricInitialError = source.initialize($fileNumber(geom_cells), $parametricCellHistory,
