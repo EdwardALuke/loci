@@ -284,16 +284,25 @@ static void communicateFileData(const vector<char> &filedata, vector<pair<int, i
     returndata[i] = {datamap[i].second, recvinfo[i]} ;
 }
 
-$rule singleton(inputTagsData <- tagfile_par), option(disable_threading) {
-  string filename = $tagfile_par ;
+/// Read this rank's share of the tags in file order.
+static vector<char> readTagFile(const string &name) {
   MPI_Comm comm = MPI_COMM_WORLD ;
+  if(name.find("ref_sca") != string::npos) return read_tags_hdf5(name, "ref", comm) ;
+  return read_tags_txt(name, comm) ;
+}
 
-  size_t p = filename.find("ref_sca") ;
-  if(p != string::npos) { //read hdf5 file
-    $inputTagsData = read_tags_hdf5(filename,string("ref"),comm) ;
-  }else {
-    $inputTagsData = read_tags_txt(filename,comm) ;
-  }
+/// Tag file supplied to the refinement driver.
+$type parametricTagFile param<std::string> ;
+
+/// Each rank returns one buffer in the original cell numbering space.
+$type parametricFileTags blackbox<std::vector<char> > ;
+
+$rule singleton(parametricFileTags <- parametricTagFile), constraint(geom_cells), option(disable_threading) {
+  $parametricFileTags = readTagFile($parametricTagFile) ;
+}
+
+$rule singleton(inputTagsData <- tagfile_par), option(disable_threading) {
+  $inputTagsData = readTagFile($tagfile_par) ;
 }
 
 $rule pointwise(posTag <- inputTagsData), constraint(pos),
@@ -377,15 +386,7 @@ option(disable_threading), prelude {
 } ;
 
 $rule singleton(inputCellTagsData <- cell_tagfile_par), option(disable_threading) {
-  string filename = $cell_tagfile_par ;
-  MPI_Comm comm = MPI_COMM_WORLD ;
-
-  size_t p = filename.find("ref_sca") ;
-  if(p != string::npos) { //read hdf5 file
-    $inputCellTagsData = read_tags_hdf5(filename,string("ref"),comm) ;
-  }else {
-    $inputCellTagsData = read_tags_txt(filename,comm) ;
-  }
+  $inputCellTagsData = readTagFile($cell_tagfile_par) ;
 }
 
 $rule pointwise(cellTag <- inputCellTagsData), constraint(geom_cells),

@@ -263,6 +263,9 @@ $rule blackbox(cell2parentData <- cell2parent), conditional(parametricAccepted),
   int row = 0 ;
   for(int cell : cells)
     for(const auto &pair : $cell2parent[cell]) pairs[row++] = pair ;
+
+  // Return the blackbox on owned cells only, including an empty set on idle ranks.
+  $cell2parentData.set_entitySet(cells) ;
   *$cell2parentData = pairs.Rep() ;
 } ;
 

@@ -229,8 +229,8 @@ namespace FVMAdapt {
       std::string initialQuery = "initialParametricCell,parametricTopology,parametricInitialError,parametricGeometryPos" ;
       const std::string inputName = options.tagLocation == "nodes" ? "inputTagsData" : "inputCellTagsData" ;
       if(!output.tagFile.empty()) {
-        setInputParameter(facts, options.tagLocation == "nodes" ? "tagfile_par" : "cell_tagfile_par", output.tagFile) ;
-        initialQuery += ","+inputName ;
+        setInputParameter(facts, "parametricTagFile", output.tagFile) ;
+        initialQuery += ",parametricFileTags" ;
       }
       if(!makeQuery(rules, facts, initialQuery)) {
         error = "parametric initialization query failed" ;
@@ -273,8 +273,8 @@ namespace FVMAdapt {
         blackbox<std::vector<char>> input ;
         input.set_entitySet(~EMPTY) ;
         if(!output.tagFile.empty()) {
-          // Give the file reader's singleton values to every entity in the next query.
-          blackbox<std::vector<char>> fileTags = facts.get_variable(inputName) ;
+          // Node tags also cover points created on edges, faces and cells.
+          blackbox<std::vector<char>> fileTags = facts.get_variable("parametricFileTags") ;
           input->swap(*fileTags) ;
         } else {
           const_store<char> marking = tags ;

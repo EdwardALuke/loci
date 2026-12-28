@@ -329,6 +329,9 @@ $rule blackbox(parametricOutputState <- balancedParametricHistory, balanced_num_
   history->shift(offset) ;
   auto weights = Loci::Local2FileOrder($balanced_num_fine_cells.Rep(), cells, offset, dist, MPI_COMM_WORLD) ;
   weights->shift(offset) ;
+
+  // Return the blackbox on owned cells only, including an empty set on idle ranks.
+  $parametricOutputState.set_entitySet(cells) ;
   $parametricOutputState->histories = history ;
   $parametricOutputState->weights = weights ;
 } ;

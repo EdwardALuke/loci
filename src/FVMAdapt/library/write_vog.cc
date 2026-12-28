@@ -1482,8 +1482,8 @@ namespace Loci{
     for(int i=0;i<p;++i)
       send_sizes[i] = sp->pack_size(send_sets[i]) ;
 
-    MPI_Alltoall(&send_sizes[0],1,MPI_INT,
-                 &recv_sizes[0],1,MPI_INT,
+    MPI_Alltoall(send_sizes.data(),1,MPI_INT,
+                 recv_sizes.data(),1,MPI_INT,
                  comm) ;
 
     vector<int> send_dspl(p),recv_dspl(p) ;
@@ -1499,7 +1499,6 @@ namespace Loci{
     vector<unsigned char> send_store(send_sz) ;
     vector<unsigned char> recv_store(recv_sz) ;
 
-
     for(int i=0;i<p;++i) {
       int loc_pack = 0 ;
       if(send_sizes[i] > 0)
@@ -1507,8 +1506,8 @@ namespace Loci{
                  send_sets[i]) ;
     }
 
-    MPI_Alltoallv(&send_store[0], &send_sizes[0], &send_dspl[0], MPI_PACKED,
-		  &recv_store[0], &recv_sizes[0], &recv_dspl[0], MPI_PACKED,
+    MPI_Alltoallv(send_store.data(), send_sizes.data(), send_dspl.data(), MPI_PACKED,
+		  recv_store.data(), recv_sizes.data(), recv_dspl.data(), MPI_PACKED,
 		  comm) ;
 
     for(int i=0;i<p;++i) {
@@ -2285,8 +2284,8 @@ namespace Loci {
     for(int i=0;i<p;++i)
       send_sizes[i] = sp->pack_size(send_sets[i]) ;
     
-    MPI_Alltoall(&send_sizes[0],1,MPI_INT,
-                 &recv_sizes[0],1,MPI_INT,
+    MPI_Alltoall(send_sizes.data(),1,MPI_INT,
+                 recv_sizes.data(),1,MPI_INT,
                  MPI_COMM_WORLD ) ;
     
     vector<int> send_dspl(p),recv_dspl(p) ;
@@ -2302,7 +2301,6 @@ namespace Loci {
     vector<unsigned char> send_store(send_sz) ;
     vector<unsigned char> recv_store(recv_sz) ;
 
-
     for(int i=0;i<p;++i) {
       int loc_pack = 0 ;
       if(send_sizes[i] > 0)
@@ -2310,8 +2308,8 @@ namespace Loci {
                  send_sets[i]) ;
     }
 
-    MPI_Alltoallv(&send_store[0], &send_sizes[0], &send_dspl[0], MPI_PACKED,
-		  &recv_store[0], &recv_sizes[0], &recv_dspl[0], MPI_PACKED,
+    MPI_Alltoallv(send_store.data(), send_sizes.data(), send_dspl.data(), MPI_PACKED,
+		  recv_store.data(), recv_sizes.data(), recv_dspl.data(), MPI_PACKED,
                   MPI_COMM_WORLD ) ;
 
     for(int i=0;i<p;++i) {
