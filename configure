@@ -165,6 +165,11 @@ while [ $# -ne 0 ]; do
 	    ;;
 	#######################################################################
 	#######################################################################
+        --cuda-arch)
+            shift
+            CUDA_ARCH=$1
+            USE_CUDA=1
+            ;;
 	--cuda-dir)
 	    shift
 	    CUDA_BASE=$1
@@ -947,9 +952,9 @@ if [ $USE_CUDA == 1 ]; then
     echo \# CUDA setup >> sys.conf
     echo CUDA_BASE = $CUDA_BASE >> sys.conf
     echo CUDA_LIBS = -L\$\(CUDA_BASE\)/lib64 -lcudart \$\(RPATH\)\$\(CUDA_BASE\)/lib64 >> sys.conf
-    echo CUDA_INCLUDE = -I\$\(CUDA_BASE\)/include -I\$\(MPI_BASE\)/include -DUSE_CUDA_RT >> sys.conf
-    echo NVCC = nvcc -O3 -lineinfo -g -arch native -Xcompiler \"-march=native\" --expt-relaxed-constexpr >> sys.conf
-
+    echo CUDA_DEFINE = -DUSE_CUDA_RT >> sys.conf
+    echo CUDA_INCLUDE = -I$CUDA_BASE/include >> sys.conf
+    echo CUDA_ARCH = $CUDA_ARCH >> sys.conf
 fi
 echo >> sys.conf
 echo \# POSIX threads setup >> sys.conf
@@ -1041,7 +1046,7 @@ echo >> sys.conf
 echo "MACHINE_SPECIFIC = \$(PETSC_DEFINE) \$(PETSC_INCLUDE) \$(HDF5_INCLUDE)\\">> sys.conf
 echo "                   \$(MPI_INCLUDE) \$(METIS_INCLUDE) \$(CGNS_INCLUDE) \$(MISC)\\" >> sys.conf
 if [ $USE_CUDA == 1 ]; then
-    echo "                   \$(CUDA_INCLUDE) \\" >> sys.conf
+    echo "                   \$(CUDA_DEFINE) \$(CUDA_INCLUDE) \\" >> sys.conf
 fi
 echo "                   \$(DYNAMIC_LOADING_DEFINES) \$(PTHREADS_DEFINE)" >> sys.conf
 echo >> sys.conf
@@ -1056,7 +1061,7 @@ echo "            \$(MPI_LIBS) \$(PTHREADS_LIB)" >> sys.conf
 
 echo Making compile subdirectory ${OBJDIR}...
 
-INSTALL_METIS=$INSTALL_METIS ./tmpcopy --target $OBJDIR --compiler $COMPILER > copy.out
+INSTALL_METIS=$INSTALL_METIS ./tmpcopy --target $OBJDIR --compiler $COMPILER --use-cuda $USE_CUDA > copy.out
 mv sys.conf ${OBJDIR}/sys.conf
 
 ################################################################################
