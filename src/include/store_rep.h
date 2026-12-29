@@ -258,7 +258,7 @@ namespace Loci {
   
   
   enum store_type { STORE, PARAMETER, MAP, CONSTRAINT, BLACKBOX,
-                    GPUSTORE, GPUPARAMETER, GPUMAP, ABSTRACTSTORE } ;
+                    GPUSTORE, GPUPARAMETER, GPUMAP, GPUBLACKBOX, ABSTRACTSTORE } ;
 
   class Map ;
   class dMap ;
@@ -511,13 +511,15 @@ namespace Loci {
     return (rep != 0 && ((rep->RepType() == Loci::CONSTRAINT))) ;
   }
   inline bool isBLACKBOX(const storeRepP &rep) {
-    return (rep != 0 && ((rep->RepType() == Loci::BLACKBOX))) ;
+    return (rep != 0 && ((rep->RepType() == Loci::BLACKBOX) ||
+                         (rep->RepType() == Loci::GPUBLACKBOX))) ;
   }
 
   inline bool isGPU(const storeRepP &rep) {
     return (rep != 0 && ((rep->RepType() == Loci::GPUSTORE) ||
 			 (rep->RepType() == Loci::GPUMAP) ||
-			 (rep->RepType() == Loci::GPUPARAMETER) )) ;
+			 (rep->RepType() == Loci::GPUPARAMETER) ||
+                         (rep->RepType() == Loci::GPUBLACKBOX))) ;
   }
 
 

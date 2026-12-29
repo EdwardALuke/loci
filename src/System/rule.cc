@@ -524,7 +524,7 @@ namespace Loci {
           }
           break ;
         case BLACKBOX_RULE:
-          if(mi->second->Rep()->RepType() != BLACKBOX) {
+          if(!isBLACKBOX(mi->second->Rep())) {
             cerr << "-------------------------------------------------"<<endl;
             cerr << "Blackbox rule should have targets" << endl;
             cerr << " of blackbox. Perhaps this rule should be a" << endl;
