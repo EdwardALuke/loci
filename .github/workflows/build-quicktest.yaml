@@ -33,7 +33,7 @@ jobs:
         fetch-depth: 0
 
     - name: Setup Spack
-      uses: spack/setup-spack@v3
+      uses: spack/setup-spack@v4
       with:
         spack_ref: develop  # Spack version (examples: develop, releases/v0.23)
         color: true         # Force color output (SPACK_COLOR=always)
