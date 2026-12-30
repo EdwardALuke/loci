@@ -134,7 +134,7 @@ namespace Loci {
   } ;
 
   enum allocEventType { ALLOC_CREATE, ALLOC_DELETE } ;
-  enum executeEventType { EXEC_COMMUNICATION, EXEC_COMPUTATION, EXEC_CONTROL } ;
+  enum executeEventType { EXEC_COMMUNICATION, EXEC_COMPUTATION, EXEC_CONTROL, EXEC_H2D, EXEC_D2H } ;
 
   // This object is the abstract base class for a data collator.  Currently
   // we are only collecting timing information via the accumulateTime method.

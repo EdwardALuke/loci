@@ -447,6 +447,7 @@ namespace Loci {
     gpuRepP gpuvar ;
     storeRepP cpuvar ;
     entitySet copyset ;
+    timeAccumulator timer ;
   public:
     execute_gpu2cpu_copy(rule rin, gpuRepP vgpu, storeRepP vcpu,entitySet s) :
       r(rin),gpuvar(vgpu),cpuvar(vcpu),copyset(s) {}
@@ -461,6 +462,7 @@ namespace Loci {
     gpuRepP gpuvar ;
     storeRepP cpuvar ;
     entitySet copyset ;
+    timeAccumulator timer ;
   public:
     execute_cpu2gpu_copy(rule rin, gpuRepP vgpu, storeRepP vcpu, entitySet s) :
       r(rin),gpuvar(vgpu),cpuvar(vcpu),copyset(s) {}
@@ -475,6 +477,7 @@ namespace Loci {
     gpuMapRepP gpuvar ;
     storeRepP cpuvar ;
     entitySet copyset ;
+    timeAccumulator timer ;
   public:
     execute_map2gpu_copy(rule rin, gpuMapRepP vgpu, storeRepP vcpu, entitySet s) :
       r(rin),gpuvar(vgpu),cpuvar(vcpu),copyset(s) {}

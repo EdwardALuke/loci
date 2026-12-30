@@ -1421,7 +1421,10 @@ namespace Loci {
     s << "GPU Sync: " << vars << endl ;
   }
   void execute_gpu2cpu_copy::execute(fact_db &facts, sched_db &scheds) {
+    stopWatch s ;
+    s.start() ;
     gpuvar->copyTo(cpuvar,copyset) ;
+    timer.addTime(s.stop(),1) ;
   }
 
   void execute_gpu2cpu_copy::Print(ostream &s) const {
@@ -1435,14 +1438,16 @@ namespace Loci {
   }
 
   void execute_gpu2cpu_copy::dataCollate(collectData &data_collector) const {
-    //    ostringstream oss ;
-    //    oss << "rule: "<<rule_tag ;
-    //
-    //    data_collector.accumulateTime(timer,EXEC_COMPUTATION,osstr()) ;
+    ostringstream oss ;
+    oss << "rule: " << r ;
+    data_collector.accumulateTime(timer,EXEC_D2H,oss.str()) ;
   }
 
   void execute_cpu2gpu_copy::execute(fact_db &facts, sched_db &scheds) {
+    stopWatch s ;
+    s.start() ;
     gpuvar->copyFrom(cpuvar,copyset) ;
+    timer.addTime(s.stop(),1) ;
   }
 
   void execute_cpu2gpu_copy::Print(ostream &s) const {
@@ -1456,16 +1461,17 @@ namespace Loci {
   }
 
   void execute_cpu2gpu_copy::dataCollate(collectData &data_collector) const {
-    //    ostringstream oss ;
-    //    oss << "rule: "<<rule_tag ;
-    //
-    //    data_collector.accumulateTime(timer,EXEC_COMPUTATION,oss.str()) ;
+    ostringstream oss ;
+    oss << "rule: " << r ;
+    data_collector.accumulateTime(timer,EXEC_H2D,oss.str()) ;
   }
 
   void execute_map2gpu_copy::execute(fact_db &facts, sched_db &scheds) {
-    //    cerr << "copy map r=" << r << " set=" << copyset << endl ;
+    stopWatch s ;
+    s.start() ;
     gpuvar->allocate(copyset) ;
     gpuvar->copyFrom(cpuvar,copyset) ;
+    timer.addTime(s.stop(),1) ;
   }
 
   void execute_map2gpu_copy::Print(ostream &s) const {
@@ -1479,9 +1485,8 @@ namespace Loci {
   }
 
   void execute_map2gpu_copy::dataCollate(collectData &data_collector) const {
-    //    ostringstream oss ;
-    //    oss << "rule: "<<rule_tag ;
-    //
-    //    data_collector.accumulateTime(timer,EXEC_COMPUTATION,oss.str()) ;
+    ostringstream oss ;
+    oss << "rule: " << r ;
+    data_collector.accumulateTime(timer,EXEC_H2D,oss.str()) ;
   }
 }
