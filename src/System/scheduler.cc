@@ -1168,6 +1168,8 @@ bool operator <(const timingData &d) const {
     double totComp = 0 ;
     double totComm = 0 ;
     double totCtrl = 0 ;
+    double totH2D = 0 ;
+    double totD2H = 0 ;
     std::list<timingData>::const_iterator  ti = timing_data.begin() ;
     for(ti=timing_data.begin();ti!=timing_data.end();++ti)
       switch(ti->eventType) {
@@ -1180,6 +1182,12 @@ bool operator <(const timingData &d) const {
       case EXEC_CONTROL:
         totCtrl += ti->accumTime.getTime() ;
         break ;
+      case EXEC_H2D:
+        totH2D += ti->accumTime.getTime() ;
+        break ;
+      case EXEC_D2H:
+        totD2H += ti->accumTime.getTime() ;
+        break ;
       }
 
     s << "------------------------------------------------------------------------------" << endl ;
@@ -1187,7 +1195,9 @@ bool operator <(const timingData &d) const {
     s << " -- Computation:   " << totComp << endl ;
     s << " -- Communication: " << totComm << endl ;
     s << " -- Control:       " << totCtrl << endl ;
-    double totTime = totComp+totComm+totCtrl+1e-30 ;
+    s << " -- H2D Copy:      " << totH2D << endl ;
+    s << " -- D2H Copy:      " << totD2H << endl ;
+    double totTime = totComp+totComm+totCtrl+totH2D+totD2H+1e-30 ;
     s << " -- totalTime:     " << totTime << endl ;
     s << endl ;
     s << "------------------------------------------------------------------------------" << endl ;
@@ -1227,6 +1237,12 @@ bool operator <(const timingData &d) const {
         break ;
       case EXEC_CONTROL:
         s << "Control" ;
+        break ;
+      case EXEC_H2D:
+        s << "H2D" ;
+        break ;
+      case EXEC_D2H:
+        s << "D2H" ;
         break ;
       }
       s << endl ;
