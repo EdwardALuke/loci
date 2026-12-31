@@ -6139,7 +6139,7 @@ ${endeach}$
   
   for(size_t i = 0; i < ni; ++i) {
     Entity start = seq[i].first, stop = seq[i].second+1 ;
-    int minGridSize, blockSize ;
+    int minGridSize = 0, blockSize = 0 ;
     if(cudaOccupancyMaxPotentialBlockSize(&minGridSize, &blockSize, $[rule.class]$_kernel) != cudaSuccess) {
       std::cerr << "could not determine CUDA block size" << std::endl ;
       Loci::Abort() ;
@@ -6148,7 +6148,7 @@ ${endeach}$
 ${if debug_info}$
     nvtxRangePush("$[rule.debug_name]$") ;
 ${endif}$
-    $[rule.class]$_kernel<<<gridSize, blockSize>>>(start, stop, cop) ;
+    $[rule.class]$_kernel<<<gridSize, blockSize, 0, Loci::getGPUStream()>>>(start, stop, cop) ;
 ${if debug_info}$
     nvtxRangePop() ;
 ${endif}$
@@ -6245,9 +6245,6 @@ public:
 
   typedef struct {
 ${each rule.input_stores}$
-    $[vtype]$ $[vname]$ ;
-${endeach}$
-${each rule.output_stores}$
     $[vtype]$ $[vname]$ ;
 ${endeach}$
 
@@ -6367,9 +6364,6 @@ public:
 ${each rule.input_stores}$
     $[vtype]$ $[vname]$ ;
 ${endeach}$
-${each rule.output_stores}$
-    $[vtype]$ $[vname]$ ;
-${endeach}$
 
     GPU_DECL
     value_t operator()() {
@@ -6453,7 +6447,7 @@ ${endeach}$
   
   for(size_t i = 0; i < ni; ++i) {
     Entity start = seq[i].first, stop = seq[i].second+1 ;
-    int minGridSize, blockSize ;
+    int minGridSize = 0, blockSize = 0 ;
     if(cudaOccupancyMaxPotentialBlockSize(&minGridSize, &blockSize, $[rule.class]$_kernel) != cudaSuccess) {
       std::cerr << "could not determine CUDA block size" << std::endl ;
       Loci::Abort() ;
@@ -6462,7 +6456,7 @@ ${endeach}$
 ${if debug_info}$
     nvtxRangePush("$[rule.debug_name]$") ;
 ${endif}$
-    $[rule.class]$_kernel<<<gridSize, blockSize>>>(start, stop, cop) ;
+    $[rule.class]$_kernel<<<gridSize, blockSize, 0, Loci::getGPUStream()>>>(start, stop, cop) ;
 ${if debug_info}$
     nvtxRangePop() ;
 ${endif}$
