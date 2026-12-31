@@ -41,13 +41,17 @@ $type maxEdgeLength store<double> ;
 /// Maximum length among the cell's own edges projected onto the XY plane.
 $type maxEdgeLengthXY store<double> ;
 
-/// Old-face contributors on installed faces; fractions use refinement coordinates.
+/// Old-face contributors on installed faces; FaceSource defines referenceFraction and areaFraction.
 $type faceSources multiStore<Loci::FaceSource> ;
+
 /// Change from the preceding mesh, as a FaceChange value.
 $type faceChange store<int> ;
+
 /// Previous cell file number for FACE_CREATED; -1 otherwise. IDs may be negative.
 $type faceOriginCell store<Loci::CellId> ;
+
 /// Retained topology for the next adaptation; no solver fields are stored.
 $type faceState blackbox<Loci::FaceStateP> ;
+
 /// Correspondence and reusable old-field retrieval for this mesh transition.
 $type faceHistory blackbox<Loci::FaceHistoryP> ;

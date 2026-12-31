@@ -1,0 +1,131 @@
+// Copyright 2026, Mississippi State University. LGPL-3.0-or-later.
+
+#include <FVMAdapt/defines.h>
+#include <FVMAdapt/quality.h>
+#include <FVMAdapt/gridInterface.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+  /// Serialized cell histories and change requests.
+  typedef std::vector<unsigned char> RefinementBytes ;
+}
+
+// Original geometry
+
+/// Optional offsets from original node positions, in file order and grid units.
+$type parametricNodeDisplacementsInput blackbox<Loci::storeRepP> ;
+
+/// Optional offsets of the two cubic controls per edge, grouped by original node.
+$type parametricEdgeDisplacementsInput blackbox<Loci::storeRepP> ;
+
+/// Original node positions with the accepted offsets applied.
+$type parametricGeometryPos store<vect3d> ;
+
+// Cell history and requests
+
+/// Accepted history of each original cell. An empty history starts from the original geometry.
+/// Keep the original geometry and file numbering across adaptations.
+$type parametricCellHistory store<RefinementBytes> ;
+
+/// Requested splits or merges of complete sibling groups. An empty list means no request.
+$type parametricRequests store<RefinementBytes> ;
+
+// Refinement limits and balancing
+
+/// Maximum refinement depth. Defaults to 10 and cannot exceed 30.
+$type parametricMaxDepth param<int> ;
+
+/// Maximum retained tree nodes per original cell. Defaults to 1,000,000.
+$type parametricMaxNodes param<int> ;
+
+/// Maximum depth difference between neighboring leaves. Defaults to 1.
+$type parametricLevelDifference param<int> ;
+
+/// Check neighbors sharing "faces", "edges" or "vertices" (default).
+$type parametricGrading param<std::string> ;
+
+/// Also refine cells with a "majority" of divided faces or "opposite" divided faces.
+/// "opposite" includes "majority". Opposite faces share no vertices. Extruded cells use planar edges.
+/// Defaults to "none".
+$type parametricFaceBalance param<std::string> ;
+
+/// Limit balancing splits of hexes and prisms to directions required by divided faces.
+/// Without directional information the full split applies. Defaults to false.
+$type parametricDirectionalBalance param<bool> ;
+
+/// Maximum number of balancing rounds. Defaults to 32.
+$type parametricMaxRounds param<int> ;
+
+// Split controls
+
+/// Choose "reference", "weighted" or "integrated" split points.
+/// The "native" and "mixed" families require "reference".
+$type parametricCenterMethod param<std::string> ;
+
+/// Select "native" (default), "corner", "extruded" or "mixed" splits.
+/// In 3D, "mixed" uses "native" for hexes and prisms and "corner" for other cells.
+$type parametricSplitFamily param<std::string> ;
+
+/// Choose split directions for fully marked hexes and prisms from their edge lengths. Defaults to false.
+$type parametricAutomaticSplit param<bool> ;
+
+/// Levels per refinement request. Defaults to 1. Coarsening merges one complete family.
+$type parametricRefinementLevels param<int> ;
+
+/// Ratio of mean edge lengths above which only long directions split. Defaults to 2 and must exceed 1.
+$type parametricSplitAspectRatio param<double> ;
+
+// Geometric inputs and size limits
+
+/// Optional XML file defining refinement regions.
+$type parametricRegionFile param<std::string> ;
+
+/// Optional spacing source file. Use this or parametricRegionFile.
+$type parametricSourceFile param<std::string> ;
+
+/// Minimum half-edge length for tagged and geometric refinement, in grid units. Defaults to zero.
+/// Use endpoint distances and omit the extrusion axis. Explicit cuts and balancing can refine further.
+$type parametricMinEdgeLength param<double> ;
+
+/// Preserve a straight extrusion along X (0), Y (1) or Z (2). The default of -1 allows 3D refinement.
+$type parametricExtrusionAxis param<int> ;
+
+// Mesh acceptance and quality
+
+/// True when all ranks accept balancing, the output geometry and any enabled quality limits.
+$type parametricAccepted param<bool> ;
+
+/// Check mesh quality in "report" or "reject" mode. Defaults to "off".
+$type parametricQualityMode param<std::string> ;
+
+/// Use "wireframe" (default) or "exact" centroids to measure mesh quality.
+$type parametricQualityCentroid param<std::string> ;
+
+/// Maximum face non-orthogonality in degrees. A value of -1 disables the limit.
+$type parametricMaxNonOrthogonality param<double> ;
+
+/// Maximum deviation of face triangle normals in degrees. A value of -1 disables the limit.
+$type parametricMaxFaceWarpage param<double> ;
+
+/// Largest allowed volume ratio among siblings. A value of -1 disables the limit.
+$type parametricMaxChildVolumeRatio param<double> ;
+
+/// Global worst physical measurements and original file IDs. Empty when quality is off.
+$type parametricQualityReport param<Loci::FVMAdapt::MeshQualityReport> ;
+
+// Accepted history and cell correspondence
+
+/// Reason for rejecting this original cell. Empty on cells without a local error.
+$type parametricError store<std::string> ;
+
+/// Balanced history, or the previous history if any rank rejects the mesh.
+$type balancedParametricHistory store<RefinementBytes> ;
+
+/// Index of the single donor leaf, or -1 for a merge. Entries follow output leaf order.
+/// Indices refer to the selected donor history, which defaults to the input history.
+$type parametricParentLeaf store<std::vector<int> > ;
+
+/// Donor leaf indices for each output leaf. A merge includes all siblings.
+$type parametricDonorLeaves store<std::vector<std::vector<int>> > ;

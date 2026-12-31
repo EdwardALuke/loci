@@ -1,0 +1,318 @@
+//#############################################################################
+//#
+//# Copyright 2008-2025, Mississippi State University
+//#
+//# This file is part of the Loci Framework.
+//#
+//# The Loci Framework is free software: you can redistribute it and/or modify
+//# it under the terms of the Lesser GNU General Public License as published by
+//# the Free Software Foundation, either version 3 of the License, or
+//# (at your option) any later version.
+//#
+//# The Loci Framework is distributed in the hope that it will be useful,
+//# but WITHOUT ANY WARRANTY; without even the implied warranty of
+//# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//# Lesser GNU General Public License for more details.
+//#
+//# You should have received a copy of the Lesser GNU General Public License
+//# along with the Loci Framework.  If not, see <http://www.gnu.org/licenses>
+//#
+//#############################################################################
+
+#include <Loci.h>
+#include <FVMAdapt/defines.h>
+#include <FVMAdapt/gridInterface.h>
+#include <FVMAdapt/cell.h>
+#include <FVMAdapt/parametric/geometry_map.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+
+$include "FVM.lh"
+$include "fvmadapt_internal.lh"
+$include "parametric_internal.lh"
+
+using namespace Loci::FVMAdapt ;
+
+namespace {
+  /// Number each distinct point once, then translate the indexed face loops.
+  void numberIndexedFaces(const NodeRecords &points, const Loci::FineFaces &faces,
+                          const ParametricNodeNumbers &numbers, int leftOffset, int rightOffset,
+                          int boundary, Loci::FineFaces &output) {
+    const auto nodes = numbers.number(points) ;
+
+    output.clear() ;
+    output.reserve(faces.size()) ;
+    for(const auto &face : faces) {
+      FATAL(face.size() < 5) ;
+      std::vector<int> row ;
+      row.reserve(face.size()) ;
+      row.push_back(leftOffset+face[0]+1) ;
+      row.push_back(face[1] < 0 ? boundary : rightOffset+face[1]+1) ;
+      for(std::size_t i = 2; i < face.size(); ++i) row.push_back(nodes.at(face[i])) ;
+      output.push_back(std::move(row)) ;
+    }
+  }
+
+  /// A failed candidate rejects the adaptation on all ranks.
+  bool candidateError(int entity, const std::exception &error) {
+    std::cerr << "Cannot construct candidate geometry at entity " << entity << ": " << error.what() << std::endl ;
+    return false ;
+  }
+
+  /// Evaluate shared points in increasing endpoint file order.
+  bool edgePositions(int edge, const NodeRecords &keys, const EdgeGeometryData &geometry,
+      const vect3d &first, const vect3d &second, Loci::FineNodes &positions) {
+    try {
+      for(const auto &key : decodeParametricNodeKeys(keys)) {
+        const auto p = geometry.position({first.x, first.y, first.z}, {second.x, second.y, second.z},
+          key.reference.point[0].value()) ;
+        positions.emplace_back(p[0], p[1], p[2]) ;
+      }
+      return true ;
+    } catch(const std::exception &error) {
+      return candidateError(edge, error) ;
+    }
+  }
+
+  /// Append the point identities supplied by one original edge or face.
+  bool appendNodeKeys(int entity, const NodeRecords &record, std::vector<ParametricNodeKey> &points) {
+    try {
+      auto keys = decodeParametricNodeKeys(record) ;
+      points.insert(points.end(), std::make_move_iterator(keys.begin()), std::make_move_iterator(keys.end())) ;
+      return true ;
+    } catch(const std::exception &error) {
+      return candidateError(entity, error) ;
+    }
+  }
+
+  /// Cell and face rules publish the same fields from one indexed mesh.
+  struct OutputFields {
+    NodeRecords &owned ;
+    Loci::FineNodes &positions ;
+    NodeRecords &points ;
+    Loci::FineFaces &faces ;
+    Loci::FacePatches &patches ;
+    std::string &patchError ;
+
+    bool build(EntityKind kind, int file, const ParametricCellData &cell, const std::vector<int> &topology,
+        const std::vector<ParametricNodeKey> &boundary, bool recordHistory,
+        const ParametricCellData::FaceNeighbor *neighbor = nullptr) {
+      try {
+        auto output = kind == EntityKind::cell ? cell.cellOutput(file, topology, boundary, recordHistory) :
+          cell.faceOutput(file, topology, boundary, recordHistory, neighbor) ;
+        owned = std::move(output.ownedNodes) ;
+        positions.clear() ;
+        positions.reserve(output.positions.size()) ;
+        for(const auto &p : output.positions) positions.emplace_back(p[0], p[1], p[2]) ;
+        points = std::move(output.mesh.nodes) ;
+        faces = std::move(output.mesh.faces) ;
+        patches = std::move(output.patches) ;
+        patchError = std::move(output.patchError) ;
+        return true ;
+      } catch(const std::exception &error) {
+        return candidateError(file, error) ;
+      }
+    }
+  } ;
+}
+
+//-----------------------------------------------------------------------------
+// Candidate positions and connectivity
+//-----------------------------------------------------------------------------
+
+/// Shared edge points are evaluated once, in original node order.
+$rule pointwise(parametricNodePositions, parametricOutputValid <-
+    candidateParametricEdgeNodeKeys, parametricSourceEdgeGeometry,
+    edge2node->(parametricGeometryPos, fileNumber(pos)), parametricBalanced), constraint(edge2node->pos) {
+  $parametricNodePositions.clear() ;
+  $parametricOutputValid = false ;
+  if(!$parametricBalanced) return ;
+
+  const bool reverse = $edge2node[1]->$fileNumber(pos) < $edge2node[0]->$fileNumber(pos) ;
+  $parametricOutputValid = edgePositions(_e_, $candidateParametricEdgeNodeKeys, $parametricSourceEdgeGeometry,
+    $edge2node[reverse ? 1 : 0]->$parametricGeometryPos, $edge2node[reverse ? 0 : 1]->$parametricGeometryPos,
+    $parametricNodePositions) ;
+}
+
+/// Geometry checks and final numbering use the same indexed face loops.
+$rule pointwise(parametricCellNodeKeys, parametricNodePositions, parametricOutputValid,
+    parametricOutputPoints, parametricOutputFaces, parametricOutputPatches, parametricOutputPatchError <-
+    parametricBalanced, recordFaceHistory, candidateParametricCell, parametricTopology, fileNumber(geom_cells),
+    (lower, upper, boundary_map)->parametricFaceNodeKeys,
+    (lower, upper, boundary_map)->face2edge->candidateParametricEdgeNodeKeys),
+    constraint(geom_cells) {
+  $parametricOutputValid = false ;
+  if(!$parametricBalanced) return ;
+
+  std::vector<ParametricNodeKey> boundary ;
+  std::vector<int> edges ;
+  for(auto group : {$lower, $upper, $boundary_map})
+    for(int face : group) {
+      if(!appendNodeKeys(face, $*parametricFaceNodeKeys[face], boundary)) return ;
+      for(int edge : $*face2edge[face]) edges.push_back(edge) ;
+    }
+
+  std::sort(edges.begin(), edges.end()) ;
+  edges.erase(std::unique(edges.begin(), edges.end()), edges.end()) ;
+  for(int edge : edges)
+    if(!appendNodeKeys(edge, $*candidateParametricEdgeNodeKeys[edge], boundary)) return ;
+
+  OutputFields output = {$parametricCellNodeKeys, $parametricNodePositions, $parametricOutputPoints,
+    $parametricOutputFaces, $parametricOutputPatches, $parametricOutputPatchError} ;
+  $parametricOutputValid = output.build(EntityKind::cell, $fileNumber(geom_cells), $candidateParametricCell,
+    $parametricTopology, boundary, $recordFaceHistory) ;
+}
+
+/// Build a single set of polygons for both cells sharing this face.
+$rule pointwise(parametricFaceNodeKeys, parametricNodePositions, parametricOutputValid,
+    parametricOutputPoints, parametricOutputFaces, parametricOutputPatches, parametricOutputPatchError <-
+    parametricBalanced, recordFaceHistory, fileNumber(face2node), (cl, cr)->parametricTopology,
+    parametricFaceLeftCell, parametricFaceRightCell, candidateParametricFaceDivisions,
+    face2edge->candidateParametricEdgeNodeKeys), constraint(interior_faces) {
+  $parametricOutputValid = false ;
+  if(!$parametricBalanced) return ;
+
+  std::vector<ParametricNodeKey> edges ;
+  for(int edge : $face2edge)
+    if(!appendNodeKeys(edge, $*candidateParametricEdgeNodeKeys[edge], edges)) return ;
+
+  const ParametricCellData::FaceNeighbor neighbor = {
+    $parametricFaceRightCell, $cr->$parametricTopology, $candidateParametricFaceDivisions
+  } ;
+  OutputFields output = {$parametricFaceNodeKeys, $parametricNodePositions, $parametricOutputPoints,
+    $parametricOutputFaces, $parametricOutputPatches, $parametricOutputPatchError} ;
+  $parametricOutputValid = output.build(EntityKind::face, $fileNumber(face2node), $parametricFaceLeftCell,
+    $cl->$parametricTopology, edges, $recordFaceHistory, &neighbor) ;
+}
+
+/// Build the boundary polygons from the incident cell and the shared edge nodes.
+$rule pointwise(parametricFaceNodeKeys, parametricNodePositions, parametricOutputValid,
+    parametricOutputPoints, parametricOutputFaces, parametricOutputPatches, parametricOutputPatchError <-
+    parametricBalanced, recordFaceHistory, fileNumber(face2node), cl->(parametricTopology, candidateParametricCell),
+    face2edge->candidateParametricEdgeNodeKeys), constraint(boundary_faces) {
+  $parametricOutputValid = false ;
+  if(!$parametricBalanced) return ;
+
+  std::vector<ParametricNodeKey> edges ;
+  for(int edge : $face2edge)
+    if(!appendNodeKeys(edge, $*candidateParametricEdgeNodeKeys[edge], edges)) return ;
+
+  OutputFields output = {$parametricFaceNodeKeys, $parametricNodePositions, $parametricOutputPoints,
+    $parametricOutputFaces, $parametricOutputPatches, $parametricOutputPatchError} ;
+  $parametricOutputValid = output.build(EntityKind::face, $fileNumber(face2node), $cl->$candidateParametricCell,
+    $cl->$parametricTopology, edges, $recordFaceHistory) ;
+}
+
+//-----------------------------------------------------------------------------
+// Publish accepted positions and counts
+//-----------------------------------------------------------------------------
+
+$rule pointwise(inner_nodes_edge <- parametricNodePositions), conditional(parametricAccepted), constraint(edge2node->pos) {
+  $inner_nodes_edge = $parametricNodePositions ;
+}
+
+$rule pointwise(inner_nodes_face <- parametricNodePositions), conditional(parametricAccepted), constraint(faces) {
+  $inner_nodes_face = $parametricNodePositions ;
+}
+
+$rule pointwise(inner_nodes_cell <- parametricNodePositions), conditional(parametricAccepted), constraint(geom_cells) {
+  $inner_nodes_cell = $parametricNodePositions ;
+}
+
+$rule pointwise(balanced_num_inner_nodes <- candidateParametricEdgeNodeKeys),
+    conditional(parametricAccepted), constraint(edge2node->pos) {
+  $balanced_num_inner_nodes = static_cast<int>($candidateParametricEdgeNodeKeys.size()) ;
+}
+
+$rule pointwise(balanced_num_inner_nodes <- parametricFaceNodeKeys), conditional(parametricAccepted), constraint(faces) {
+  $balanced_num_inner_nodes = static_cast<int>($parametricFaceNodeKeys.size()) ;
+}
+
+$rule pointwise(balanced_num_inner_nodes <- parametricCellNodeKeys),
+    conditional(parametricAccepted), constraint(geom_cells) {
+  $balanced_num_inner_nodes = static_cast<int>($parametricCellNodeKeys.size()) ;
+}
+
+/// Leaf counts remain available when rejection selects the preceding cell state.
+$rule pointwise(balanced_num_fine_cells <- balancedParametricCell), constraint(geom_cells) {
+  fatal(!$balancedParametricCell.initialized()) ;
+  $balanced_num_fine_cells = static_cast<int>($balancedParametricCell.leafCount()) ;
+}
+
+/// Leaf depths are computed only when requested by the caller.
+$rule pointwise(fineCellDepth <- balancedParametricCell), conditional(parametricAccepted), constraint(geom_cells) {
+  fatal(!$balancedParametricCell.initialized()) ;
+  $fineCellDepth = $balancedParametricCell.leafDepths() ;
+}
+
+//-----------------------------------------------------------------------------
+// Shared polygon connectivity
+//-----------------------------------------------------------------------------
+
+$rule pointwise(fine_faces_cell <-
+    parametricCellNodeKeys, balanced_node_offset, balanced_cell_offset, parametricOutputPoints, parametricOutputFaces,
+    (lower, upper, boundary_map)->(parametricFaceNodeKeys, balanced_node_offset),
+    (lower, upper, boundary_map)->face2edge->(candidateParametricEdgeNodeKeys, balanced_node_offset)),
+    conditional(parametricAccepted), constraint(geom_cells) {
+  ParametricNodeNumbers numbers ;
+  numbers.add($parametricCellNodeKeys, $balanced_node_offset) ;
+  for(auto group : {$lower, $upper, $boundary_map})
+    for(int face : group) {
+      numbers.add($*parametricFaceNodeKeys[face], $*balanced_node_offset[face]) ;
+      for(int edge : $*face2edge[face])
+        numbers.add($*candidateParametricEdgeNodeKeys[edge], $*balanced_node_offset[edge]) ;
+    }
+
+  numberIndexedFaces($parametricOutputPoints, $parametricOutputFaces, numbers,
+    $balanced_cell_offset, $balanced_cell_offset, 0, $fine_faces_cell) ;
+}
+
+$rule pointwise(fine_faces <- parametricFaceNodeKeys, balanced_node_offset, parametricOutputPoints, parametricOutputFaces,
+    face2edge->(candidateParametricEdgeNodeKeys, balanced_node_offset), (cl, cr)->balanced_cell_offset),
+    conditional(parametricAccepted), constraint(interior_faces) {
+  ParametricNodeNumbers numbers ;
+  numbers.add($parametricFaceNodeKeys, $balanced_node_offset) ;
+  for(int edge : $face2edge)
+    numbers.add($*candidateParametricEdgeNodeKeys[edge], $*balanced_node_offset[edge]) ;
+  numberIndexedFaces($parametricOutputPoints, $parametricOutputFaces, numbers,
+    $cl->$balanced_cell_offset, $cr->$balanced_cell_offset, 0, $fine_faces) ;
+}
+
+$rule pointwise(fine_faces <- parametricFaceNodeKeys, balanced_node_offset, parametricOutputPoints, parametricOutputFaces,
+    face2edge->(candidateParametricEdgeNodeKeys, balanced_node_offset), cl->balanced_cell_offset, ref->boundary_tags),
+    conditional(parametricAccepted), constraint(boundary_faces) {
+  ParametricNodeNumbers numbers ;
+  numbers.add($parametricFaceNodeKeys, $balanced_node_offset) ;
+  for(int edge : $face2edge)
+    numbers.add($*candidateParametricEdgeNodeKeys[edge], $*balanced_node_offset[edge]) ;
+  const int boundary = -std::atoi($ref->$boundary_tags.c_str()+3) ;
+  numberIndexedFaces($parametricOutputPoints, $parametricOutputFaces, numbers,
+    $cl->$balanced_cell_offset, 0, boundary, $fine_faces) ;
+}
+
+/// Accepted history and weights in file numbering, ready for the next online query.
+$type parametricOutputState blackbox<Loci::RefinementState> ;
+
+namespace Loci {
+  storeRepP Local2FileOrder(storeRepP, entitySet, int &, fact_db::distribute_infoP, MPI_Comm) ;
+}
+
+$rule blackbox(parametricOutputState <- balancedParametricHistory, balanced_num_fine_cells),
+    conditional(parametricAccepted), constraint(geom_cells), option(disable_threading), prelude {
+  const auto dist = Loci::exec_current_fact_db->get_distribute_info() ;
+  const entitySet cells = $balancedParametricHistory.domain() & dist->my_entities ;
+  int offset = 0 ;
+  auto history = Loci::Local2FileOrder($balancedParametricHistory.Rep(), cells, offset, dist, MPI_COMM_WORLD) ;
+  history->shift(offset) ;
+  auto weights = Loci::Local2FileOrder($balanced_num_fine_cells.Rep(), cells, offset, dist, MPI_COMM_WORLD) ;
+  weights->shift(offset) ;
+
+  // Return the blackbox on owned cells only, including an empty set on idle ranks.
+  $parametricOutputState.set_entitySet(cells) ;
+  $parametricOutputState->histories = history ;
+  $parametricOutputState->weights = weights ;
+} ;
