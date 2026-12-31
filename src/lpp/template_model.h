@@ -336,15 +336,15 @@ namespace Loci {
       std::string const & key, ArrayTemplateValue const & value
     ) override ;
 
-    TemplateValue & append(int value) ;
+    TemplateValue & append(int value) override ;
 
-    TemplateValue & append(double value) ;
+    TemplateValue & append(double value) override ;
 
-    TemplateValue & append(std::string const & value) ;
+    TemplateValue & append(std::string const & value) override ;
 
-    TemplateValue & append(DictionaryTemplateValue const & value) ;
+    TemplateValue & append(DictionaryTemplateValue const & value) override ;
 
-    TemplateValue & append(ArrayTemplateValue const & value) ;
+    TemplateValue & append(ArrayTemplateValue const & value) override ;
 
     TemplateValue const * get(std::string const & key) const ;
   } ;

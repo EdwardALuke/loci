@@ -151,7 +151,6 @@ namespace Loci {
 
     sources &= my_entities ;
     constraints &= my_entities ;
-    my_entities = my_entities ;
 
     if(rinfo.constraints.begin() != rinfo.constraints.end())
       if((sources & constraints) != constraints) {
@@ -802,7 +801,6 @@ namespace Loci {
 
     sources &= my_entities ;
     constraints &= my_entities ;
-    my_entities = my_entities ;
     all_entities = my_entities ;
 
     // we only check constraints requirement if and only
