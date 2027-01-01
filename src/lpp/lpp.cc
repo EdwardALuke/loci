@@ -5106,15 +5106,16 @@ void parseFile::process_and_validate_rule_info(
   }
 
   if(ruleInfo.is_gpu) {
-    rule_ctx["option_disable_threading"] = 1 ;
+    rule_ctx["is_gpu"] = 1 ;
   } else {
-    auto opt = find(ruleInfo.options.begin(),
-      ruleInfo.options.end(), "disable_threading") ;
-    if(opt == ruleInfo.options.end()) {
-      rule_ctx["option_disable_threading"] = 0 ;
-    } else {
-      rule_ctx["option_disable_threading"] = 1 ;
-    }
+    rule_ctx["is_gpu"] = 0 ;
+  }
+  auto opt = find(ruleInfo.options.begin(),
+                  ruleInfo.options.end(), "disable_threading") ;
+  if(opt == ruleInfo.options.end()) {
+    rule_ctx["option_disable_threading"] = 0 ;
+  } else {
+    rule_ctx["option_disable_threading"] = 1 ;
   }
 
   {
@@ -6063,6 +6064,9 @@ ${endif}$
 ${if rule.is_specialized}$
     set_specialized() ;
 ${endif}$
+${if rule.is_gpu}$
+    gpgpu() ;
+${endif}$
 ${if rule.is_conditional}$
     conditional("$[rule.conditional.spec]$") ;
 ${endif}$
@@ -6456,7 +6460,7 @@ ${endeach}$
 ${if debug_info}$
     nvtxRangePush("$[rule.debug_name]$") ;
 ${endif}$
-    $[rule.class]$_kernel<<<gridSize, blockSize, 0, Loci::getGPUStream()>>>(start, stop, cop) ;
+    $[rule.class]$_kernel<<<gridSize, blockSize, 0>>>(start, stop, cop) ;
 ${if debug_info}$
     nvtxRangePop() ;
 ${endif}$

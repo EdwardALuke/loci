@@ -246,6 +246,7 @@ namespace Loci {
     ++num_total_pointwise;
     bool threadable =
       impl.get_info().rule_impl->thread_rule() &&
+      !impl.get_info().rule_impl->is_gpu_kernel() &&
       (impl.get_info().rule_impl->get_rule_class()
        == rule_impl::POINTWISE ||
        impl.get_info().rule_impl->get_rule_class()

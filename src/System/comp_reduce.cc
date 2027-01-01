@@ -88,6 +88,7 @@ namespace Loci {
         int tnum = thread_control->num_threads();
         int minw = thread_control->min_work_per_thread();
         if(!apply.get_info().rule_impl->thread_rule() ||
+           apply.get_info().rule_impl->is_gpu_kernel() ||
            exec_seq.size() < (size_t)tnum*minw)
           return new execute_rule(apply,sequence(exec_seq),facts,scheds);
         else {
@@ -111,6 +112,7 @@ namespace Loci {
         int tnum = thread_control->num_threads();
         int minw = thread_control->min_work_per_thread();
         bool threadable = apply.get_info().rule_impl->thread_rule()
+          && !apply.get_info().rule_impl->is_gpu_kernel()
           && exec_seq.size() >= (size_t)tnum*minw;
         {
           rule_implP ti = apply.get_rule_implP() ;
