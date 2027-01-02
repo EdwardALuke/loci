@@ -50,6 +50,17 @@ using std::sort;
 
 namespace Loci {
   namespace {
+
+    inline variable drop_GPU(const variable &v) {
+      if(v.get_info().name.rfind("__GPU__",0) == 0) {
+        // If prefixed by __GPU__, remove prefix
+        variable::info newvi = v.get_info() ;
+        newvi.name.erase(0,7) ;
+        return variable(newvi) ;
+      }
+      return v ;
+    }
+
     /*This routine loops over all the rules in the database and extracts
       all the variables associated with the mappings in the head, body and
       the constraints of the rules. */
@@ -59,6 +70,7 @@ namespace Loci {
     void get_mappings(const rule_db &rdb, fact_db &facts,
 		      set<vector<variableSet> > &maps_ret, unsigned int rule_part) {
       ruleSet rules = rdb.all_rules("main") ;
+
       set<vector<variableSet> > maps ;
 
       for(ruleSet::const_iterator ri = rules.begin(); ri != rules.end(); ++ri) {
@@ -74,7 +86,8 @@ namespace Loci {
 		for(variableSet::const_iterator vi = vmsi->mapping[i].begin();
 		    vi != vmsi->mapping[i].end();
 		    ++vi) {
-		  v += variable(*vi,time_ident()) ;
+
+		  v += variable(drop_GPU(*vi),time_ident()) ;
 		}
 		vvs.push_back(v) ;
 	      }
@@ -93,7 +106,7 @@ namespace Loci {
 	      for(variableSet::const_iterator vi = vmsi->mapping[i].begin();
 		  vi != vmsi->mapping[i].end();
 		  ++vi) {
-		v += variable(*vi,time_ident()) ;
+		v += variable(drop_GPU(*vi),time_ident()) ;
 	      }
 	      vvs.push_back(v) ;
 	    }
@@ -125,11 +138,12 @@ namespace Loci {
             variableSet vs ;
             for(variableSet::const_iterator vi=vmsi->var.begin();
                 vi!=vmsi->var.end();++vi) {
-              storeRepP srp = facts.get_variable(*vi) ;
+              variable vbase = drop_GPU(*vi) ;
+              storeRepP srp = facts.get_variable(vbase) ;
               if(srp == 0)
                 continue ;
               if(isMAP(srp))
-                vs += variable(*vi,time_ident()) ;
+                vs += variable(vbase,time_ident()) ;
             }
             if(vs != EMPTY)
               vvs.push_back(vs) ;
@@ -149,7 +163,7 @@ namespace Loci {
 		for(variableSet::const_iterator vi = vmsi->mapping[i].begin();
 		    vi != vmsi->mapping[i].end();
 		    ++vi) {
-		  v += variable(*vi,time_ident()) ;
+		  v += variable(drop_GPU(*vi),time_ident()) ;
 		}
 		vvs.push_back(v) ;
 	      }
